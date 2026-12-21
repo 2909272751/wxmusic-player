@@ -92,6 +92,13 @@ import com.wxmusic.app.data.DownloadTask
 import com.wxmusic.app.data.LibraryStore
 import kotlinx.coroutines.launch
 
+/**
+ * 协程安全调用：捕获普通异常返回 failure，但 CancellationException 必须继续抛出
+ * （runCatching 会把挂起函数被取消时的 CancellationException 也吞掉，随后在已离开组合的 scope 上写状态 →
+ *  报 "The coroutine scope left the composition" 或被当成加载失败）。
+ */
+private inline fun <T> safeRun(block: () -> T): Result<T> = try { Result.success(block()) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { Result.failure(e) }
+
 /** 发现页内可进入的详情目标（非空时由 MainActivity 的返回键先关闭详情） */
 data class DetailTarget(
     val kind: DetailKind,
@@ -126,20 +133,20 @@ fun DiscoverPage(app: WxApp, nav: DiscoverNav, bottomContentPadding: PaddingValu
 
     LaunchedEffect(reload) {
         loadingTop = true; error = null
-        runCatching { app.discover.topLists() }
-            .onSuccess { groups = it; if (it.isEmpty()) error = "榜单加载失败，请检查网络后重试" }
+        safeRun { app.discover.topLists() }
+            .onSuccess { groups = it; if (it.isEmpty()) error = "网络不稳，榜单加载为空，点此重试" }
             .onFailure { error = it.message ?: "榜单加载失败" }
         loadingTop = false
     }
     LaunchedEffect(topic, reload) {
         loadingSheet = true
-        sheets = runCatching { app.discover.topicSheets(topic) }.getOrDefault(emptyList())
+        sheets = safeRun { app.discover.topicSheets(topic) }.getOrDefault(emptyList())
         loadingSheet = false
     }
     // 猜你喜欢：基于听歌历史（最近听过的歌 → 相似推荐，按种子缓存当天；无历史则用热门冷启动）
     LaunchedEffect(historyEntries.size, reload) {
         forYouLoading = true
-        forYou = runCatching {
+        forYou = safeRun {
             if (historyEntries.isNotEmpty()) app.recommender.forYou(historyEntries, 12) else app.recommender.discoverHot(limit = 12)
         }.getOrDefault(emptyList())
         forYouLoading = false
@@ -170,7 +177,7 @@ fun DiscoverPage(app: WxApp, nav: DiscoverNav, bottomContentPadding: PaddingValu
                     Column(Modifier.weight(1f)) {
                         Eyebrow(if (historyEntries.isNotEmpty()) "FOR YOU · 猜你喜欢" else "FOR YOU · 热门推荐", Palette.Accent2)
                         Spacer(Modifier.height(3.dp))
-                        Text(if (historyEntries.isNotEmpty()) "根据你最近听过的歌推荐 · 每天更新" else "还没有听歌记录 · 先听听热门歌曲", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary)
+                        Text(if (historyEntries.isNotEmpty()) "根据你最近听过的歌推荐 · 每天更新" else "还没有听歌记录 · 先听听热门歌曲", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (forYou.isNotEmpty()) {
                         Row(
@@ -197,58 +204,13 @@ fun DiscoverPage(app: WxApp, nav: DiscoverNav, bottomContentPadding: PaddingValu
             }
         }
 
-        // ---------- 分类 chips ----------
-        item(key = "topics") {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(top = 22.dp)
-            ) {
-                val all = listOf(DiscoverTopic("top", "热门榜单", emptyList())) + DiscoverTopics.LIST
-                items(all, key = { it.key }) { t ->
-                    val selected = (t.key == "top" && topic.key == "top") || t.key == topic.key
-                    val shape = RoundedCornerShape(50)
-                    Box(
-                        Modifier.pressScale(0.93f, true) {
-                            if (t.key == "top") { topic = DiscoverTopics.LIST.first(); nav.open(DetailTarget(DetailKind.TOP, CollectionCard(id = "16", title = "酷我热歌榜", source = "kuwo"), "kuwo")) }
-                            else topic = t
-                        }.clip(shape).background(if (selected) Palette.TextPrimary else Color(0x0AFFFFFF)).border(1.dp, if (selected) Color.Transparent else Palette.LineStrong, shape).padding(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Text(if (t.key == "top") "🔥 热门榜单" else t.label, color = if (selected) Palette.Ink else Palette.TextPrimary, style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold))
-                    }
-                }
-            }
-        }
-
-        // ---------- 主题歌单（横向卡片） ----------
-        item(key = "topicSheets") {
-            Column(Modifier.padding(top = 16.dp)) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${topic.label} · 精选歌单", style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary, modifier = Modifier.weight(1f))
-                }
-                Spacer(Modifier.height(12.dp))
-                when {
-                    loadingSheet && sheets.isEmpty() -> LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(3) { ShimmerBox(Modifier.width(150.dp).height(150.dp), RoundedCornerShape(18.dp)) }
-                    }
-                    sheets.isEmpty() -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                        Text("暫无歌单，点右上角刷新或换个分类试试", color = Palette.TextTertiary, style = MaterialTheme.typography.bodySmall)
-                    }
-                    else -> LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(sheets.take(12), key = { "ts-${it.source}-${it.id}" }) { c ->
-                            CollectionCardView(card = c, badge = (c.worksNum.takeIf { it > 0 }?.let { "${it} 首" } ?: c.playCount.takeIf { it.isNotBlank() }?.let { "▶ $it" }).orEmpty(), onClick = { nav.open(DetailTarget(DetailKind.SHEET, c, c.source.ifBlank { "kuwo" })) })
-                        }
-                    }
-                }
-            }
-        }
-
         // ---------- 榜单（分组横向卡片） ----------
         item(key = "topLists") {
             Column(Modifier.padding(top = 24.dp)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                     Eyebrow("CHARTS · 排行榜", Palette.Accent2, Modifier.weight(1f))
-                    if (error != null) Text("加载失败：$error", color = Palette.Warn, style = MaterialTheme.typography.labelSmall, modifier = Modifier.pressScale(0.93f, true) { reload++ })
+                    if (error != null) Text("加载失败，点此重试", color = Palette.Warn, style = MaterialTheme.typography.labelSmall, modifier = Modifier.pressScale(0.93f, true) { reload++ }.padding(4.dp))
+                    else Text("1 小时缓存 · 点榜单看详情", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall)
                 }
                 Spacer(Modifier.height(10.dp))
                 if (loadingTop && groups.isEmpty()) {
@@ -270,6 +232,53 @@ fun DiscoverPage(app: WxApp, nav: DiscoverNav, bottomContentPadding: PaddingValu
                 }
             }
         }
+
+        // ---------- 分类 chips ----------
+        item(key = "topics") {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 22.dp)
+            ) {
+                items(DiscoverTopics.LIST, key = { it.key }) { t ->
+                    val selected = topic.key == t.key
+                    val shape = RoundedCornerShape(50)
+                    Box(
+                        Modifier.pressScale(0.93f, true) { topic = t }
+                            .clip(shape).background(if (selected) Palette.TextPrimary else Color(0x0AFFFFFF)).border(1.dp, if (selected) Color.Transparent else Palette.LineStrong, shape).padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text(t.label, color = if (selected) Palette.Ink else Palette.TextPrimary, style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold))
+                    }
+                }
+            }
+        }
+
+        // ---------- 主题歌单（横向卡片） ----------
+        item(key = "topicSheets") {
+            Column(Modifier.padding(top = 16.dp)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("${topic.label} · 精选歌单", style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary)
+                        Text("每个分类首次加载约 0.5 积分 · 当天缓存", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp), color = Palette.TextTertiary)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                when {
+                    loadingSheet && sheets.isEmpty() -> LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(3) { ShimmerBox(Modifier.width(150.dp).height(150.dp), RoundedCornerShape(18.dp)) }
+                    }
+                    sheets.isEmpty() -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Text("暫无歌单，点右上角刷新或换个分类试试", color = Palette.TextTertiary, style = MaterialTheme.typography.bodySmall)
+                    }
+                    else -> LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(sheets.take(12), key = { "ts-${it.source}-${it.id}" }) { c ->
+                            CollectionCardView(card = c, badge = (c.worksNum.takeIf { it > 0 }?.let { "${it} 首" } ?: c.playCount.takeIf { it.isNotBlank() }?.let { "▶ $it" }).orEmpty(), onClick = { nav.open(DetailTarget(DetailKind.SHEET, c, c.source.ifBlank { "kuwo" })) })
+                        }
+                    }
+                }
+            }
+        }
+
     }
 }
 
@@ -326,7 +335,7 @@ fun CollectionCardView(card: CollectionCard, badge: String = "", onClick: () -> 
         Box(Modifier.size(150.dp).clip(RoundedCornerShape(18.dp)).background(Brush.linearGradient(listOf(Color(0xFF2A2118), Color(0xFF141218))))) {
             if (card.artwork.isNotBlank()) {
                 SubcomposeAsyncImage(
-                    model = ImageRequest.Builder(ctx).data(card.artwork).crossfade(220).build(),
+                    model = ImageRequest.Builder(ctx).data(card.artwork).crossfade(220).size(300).build(),
                     contentDescription = card.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
                     loading = { ShimmerBox(Modifier.fillMaxSize(), RoundedCornerShape(18.dp)) }
                 )
@@ -374,7 +383,7 @@ private fun ArtistGridRow(cards: List<ArtistCard>, onClick: (ArtistCard) -> Unit
                     Column(Modifier.weight(1f).pressScale(0.96f, true) { onClick(a) }, horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(CircleShape).background(Brush.linearGradient(listOf(Color(0xFF2A2118), Color(0xFF141218))))) {
                             if (a.avatar.isNotBlank()) {
-                                SubcomposeAsyncImage(model = ImageRequest.Builder(LocalContext.current).data(a.avatar).crossfade(200).build(), contentDescription = a.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                SubcomposeAsyncImage(model = ImageRequest.Builder(LocalContext.current).data(a.avatar).crossfade(200).size(240).build(), contentDescription = a.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                             } else {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(a.name.take(1), color = Palette.TextPrimary, style = MaterialTheme.typography.headlineMedium) }
                             }
@@ -403,13 +412,13 @@ fun DiscoverResults(app: WxApp, type: Int, query: String, source: String) {
     LaunchedEffect(type, query, tick) {
         if (query.isBlank()) { cols = emptyList(); artists = emptyList(); return@LaunchedEffect }
         loading = true; error = null
-        runCatching {
+        safeRun {
             when (type) {
                 1 -> cols = app.discover.searchCollections(query, SearchType.ALBUM)
                 2 -> cols = app.discover.searchCollections(query, SearchType.SHEET)
                 else -> artists = app.discover.searchArtists(query)
             }
-        }.onFailure { error = it.message ?: "搜索失败" }
+        }.onFailure { error = it.message ?: "搜索失败，请检查网络后重试" }
         loading = false
     }
     val target: (CollectionCard) -> DetailTarget = { c ->
@@ -457,7 +466,7 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
     LaunchedEffect(target, reload) {
         if (target.playlistId.isNotBlank()) { loading = false; songs = localPl?.songs ?: emptyList(); return@LaunchedEffect }
         loading = true; error = null
-        runCatching {
+        safeRun {
             val d = when (target.kind) {
                 DetailKind.ARTIST -> target.artist?.let { app.discover.artistWorks(it, 1) } ?: app.discover.detail(DetailKind.ARTIST, target.source, target.card, 1)
                 DetailKind.TOP -> app.discover.topDetail(target.source, target.card)
@@ -469,14 +478,14 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
                 DetailKind.ALBUM -> app.discover.detail(DetailKind.ALBUM, target.source, target.card, 1)
             }
             detail = d; songs = d.songs; isEnd = d.isEnd; page = 1
-        }.onFailure { error = it.message ?: "加载失败" }
+        }.onFailure { error = "加载失败：${it.message ?: "请检查网络"}，可点重试" }
         loading = false
     }
     fun loadMore() {
         if (target.kind != DetailKind.ARTIST || isEnd || loadingMore || loading) return
         loadingMore = true
         scope.launch {
-            runCatching { target.artist?.let { app.discover.artistWorks(it, page + 1) } ?: app.discover.detail(DetailKind.ARTIST, target.source, target.card, page + 1) }
+            safeRun { target.artist?.let { app.discover.artistWorks(it, page + 1) } ?: app.discover.detail(DetailKind.ARTIST, target.source, target.card, page + 1) }
                 .onSuccess { d -> val keys = songs.map { it.key }.toHashSet(); songs = songs + d.songs.filter { keys.add(it.key) }; isEnd = d.isEnd; page++ }
             loadingMore = false
         }
@@ -492,7 +501,7 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
                 Box(Modifier.fillMaxWidth().height(300.dp)) {
                     val cover = card.artwork.ifBlank { if (target.kind == DetailKind.ARTIST) target.artist?.avatar.orEmpty() else "" }
                     if (cover.isNotBlank()) {
-                        SubcomposeAsyncImage(model = ImageRequest.Builder(ctx).data(cover).crossfade(300).build(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().graphicsLayerBlur())
+                        SubcomposeAsyncImage(model = ImageRequest.Builder(ctx).data(cover).crossfade(300).size(480).build(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().graphicsLayerBlur())
                     }
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xB30A0A0F), 0.45f to Color(0x800A0A0F), 1f to Palette.BgDeep)))
                     Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp)) {
@@ -507,7 +516,7 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
                         Row(verticalAlignment = Alignment.Bottom) {
                             Box(Modifier.size(112.dp).clip(if (target.kind == DetailKind.ARTIST) CircleShape else RoundedCornerShape(18.dp)).background(Brush.linearGradient(listOf(Color(0xFF2A2118), Color(0xFF141218)))).border(1.dp, Color(0x26FFFFFF), if (target.kind == DetailKind.ARTIST) CircleShape else RoundedCornerShape(18.dp))) {
                                 val art = card.artwork.ifBlank { target.artist?.avatar.orEmpty() }
-                                if (art.isNotBlank()) SubcomposeAsyncImage(model = ImageRequest.Builder(ctx).data(art).crossfade(200).build(), contentDescription = card.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                if (art.isNotBlank()) SubcomposeAsyncImage(model = ImageRequest.Builder(ctx).data(art).crossfade(200).size(320).build(), contentDescription = card.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                             }
                             Spacer(Modifier.width(14.dp))
                             Column(Modifier.weight(1f).padding(bottom = 4.dp)) {
@@ -646,7 +655,7 @@ fun PlaylistSection(app: WxApp, nav: DiscoverNav, modifier: Modifier = Modifier)
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(Brush.linearGradient(listOf(Color(0xFF2A2118), Color(0xFF141218))))) {
-                        if (pl.cover.isNotBlank()) SubcomposeAsyncImage(model = ImageRequest.Builder(LocalContext.current).data(pl.cover).crossfade(200).build(), contentDescription = pl.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        if (pl.cover.isNotBlank()) SubcomposeAsyncImage(model = ImageRequest.Builder(LocalContext.current).data(pl.cover).crossfade(200).size(180).build(), contentDescription = pl.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = Palette.Accent2, modifier = Modifier.size(24.dp)) }
                     }
                     Spacer(Modifier.width(12.dp))

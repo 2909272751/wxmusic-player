@@ -49,9 +49,7 @@ class KuwoClient(
         /** 失败熔断时长：期间不再尝试旧接口（避免每首歌多一次失败请求） */
         const val FAIL_HOLD_MS = 10 * 60_000L
 
-        fun defaultHttp(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(5, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).callTimeout(10, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(true).build()
+        fun defaultHttp(): OkHttpClient = Http.forKuwo()
 
         /** 音质 key → 酷我 br 参数（仅加密高档位） */
         fun brFor(quality: String): String? = when (quality.lowercase()) {

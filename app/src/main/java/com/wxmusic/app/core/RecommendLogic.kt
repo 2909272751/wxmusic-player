@@ -43,27 +43,65 @@ object RecommendLogic {
     /** 是否年代/怀旧类（可接 80-90 港台金曲 关键词） */
     fun isClassicEra(song: Song, recentCandidates: List<Song> = emptyList()): Boolean = CLASSIC_HINTS.any { (song.album + song.title + song.artist).contains(it) }
 
-    /** 候选歌曲相对种子歌曲的相似度评分 */
-    fun score(seed: Song, cand: Song, recordedKeys: Set<String> = emptySet(), jitter: Double = 0.0): Double {
+    /** 评分权重（集中常量，便于调优） */
+    object W {
+        const val SAME_ARTIST = 3.0
+        const val SAME_ALBUM = 2.0
+        const val SAME_LOCALE = 2.0
+        const val TITLE_CONTAINS = 1.0
+        const val TEXT_OVERLAP = 0.8
+        const val RECORDED = 1.0
+        const val LOSSLESS = 0.4
+        const val VARIANT = -3.5
+        const val JITTER = 0.6
+    }
+
+    /** 是否同一歌手（含合唱拆分后的部分匹配） */
+    fun sameArtist(seed: Song, cand: Song): Boolean {
+        val sa = Text.norm(seed.artist); val ca = Text.norm(cand.artist)
+        if (sa.isEmpty() || ca.isEmpty()) return false
+        if (sa == ca || ca.contains(sa) || sa.contains(ca)) return true
+        val parts = seed.artist.split('/', '&', '、', ',').map { Text.norm(it) }.filter { it.length >= 2 }
+        return parts.any { p -> ca.contains(p) }
+    }
+
+    /** 候选歌曲相对种子歌曲的相似度评分（不含随机抖动） */
+    fun score(seed: Song, cand: Song, recordedKeys: Set<String> = emptySet()): Double {
         if (seed.key == cand.key) return -100.0
         var s = 0.0
-        val seedArtist = Text.norm(seed.artist)
-        val candArtist = Text.norm(cand.artist)
-        if (seedArtist.isNotEmpty() && candArtist.isNotEmpty() && (candArtist.contains(seedArtist) || seedArtist.contains(candArtist))) s += 3.0
-        // 多歌手合唱：共享歌手名
-        val seedParts = seed.artist.split('/', '&', '、', ',').map { Text.norm(it) }.filter { it.length >= 2 }
-        if (s < 3.0 && seedParts.any { p -> candArtist.contains(p) }) s += 3.0
-        if (seed.album.isNotBlank() && Text.norm(seed.album) == Text.norm(cand.album)) s += 2.0
+        val artist = sameArtist(seed, cand)
+        if (artist) s += W.SAME_ARTIST
+        if (seed.album.isNotBlank() && Text.norm(seed.album) == Text.norm(cand.album)) s += W.SAME_ALBUM
         val l1 = localeOf(seed); val l2 = localeOf(cand)
-        if (l1 != "unknown" && l1 == l2) s += 2.0
-        if (seed.title.isNotBlank() && (cand.title.contains(seed.title) || seed.title.contains(cand.title))) s += 1.0
-        if (textOverlapWords(seed.album + seed.title, cand.album + cand.title) > 0.4) s += 0.8
-        if (cand.key in recordedKeys) s += 1.0
-        // 有高清音质（FLAC 及以上）的候选略优先
-        if (cand.qualities.any { Quality.isLossless(it) }) s += 0.4
-        // 变体扣分（种子本身是变体则不扣）
-        if (isVariant(cand.title) && !isVariant(seed.title)) s -= 3.5
-        return s + jitter
+        if (l1 != "unknown" && l1 == l2) s += W.SAME_LOCALE
+        val overlap = textOverlapWords(seed.album + seed.title, cand.album + cand.title)
+        if (seed.title.isNotBlank() && (cand.title.contains(seed.title) || seed.title.contains(cand.title))) s += W.TITLE_CONTAINS
+        if (overlap > 0.4) s += W.TEXT_OVERLAP
+        if (cand.key in recordedKeys) s += W.RECORDED
+        if (cand.qualities.any { Quality.isLossless(it) }) s += W.LOSSLESS
+        if (isVariant(cand.title) && !isVariant(seed.title)) s += W.VARIANT
+        return s
+    }
+
+    /**
+     * 是否「够相似」可进入推荐（质量门槛，解决无关歌手误召回）：
+     * - 同歌手：直接可入（变体已在 rank 里过滤）
+     * - 其他歌手：需有强信号 —— 同专辑 / 标题相关（翻唱、致敬、同名曲）/ 同语种且已入库；
+     *   仅靠「同语种」的普通华语歌不再进入（之前 A20 LITE 等无关歌被误召回的原因）
+     */
+    fun eligible(seed: Song, cand: Song, recordedKeys: Set<String> = emptySet(), trusted: Boolean = false): Boolean {
+        if (sameArtist(seed, cand)) return true
+        val l1 = localeOf(seed); val l2 = localeOf(cand)
+        // 可信来源（如「粤语经典」歌单）：同为该语种即合格（歌单本身就是该语种的高质量曲库）
+        if (trusted && l1 != "unknown" && l1 == l2) return true
+        val sameLocale = l1 != "unknown" && l1 == l2
+        val sameAlbum = seed.album.isNotBlank() && Text.norm(seed.album) == Text.norm(cand.album)
+        val titleRelated = seed.title.isNotBlank() && (cand.title.contains(seed.title) || seed.title.contains(cand.title) || textOverlapWords(seed.album + seed.title, cand.album + cand.title) > 0.4)
+        val recorded = cand.key in recordedKeys
+        // 强信号：同专辑 / 标题相关（翻唱/致敬/同名曲）→ 直接合格；或同语种且已入库
+        if (sameAlbum) return true
+        if (titleRelated) return true
+        return sameLocale && recorded
     }
 
     private fun textOverlapWords(a: String, b: String): Double {
@@ -81,7 +119,7 @@ object RecommendLogic {
      * - 按分数降序；同一歌手最多 [maxPerArtist] 首（默认 2）
      * - 取前 [limit] 首；如果去掉变体/同歌手限制后不够，再从剩余里按分数补足（保持不去重）
      */
-    fun rank(seed: Song, candidates: List<Song>, excludeKeys: Set<String> = emptySet(), recordedKeys: Set<String> = emptySet(), limit: Int = 10, maxPerArtist: Int = 2, jitterSeed: Long = 0L): List<Song> {
+    fun rank(seed: Song, candidates: List<Song>, excludeKeys: Set<String> = emptySet(), recordedKeys: Set<String> = emptySet(), limit: Int = 10, maxPerArtist: Int = 2, jitterSeed: Long = 0L, trustedKeys: Set<String> = emptySet()): List<Song> {
         val rnd = java.util.Random(jitterSeed)
         val seen = HashSet<String>()
         seen += seed.key
@@ -91,9 +129,10 @@ object RecommendLogic {
             if (c.isLocal) continue
             if (!seen.add(c.key)) continue
             if (isVariant(c.title) && !isVariant(seed.title)) continue
+            if (!eligible(seed, c, recordedKeys, trusted = c.key in trustedKeys)) continue
             val base = score(seed, c, recordedKeys)
             if (base <= 0.0) continue
-            scored += c to (base + rnd.nextDouble() * 0.6)
+            scored += c to (base + rnd.nextDouble() * W.JITTER)
         }
         // 种子歌手名（用于多样性上限）
         val seedArtistNorm = Text.norm(seed.artist)

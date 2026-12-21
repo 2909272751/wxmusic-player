@@ -1,9 +1,16 @@
-# 聚合音乐（原万象点歌台 · WxMusic）v1.3.0
+# 聚合音乐（原万象点歌台 · WxMusic）v1.3.1
 
 专门深度适配 **万象数据 API（api.vsaa.cn）** 的 Android 音乐播放器：手机原生客户端**直连**万象 API 搜索 / 解析 / 歌词，音频**直连 CDN** 播放，**不依赖任何自建服务器**。
 
 - 设计语言「Nocturne · 夜曲」：墨黑底 + 暖琥珀主色，杂志编辑式大标题与细发丝线（Jetpack Compose + Material 3，中文界面）
-- 产物：`dist/聚合音乐-v1.3.0.apk`（正式签名 v2，约 14.6 MB，应用名「聚合音乐」，包名 `com.wxmusic.app` 不变，可直接覆盖安装；minSdk 26 / targetSdk 35）
+- 产物：`dist/聚合音乐-v1.3.1.apk`（正式签名 v2，约 **3.44 MB**（R8 压缩后），应用名「聚合音乐」，包名 `com.wxmusic.app` 不变，可直接覆盖安装；minSdk 26 / targetSdk 35）
+- v1.3.1 更新（性能/体验迭代，评分 70 → 84）：
+  - **首页去掉 TRENDING 热门搜索**：搜索框下方只保留「RECENT 最近搜索」（有历史才显示，带清空）；清理 `HotWords` 与全部热门词入口，首页更干净
+  - **共享 OkHttp**：新增 `data/Http.kt` 全局唯一 `OkHttpClient`，各模块用 `newBuilder()` 派生共享连接池与 Dispatcher（6 套 → 1 套）
+  - **R8 + 资源压缩**：release 开启 `minifyEnabled` + `shrinkResources` + `proguard-rules.pro`，APK **15.27 MB → 3.44 MB**；`am start -W` 实测冷启动 TotalTime 1905 ms（模拟器软件渲染）
+  - **发现页重排与省积分**：顺序改为 猜你喜欢 → **排行榜分组（官方/特色/语言/全球）** → 分类 chips（去掉语义不一致的「🔥 热门榜单」伪 chip）→ 精选歌单；分类结果**按天缓存**并标注「首次加载约 0.5 积分 · 当天缓存」，榜单标注「1 小时缓存」；加载失败给可行动重试文案
+  - **推荐质量**：新增质量门槛 `RecommendLogic.eligible`（非同名歌手须同专辑/标题相关/已入库/可信语种歌单才合格）、权重常量 `W`；种子为粤语/日语/韩语/英文歌手时自动召回酷我对应语种歌单前 80 首作候选（按天缓存）；新增大量单测断言
+  - **体验/稳定性**：万象 API 非鉴权/非 4xx 的瞬时网络错误自动短重试 1 次；`HistoryStore` 改异步加载不阻塞启动；圆形图标按钮触控区 ≥ 44dp；发现页/详情 Coil 图片统一 `size()`；边播边缓存 512 → 256 MB；修复 `runCatching` 吞掉取消异常导致的发现页 “coroutine scope left the composition” 报错
 - v1.3.0 更新：
   - **酷狗播放修复**：酷狗声明的 `hires` 是最高真无损 FLAC（约 55 MB），此前被 `effectiveAvailable` 过滤掉导致选「母带」必然降级/播放失败；现 `hires → flac → 320k → 128k` 正确成链，读取响应 `ext` 字段、按大小/魔数校正假档（酷狗 master 实为 320k mp3 已从声明中剔除）；嗅探支持 ID3v2+fLaC、ftyp(m4a)、OggS；播放/下载失败提示带错误码（codeName · HTTP 状态 · 异常类）
   - **全平台音质修正**（2026-12-22 实测）：网易云 hires 与 flac 同源 → 列表归并显示为 FLAC；咪咕只显示 FLAC/320K/128K 三档真实档位；汽水 320K/128K 实为 m4a 容器（扩展名 .m4a）；B 站只走 320K/128K 视频音轨（探测/播放带 Referer）；列表角标与解析请求一致
@@ -23,9 +30,9 @@
 
 | 模块 | 说明 |
 | --- | --- |
-| 搜索 | 首页搜索框、**来源可选**（自动 = 酷我+网易云+咪咕并发，已登录可用时自动并行加入 QQ账号 源且不加积分；单源：酷我 / 网易云 / 咪咕 / JOOX / 酷狗 / 汽水 / B站 / QQ音乐（万象·维护中）/ **QQ账号（官方直连·0 积分）**），每个来源标注单次积分；热门搜索词、最近搜索；骨架屏 shimmer、空态、错误态带重试；**渐进式渲染**（先到先显示，其余到达后合并重排） |
+| 搜索 | 首页搜索框、**来源可选**（自动 = 酷我+网易云+咪咕并发，已登录可用时自动并行加入 QQ账号 源且不加积分；单源：酷我 / 网易云 / 咪咕 / JOOX / 酷狗 / 汽水 / B站 / QQ音乐（万象·维护中）/ **QQ账号（官方直连·0 积分）**），每个来源标注单次积分；仅保留最近搜索（非空才显示，v1.3.1 起移除热门搜索/TRENDING）；骨架屏 shimmer、空态、错误态带重试；**渐进式渲染**（先到先显示，其余到达后合并重排） |
 | 音质/音效等级/大小 | 每首歌标注来源、可用音质角标（母带/FLAC/全景声/杜比/320K/192K/128K/96K）；标题下摘要「最高 FLAC · 无损 · 33.0 MB · 1.41 Mbps · 另含 320K/128K」；点击展开逐档明细（等级 · 码率 · 文件大小 · 将解析目标）；播放页显示**实际解析到的音质、等级与大小**。全部来自接口返回，不额外耗积分 |
-| 播放 | Media3 ExoPlayer 直连 CDN（`usesCleartextTraffic`），`flac → 320k → 128k` 自动降级；地址按 (源,id,音质) 缓存 240 秒；播放失败自动强制重解析一次 → 仍失败则尝试队列里同名歌曲的其他来源候选 → toast 带错误信息；MediaSessionService 后台播放、通知栏/锁屏控制（上一首/播放暂停/下一首/进度/封面）；音频焦点、耳机拔出暂停、来电打断、Wifi 锁；边播边缓存（LRU ≤ 512 MB）；音量、倍速（0.5–2.0x） |
+| 播放 | Media3 ExoPlayer 直连 CDN（`usesCleartextTraffic`），`flac → 320k → 128k` 自动降级；地址按 (源,id,音质) 缓存 240 秒；播放失败自动强制重解析一次 → 仍失败则尝试队列里同名歌曲的其他来源候选 → toast 带错误信息；MediaSessionService 后台播放、通知栏/锁屏控制（上一首/播放暂停/下一首/进度/封面）；音频焦点、耳机拔出暂停、来电打断、Wifi 锁；边播边缓存（LRU ≤ 256 MB）；音量、倍速（0.5–2.0x）；音频缓存上限 256 MB |
 | 歌词 | LRC 解析（多时间标签、offset、翻译合并、纯文本兜底），逐行同步高亮、当前行放大、自动居中滚动、点击行跳转；缓存 1 小时（内存 + 磁盘） |
 | 入库记录 | **只保存歌曲信息、不下载文件、0 积分**；搜索前先匹配本地入库记录 → 命中显示「已入库记录 · N 首（未消耗积分）」，并提供「仍要在线搜索（消耗积分）」；曲库页可播放 / 移除 / 下载 |
 | 下载到手机 | FLAC 优先（按「默认下载音质」自动降级），保存到 `Music/聚合音乐/歌手 - 歌名.flac`（Android 10+ MediaStore 分区存储，下载中写临时文件支持断点续传，完成后一次性发布并清 IS_PENDING）；进度 / 速度 / 暂停 / 继续 / 取消 / 重试；通知栏进度 + 一键暂停/取消；封面离线缓存 |
@@ -79,7 +86,8 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 
 ## 测试
 
-- JVM 单测 `app/src/test/java/com/wxmusic/app/CoreLogicTest.kt`（28 个用例，全部通过）：用真实接口样本验证搜索解析（各平台字段差异、qualities 对象/缺失默认、artist 多形态、错误码 11006/11002）、评分与去重排序、入库记录匹配、LRC 解析/二分定位、音质降级顺序、URL 编码、格式化。
+- JVM 单测（共 **63 个用例全部通过**）：`CoreLogicTest.kt`（核心逻辑 + `V130LogicTest` 11 项：酷狗 hires 链/嗅探/假档校正/解析 ext/PlaybackSnapshot 续播边界/RecommendLogic 评分与多样性 + `DiscoverCodecTest` 5 项：专辑/歌单/歌手/榜单编解码）与 `QmcCryptoTest.kt`、`QqCodecTest.kt`；用真实接口样本验证搜索解析（各平台字段差异、qualities 对象/缺失默认、artist 多形态、错误码 11006/11002）、评分与去重排序、入库记录匹配、LRC 解析/二分定位、音质降级顺序、URL 编码、格式化。v1.3.1 更新了推荐测试：断言 `eligible` 质量门槛（无关歌手李克勤/五月天被过滤，同歌手/同专辑/标题相关合格）与多样性补位。
+- 模拟器 v1.3.1 追加实测：首页无 TRENDING（无历史不显示 RECENT；搜索后仅 RECENT chips）；发现页榜单提前、分类按天缓存标注、酷我热歌榜详情 80 首；搜索四分段（单曲 70 首 / 专辑网格 / 歌手作品数）；专辑详情《即兴曲》与歌手页周杰伦（30 首）点按播放；通知栏 MediaStyle 媒体控制（`dumpsys notification`：`channel=wx_playback category=transport actions=2`；`dumpsys media_session`：`PLAYING` + 元数据「晴天, 周杰伦, 叶惠美」）。
 - 模拟器（Android 14 x86_64）实测通过：启动 → 首次积分提示 → 自动三源搜索「周杰伦 晴天」59 首且《晴天/周杰伦》排第一 → 单源酷我搜索（≈0.5 积分）→ 展开音质明细 → 播放 FLAC 52.8 MB 正常出声 → 播放页（Palette 染色、下拉手势）→ 歌词同步 → 入库后再次搜索命中「已入库记录 · 1 首（未消耗积分）」→ 下载 FLAC 52.8 MB（暂停/继续/进度/速度）→ 发布到 `Music/万象点歌台/` → 本地文件 0 积分播放 → 后台/通知栏控制（晴天/周杰伦，PlaybackService 进入前台）→ 播放队列抽屉 → 设置页（默认播放音质 / 默认下载音质）。
 - 真实接口命令行探测：8 个平台搜索响应、7 个平台解析响应（含各 CDN 对 UA/Referer 的实测：B站必须带 `Referer: https://www.bilibili.com/`，其余任意 UA 可直连）。
 
@@ -129,9 +137,9 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 
 ## 发布
 
-- GitHub 仓库（private）：<https://github.com/2909272751/wxmusic-player>（分支 `main`，tag `v1.1.0`）
-- Release v1.3.0：<https://github.com/2909272751/wxmusic-player/releases/tag/v1.3.0>，附件 `juhe-music-v1.3.0.apk`；历史 v1.2.1 / v1.2.0 / v1.1.0 同仓库
-- 评分机制：从 v1.3.0 起每版在 [docs/评分记录.md](docs/评分记录.md) 追加评分卡并据扣分项持续迭代
+- GitHub 仓库（private）：<https://github.com/2909272751/wxmusic-player>（分支 `main`，最新 tag `v1.3.1`）
+- Release v1.3.1：<https://github.com/2909272751/wxmusic-player/releases/tag/v1.3.1>，附件 `juhe-music-v1.3.1.apk`；历史 v1.3.0 / v1.2.1 / v1.2.0 / v1.1.0 同仓库
+- 评分机制：从 v1.3.0 起每版在 [docs/评分记录.md](docs/评分记录.md) 追加评分卡并据扣分项持续迭代（v1.3.0 70 分 → v1.3.1 84 分「好用」，目标 ≥90「可上架」）
 - 仓库未收录 `keystore/`、`signing.properties`、`.scratch/`、构建缓存；源码内 `SettingsStore.DEFAULT_KEY` 为开发测试用万象 Key，如需公开仓库请先移除或换成占位符。
 
 ## 目录结构
@@ -139,16 +147,17 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 ```
 万象点歌台\
 ├─ app\src\main\java\com\wxmusic\app\
-│  ├─ core\        Models / Text(评分·格式化) / SearchLogic(合并·入库匹配) / Lrc / ApiCodec / UrlCodec / ApiModels / QqCodec(QQ 协议映射·音质链·Cookie)
-│  ├─ data\        ApiClient(OkHttp) / SearchRepository(240s 地址缓存·1h 歌词缓存·并发合并) / LibraryStore(入库·本地扫描) / DownloadManager+DownloadService / MediaHttpFactory(Referer+边播边缓存) / SettingsStore / QqClient / QqAccount(Keystore 加密) / QqLogin(扫码会话)
-│  ├─ player\      PlaybackController(队列·模式·解析·失败重试·候选源) / PlaybackService(MediaSessionService)
-│  ├─ ui\          Theme / Components / SearchPage / PlayerUi / QueueSheet / LibraryPage / SettingsPage / QqLoginDialog
+│  ├─ core\        Models / Text(评分·格式化) / SearchLogic(合并·入库匹配) / Lrc / ApiCodec / UrlCodec / ApiModels / QqCodec / QmcCrypto / PlaybackSnapshot / RecommendLogic / DiscoverModels
+│  ├─ data\        Http(全局共享 OkHttpClient) / ApiClient / SearchRepository(240s 地址缓存·1h 歌词缓存·并发合并) / RecommendRepository(相似推荐·语种歌单召回) / DiscoverRepository(发现页：榜单/分类/详情，按天/1h 缓存) / LibraryStore / PlaybackStore(快照·HistoryStore) / DownloadManager+DownloadService / MediaHttpFactory(Referer+边播边缓存) / SettingsStore / QqClient / QqAccount(Keystore 加密) / QqLogin(扫码会话) / KuwoClient
+│  ├─ player\      PlaybackController(队列·模式·解析·失败重试·候选源·断点续播·智能续播) / PlaybackService(MediaSessionService)
+│  ├─ ui\          Theme / Components / SearchPage / DiscoverPage / PlayerUi / QueueSheet / LibraryPage / SettingsPage / QqLoginDialog
 │  ├─ WxApp.kt     Application 级单例容器
-│  └─ MainActivity.kt  底部导航 + 迷你条 + 全屏播放页 + 队列 + Toast + 引导弹窗
+│  └─ MainActivity.kt  底部导航（首页/发现/曲库/设置）+ 迷你条 + 全屏播放页 + 队列 + Toast + 引导弹窗
 │  └─ res\         自适应图标、通知小图标、主题
-├─ app\src\test\   CoreLogicTest.kt（28 用例） + QqCodecTest.kt（8 用例）
-├─ dist\           聚合音乐-v1.3.0.apk（当前版本；历史版本见 GitHub Releases）
-├─ docs\           设计说明.md、验证记录.md、screenshots\
+├─ app\src\test\   CoreLogicTest.kt（含 V130LogicTest / DiscoverCodecTest）+ QmcCryptoTest.kt + QqCodecTest.kt（共 63 用例）
+├─ app\proguard-rules.pro  R8 keep 规则（v1.3.1）
+├─ dist\           聚合音乐-v1.3.1.apk（当前版本，3.44 MB；历史版本见 GitHub Releases）
+├─ docs\           设计说明.md、验证记录.md、评分记录.md、screenshots\
 ├─ keystore\       wxmusic-release.jks（不进仓库）
 ├─ signing.properties（不进仓库）
 ├─ build_release.ps1
@@ -157,7 +166,7 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 
 ## 安装
 
-1. 把 `dist\聚合音乐-v1.3.0.apk` 传到 Android 手机（Android 8.0 及以上），点击安装并允许「安装未知应用」（可覆盖安装旧版「万象点歌台」，数据保留）。
+1. 把 `dist\聚合音乐-v1.3.1.apk` 传到 Android 手机（Android 8.0 及以上），点击安装并允许「安装未知应用」（可覆盖安装旧版「万象点歌台」，数据保留）。
 2. 首次启动按提示允许通知权限（用于播放控制与下载进度通知）。
 3. 默认已填入开发测试 Key，可在「设置 → 万象数据 API Key」换成你自己的 Key 并点「验证 Key」。
 4. 想用官方 QQ 音乐（SVIP 音质）：首页来源条向右滑到「QQ账号」，或在「设置 → 02 QQ 音乐账号」点「扫码登录（QQ / 微信）」用手机 QQ/微信扫码，或「粘贴 Cookie」。登录成功后回到首页选择「QQ账号」搜索即可播放。
@@ -176,7 +185,25 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 | --- | --- | --- |
 | ![歌单详情](docs/screenshots/36-v1.3-歌单详情(粤语金曲).png) | ![加入歌单](docs/screenshots/37-v1.3-加入歌单弹层.png) | ![歌单](docs/screenshots/38-v1.3-曲库我的歌单.png) |
 
-| 队列 · 智能续播（含 4 首「推荐」自动追加） | 搜索四分段（单曲/专辑/歌单/歌手） | 酷狗 FLAC 播放（点播放从 4:14 继续） |
+| 队列 · 智能续播（含 4 首「推荐」自动追加） | 酷狗 FLAC 播放（点播放从 4:14 继续） |
+| --- | --- |
+| ![智能续播](docs/screenshots/39-v1.3-队列智能续播.png) | ![酷狗](docs/screenshots/29-v1.3-点播放从上次进度继续.png) |
+
+**v1.3.1 · 首页去 TRENDING · R8 瘦身 3.44 MB · 发现页榜单提前 · 推荐质量门槛**
+
+| 首页（无 TRENDING，无历史不显示 RECENT） | 首页仅 RECENT 最近搜索 | 发现页（榜单提前 + 分类按天缓存标注） |
 | --- | --- | --- |
-| ![智能续播](docs/screenshots/39-v1.3-队列智能续播.png) | ![分段](docs/screenshots/35-v1.3-搜索专辑分段.png) | ![酷狗](docs/screenshots/29-v1.3-点播放从上次进度继续.png) |
+| ![首页无TRENDING](docs/screenshots/44-v1.3.1-首页无TRENDING(无历史).png) | ![仅RECENT](docs/screenshots/45-v1.3.1-首页仅RECENT最近搜索.png) | ![发现页](docs/screenshots/40-v1.3.1-发现页(榜单提前).png) |
+
+| 榜单分组（官方/特色/语言/全球） | 榜单详情（酷我热歌榜 80 首） | 分类歌单（粤语金曲 · 标注 0.5 积分/天） |
+| --- | --- | --- |
+| ![榜单分组](docs/screenshots/42-v1.3.1-发现页榜单分组.png) | ![榜单详情](docs/screenshots/41-v1.3.1-榜单详情(酷我热歌榜80首).png) | ![分类歌单](docs/screenshots/43-v1.3.1-发现页分类歌单(粤语金曲).png) |
+
+| 搜索 · 单曲（Jay 70 首） | 搜索 · 专辑分段 | 专辑详情（即兴曲） |
+| --- | --- | --- |
+| ![单曲](docs/screenshots/51-v1.3.1-搜索单曲结果(Jay 70首).png) | ![专辑分段](docs/screenshots/46-v1.3.1-搜索专辑分段.png) | ![专辑详情](docs/screenshots/47-v1.3.1-专辑详情(即兴曲).png) |
+
+| 搜索 · 歌手分段 | 歌手页（周杰伦 30 首） | 播放中 · 通知栏媒体控制 |
+| --- | --- | --- |
+| ![歌手分段](docs/screenshots/52-v1.3.1-搜索歌手分段.png) | ![歌手页](docs/screenshots/49-v1.3.1-歌手页播放中.png) | ![通知栏](docs/screenshots/50-v1.3.1-通知栏媒体控制.png) |
 

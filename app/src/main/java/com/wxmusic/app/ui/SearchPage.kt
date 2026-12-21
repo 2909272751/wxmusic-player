@@ -100,7 +100,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wxmusic.app.WxApp
 import com.wxmusic.app.core.ApiException
-import com.wxmusic.app.core.HotWords
 import com.wxmusic.app.core.Quality
 import com.wxmusic.app.core.QualityPlan
 import com.wxmusic.app.core.RecordMatch
@@ -303,7 +302,6 @@ fun SearchPage(
 
     // 来源选择：初始为设置里的默认音源；切换后立即按新来源重搜（若有查询词）
     var source by remember { mutableStateOf(ctrl.selectedSource) }
-    var showAllHot by remember { mutableStateOf(false) }
     var searchType by remember { mutableIntStateOf(0) }   // 0 单曲 / 1 专辑 / 2 歌单 / 3 歌手
     val searching = st.searching
     val display = st.results
@@ -447,38 +445,21 @@ fun SearchPage(
             }
         }
 
-        // ============ 热门搜索 / 最近搜索（仅在未输入关键词时展示，结果出现后让位给列表） ============
-        if (st.query.isBlank()) item(key = "hot") {
+        // ============ 最近搜索（仅在未输入关键词且有历史时展示） ============
+        if (st.query.isBlank() && settings.searchHistory.isNotEmpty()) item(key = "recent") {
             Column(Modifier.padding(horizontal = 20.dp)) {
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(22.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Eyebrow("TRENDING", Palette.TextTertiary, Modifier.weight(1f))
-                    if (showAllHot) Text("收起", color = Palette.TextSecondary, style = MaterialTheme.typography.labelMedium, modifier = Modifier.pressScale(0.92f, true) { showAllHot = false }.padding(6.dp))
+                    Icon(Icons.Rounded.History, null, tint = Palette.TextTertiary, modifier = Modifier.size(13.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Eyebrow("RECENT", Palette.TextTertiary, Modifier.weight(1f))
+                    Text("清空", color = Palette.TextTertiary, style = MaterialTheme.typography.labelMedium, modifier = Modifier.pressScale(0.92f, true) { app.settings.clearSearchHistory() }.padding(4.dp))
                 }
-                Spacer(Modifier.height(12.dp))
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val list = if (showAllHot) HotWords.LIST else HotWords.LIST.take(10)
-                    for (w in list) HotChip(w, highlighted = st.query.trim() == w) { ctrl.updateQuery(w); doSearch(w) }
-                    if (!showAllHot) HotChip("更多 ▾", highlighted = false) { showAllHot = true }
+                Spacer(Modifier.height(10.dp))
+                FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (h in settings.searchHistory) HotChip(h, highlighted = false) { ctrl.updateQuery(h); doSearch(h) }
                 }
-                if (settings.searchHistory.isNotEmpty()) {
-                    Spacer(Modifier.height(18.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.History, null, tint = Palette.TextTertiary, modifier = Modifier.size(13.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Eyebrow("RECENT", Palette.TextTertiary, Modifier.weight(1f))
-                        Text("清空", color = Palette.TextTertiary, style = MaterialTheme.typography.labelMedium, modifier = Modifier.pressScale(0.92f, true) { app.settings.clearSearchHistory() }.padding(6.dp))
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (h in settings.searchHistory) HotChip(h, highlighted = false) { ctrl.updateQuery(h); doSearch(h) }
-                    }
-                }
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(16.dp))
             }
         }
 

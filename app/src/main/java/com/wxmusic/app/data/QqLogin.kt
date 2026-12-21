@@ -50,11 +50,7 @@ class QqLoginSession(
         fun get(name: String): String? = synchronized(store) { store.firstOrNull { it.name == name }?.value }
     }
 
-    private val http = OkHttpClient.Builder()
-        .cookieJar(memJar)
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .connectTimeout(10, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS).build()
+    private val http = Http.forQqLogin(memJar, longPoll = true)
 
     private fun get(url: String, referer: String, extraCookie: String? = null): Pair<Int, String> {
         val rb = Request.Builder().url(url).header("User-Agent", ua).header("Referer", referer)

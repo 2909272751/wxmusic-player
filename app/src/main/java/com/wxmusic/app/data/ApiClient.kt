@@ -33,13 +33,8 @@ class ApiClient(private val baseUrl: String = DEFAULT_BASE) {
 
     @Volatile var apiKey: String = ""
 
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .writeTimeout(10, TimeUnit.SECONDS)
-        .callTimeout(14, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
-        .build()
+    // 共享全局 OkHttp 连接池（见 Http.kt），仅覆盖 API 短超时
+    private val http: OkHttpClient = Http.forApi()
 
     private fun url(ep: String, params: List<Pair<String, String>>): String {
         val sb = StringBuilder(baseUrl)
@@ -61,6 +56,16 @@ class ApiClient(private val baseUrl: String = DEFAULT_BASE) {
     }
 
     private fun getJson(ep: String, params: List<Pair<String, String>>): JsonObject {
+        // 非鉴权/非 4xx 的瞬时网络错误（超时/连接中断）自动短重试 1 次，避免一次抖动就失败
+        try {
+            return getJsonOnce(ep, params)
+        } catch (e: ApiException) {
+            if (e.isAuth || e.errcode == 11001 || e.errcode == 11002 || (e.errcode != null && e.errcode in 400..499) || !e.retryable) throw e
+            return getJsonOnce(ep, params)
+        }
+    }
+
+    private fun getJsonOnce(ep: String, params: List<Pair<String, String>>): JsonObject {
         if (apiKey.isBlank()) throw ApiException(11002, "尚未填写万象数据 API Key，请到「设置」中填写", isAuth = true, retryable = false)
         val req = Request.Builder().url(url(ep, params)).header("User-Agent", UA).header("Accept", "application/json").get().build()
         val body: String

@@ -25,7 +25,7 @@ import java.util.Collections
 /**
  * 播放用数据源工厂：
  * - OkHttp（统一 UA；按 CDN 域名在 open 时给 DataSpec 注入 Referer：B站/网易云必须，其他来源不需要）
- * - 边播边缓存（LRU，默认 512 MB；ExoPlayer CacheDataSource，缓存 key 即 URL）
+ * - 边播边缓存（LRU，256 MB；ExoPlayer CacheDataSource，缓存 key 即 URL）
  * - 允许跨协议重定向（http → https）
  */
 @OptIn(UnstableApi::class)
@@ -37,7 +37,8 @@ class MediaHttpFactory(
 ) : DataSource.Factory {
 
     companion object {
-        const val MAX_CACHE_BYTES = 512L * 1024 * 1024
+        // 边播边缓存上限 256 MB（原 512 MB：移动端省存储，LRU 自动淘汰最久未播的）
+        const val MAX_CACHE_BYTES = 256L * 1024 * 1024
 
         /** 按 CDN 域名决定 Referer；B站/网易云必须，其他返回 null（实测任意 UA 均可直连） */
         fun refererFor(url: String): String? = MediaReferer.forUrl(url)

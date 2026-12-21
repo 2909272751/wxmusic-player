@@ -705,16 +705,32 @@ class V130LogicTest {
         assertTrue(RecommendLogic.score(seed, other) >= 2.0 && RecommendLogic.score(seed, other) < 3.0)   // 同语种（粤语/港）其他歌手
         assertTrue(RecommendLogic.score(seed, sameArtist1) >= 3.0)
         assertTrue(RecommendLogic.score(seed, english) < 1.0)
+        // 质量门槛（v1.3.1）：只有同语种、无其他强信号的其他歌手不再进入推荐（此前导致无关华语歌误召回）
+        assertFalse(RecommendLogic.eligible(seed, other))          // 李克勤：仅同语种 → 不合格
+        assertFalse(RecommendLogic.eligible(seed, asia))           // 五月天：仅同语种（国语→chinese? seed 粤语→cantonese）→ 不合格
+        assertTrue(RecommendLogic.eligible(seed, sameArtist1))     // 同歌手 → 合格
+        assertTrue(RecommendLogic.eligible(seed, Song(source = Src.KUWO, id = "x", title = "海阔天空 (另一个版本)", artist = "某歌手", album = "乐与怒")))  // 同专辑 → 合格
+        assertTrue(RecommendLogic.eligible(seed, Song(source = Src.KUWO, id = "y", title = "海阔天空 纪念版", artist = "群星", album = "")))  // 标题相关 + 同语种 → 合格
+        assertTrue(RecommendLogic.score(seed, Song(source = Src.KUWO, id = "z", title = "Hotel California", artist = "Eagles")) < 1.0)
         // 排序 + 过滤 + 多样性：种子自身/变体/已在队列排除；同歌手默认最多 2 首（BEYOND 4 首候选只取 2 首），其余歌手补足
+        // 质量门槛后：仅 BEYOND(1,2,3) 合格；同歌手上限 2 首 → limit=4 时只返回 2 首（不会再混入无关歌手）
         val ranked = RecommendLogic.rank(seed, cands, excludeKeys = setOf("kuwo|4"), limit = 4, maxPerArtist = 2)
         assertFalse(ranked.any { it.key == seed.key || it.key == "kuwo|4" || it.key == "kuwo|5" || it.key == "kuwo|6" })
-        assertEquals(2, ranked.count { it.artist == "BEYOND" })   // 多样性上限：BEYOND 最多 2 首，其余名额给同语种其他歌手
+        // 只保留真正相似的 BEYOND（3 首）：前 2 首按多样性选出，不足 limit 时第 3 首补位；李克勤/五月天（仅同语种）不再进入
+        assertEquals(3, ranked.size)
+        assertEquals(3, ranked.count { it.artist == "BEYOND" })
         assertEquals("kuwo|1", ranked.first().key)   // 光辉岁月 同歌手最高分
-        assertTrue(ranked.map { it.id }.contains("7"))   // 李克勤（同语种）补位
-        // 不限 limit=10 时，被同歌手上限挤掉的会补到后面
+        assertFalse(ranked.any { it.id == "7" || it.id == "10" })
+        // 加入带「标题相关 + 已入库」的其他歌手（群星/谭咏麟 合唱版不算变体）→ 多样性：BEYOND 最多 2 首，其余名额给这些相关歌手
+        val aTribute = Song(source = Src.KUWO, id = "11", title = "海阔天空 纪念合唱", artist = "群星", album = "")
+        val aCover = Song(source = Src.KUWO, id = "12", title = "海阔天空 致敬谭咏麟", artist = "谭咏麟", album = "")
+        val ranked2 = RecommendLogic.rank(seed, cands + aTribute + aCover, excludeKeys = setOf("kuwo|4"), recordedKeys = setOf("kuwo|11", "kuwo|12"), limit = 4, maxPerArtist = 2)
+        assertEquals(2, ranked2.count { it.artist == "BEYOND" })
+        assertTrue(ranked2.any { it.id == "11" || it.id == "12" })
+        // 不限 limit=10 时：合格候选 = BEYOND 4 首（1,2,3 + 同专辑情人 4）→ 前 2 + 被同歌手上限挤掉的在不足 limit 时补位
         val rankedAll = RecommendLogic.rank(seed, cands, excludeKeys = emptySet(), limit = 10, maxPerArtist = 2)
         assertFalse(rankedAll.any { it.key == "kuwo|5" || it.key == "kuwo|6" })
-        assertEquals(4, rankedAll.count { it.artist == "BEYOND" })  // 前 2 + 同歌手上限挤掉的 2 首在不足 limit 时补位
+        assertEquals(4, rankedAll.count { it.artist == "BEYOND" })
         // 触发条件：剩余 ≤ 2 且无 manual 才触发
         val q = listOf(seed.copy(queueTag = ""), sameArtist1.copy(queueTag = "auto"), sameArtist2.copy(queueTag = "auto"))
         assertTrue(RecommendLogic.shouldAutoContinue(q, 1, enabled = true, alreadyTriggered = false, threshold = 2))

@@ -26,12 +26,15 @@ class DiscoverRepository(private val api: ApiClient, val ledger: PointLedger) {
     private fun put(key: String, value: Any, ttlMs: Long = ttl) { cache[key] = CacheEntry(value, System.currentTimeMillis() + ttlMs) }
     fun clearCache() = cache.clear()
 
+    /** 捕获普通异常但继续抛出 CancellationException（避免协程取消被吞掉后继续执行） */
+    private inline fun <T> apiSafe(block: () -> T): Result<T> = try { Result.success(block()) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { Result.failure(e) }
+
     /** 榜单分组（酷我为主；失败再试网易云/咪咕）；缓存 1h */
     suspend fun topLists(): List<TopListGroup> = withContext(Dispatchers.IO) {
         get("topLists")?.let { return@withContext it as List<TopListGroup> }
         var res: List<TopListGroup> = emptyList()
         for (src in listOf(com.wxmusic.app.core.Src.KUWO, com.wxmusic.app.core.Src.WANGYI, com.wxmusic.app.core.Src.MIGU)) {
-            res = runCatching { api.topLists(src) }.getOrDefault(emptyList())
+            res = apiSafe { api.topLists(src) }.getOrDefault(emptyList())
             if (res.isNotEmpty()) break
         }
         if (res.isNotEmpty()) put("topLists", res)
@@ -53,7 +56,7 @@ class DiscoverRepository(private val api: ApiClient, val ledger: PointLedger) {
         var res: List<CollectionCard> = emptyList()
         for (src in listOf(com.wxmusic.app.core.Src.KUWO, com.wxmusic.app.core.Src.WANGYI)) {
             ledger.addSearch(src)
-            res = runCatching { api.searchCollections(src, keyword, type, page) }.getOrDefault(emptyList())
+            res = apiSafe { api.searchCollections(src, keyword, type, page) }.getOrDefault(emptyList())
             if (res.isNotEmpty()) break
         }
         if (res.isNotEmpty()) put(key, res)
@@ -67,7 +70,7 @@ class DiscoverRepository(private val api: ApiClient, val ledger: PointLedger) {
         var res: List<ArtistCard> = emptyList()
         for (src in listOf(com.wxmusic.app.core.Src.KUWO, com.wxmusic.app.core.Src.WANGYI)) {
             ledger.addSearch(src)
-            res = runCatching { api.searchArtists(src, keyword, page) }.getOrDefault(emptyList())
+            res = apiSafe { api.searchArtists(src, keyword, page) }.getOrDefault(emptyList())
             if (res.isNotEmpty()) break
         }
         if (res.isNotEmpty()) put(key, res)
@@ -80,12 +83,20 @@ class DiscoverRepository(private val api: ApiClient, val ledger: PointLedger) {
         get(key)?.let { return@withContext it as List<CollectionCard> }
         var res: List<CollectionCard> = emptyList()
         for (kw in topic.keywords) {
-            res = runCatching { api.searchCollections(com.wxmusic.app.core.Src.KUWO, kw, topic.type, 1) }.getOrDefault(emptyList())
+            res = apiSafe { api.searchCollections(com.wxmusic.app.core.Src.KUWO, kw, topic.type, 1) }.getOrDefault(emptyList())
                 .filter { it.title.isNotBlank() && it.worksNum >= 0 }
             if (res.isNotEmpty()) break
         }
-        if (res.isNotEmpty()) put(key, res)
+        if (res.isNotEmpty()) put(key, res, ttlUntilMidnight())
         res
+    }
+
+    /** 到当天 24:00 的毫秒数（分类结果按天缓存） */
+    private fun ttlUntilMidnight(): Long {
+        val c = java.util.Calendar.getInstance()
+        val now = c.timeInMillis
+        c.set(java.util.Calendar.HOUR_OF_DAY, 24); c.set(java.util.Calendar.MINUTE, 0); c.set(java.util.Calendar.SECOND, 0); c.set(java.util.Calendar.MILLISECOND, 0)
+        return (c.timeInMillis - now).coerceAtLeast(60_000L)
     }
 
     /** 专辑 / 歌单 / 榜单 详情（缓存 30 分钟） */

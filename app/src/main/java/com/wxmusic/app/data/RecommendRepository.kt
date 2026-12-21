@@ -100,13 +100,38 @@ class RecommendRepository(
         val hit = cache[ck]?.takeIf { it.day == today() }?.list
         if (hit != null) return RecommendLogic.rank(seed, hit, excludeKeys, recorded, limit, jitterSeed = 0L)
         val pool = LinkedHashMap<String, Song>()
+        val trusted = HashSet<String>()
         val artistMain = seed.artist.split('/', '&', '、', ',').firstOrNull()?.trim().orEmpty()
         if (artistMain.length >= 2 && !artistMain.contains("未知")) {
             for (s in searchCheapest(artistMain)) pool.putIfAbsent(s.key, s)
         }
-        val ranked10 = RecommendLogic.rank(seed, pool.values.toList(), emptySet(), recorded, 14, jitterSeed = 0L)
+        // 语种增强：种子为粤语/日语/韩语/英文歌手时，把对应「经典歌单」的前若干首也作为候选（歌单按天缓存，只在当天首次多花约 1 积分）
+        val loc = RecommendLogic.localeOf(seed)
+        val sheetKw = when (loc) { "cantonese" -> "粤语金曲"; "japanese" -> "日语 经典"; "korean" -> "韩语 热门"; "english" -> "英文经典"; else -> null }
+        if (sheetKw != null) {
+            for (s in localeSheetSongs(sheetKw)) { pool.putIfAbsent(s.key, s); trusted += s.key }
+        }
+        val ranked10 = RecommendLogic.rank(seed, pool.values.toList(), emptySet(), recorded, 16, jitterSeed = 0L, trustedKeys = trusted)
         if (ranked10.isNotEmpty()) cache[ck] = Entry(ranked10, today())
-        return RecommendLogic.rank(seed, ranked10, excludeKeys, recorded, limit, jitterSeed = 0L)
+        return RecommendLogic.rank(seed, ranked10, excludeKeys, recorded, limit, jitterSeed = 0L, trustedKeys = trusted)
+    }
+
+    /** 语种经典歌单：酷我 type=sheet 搜第一个歌单（约 0.5 积分）→ sheetInfo 取歌（约 0.5 积分）；结果按天缓存，失败静默返回空 */
+    private val localeSheets = ConcurrentHashMap<String, Pair<List<Song>, String>>()
+    private suspend fun localeSheetSongs(keyword: String): List<Song> {
+        localeSheets[keyword]?.takeIf { it.second == today() }?.let { return it.first }
+        return try {
+            ledger.addSearch(Src.KUWO)
+            val sheets = api.searchCollections(Src.KUWO, keyword, com.wxmusic.app.core.SearchType.SHEET, 1)
+            val best = sheets.firstOrNull { it.worksNum >= 20 || it.worksNum == 0 } ?: sheets.firstOrNull() ?: return emptyList()
+            ledger.addSearch(Src.KUWO)
+            val d = api.collectionDetail(Src.KUWO, com.wxmusic.app.core.DetailKind.SHEET, best.id, best, 1)
+            val list = d.songs.take(80)
+            if (list.isNotEmpty()) localeSheets[keyword] = list to today()
+            list
+        } catch (e: Exception) {
+            emptyList()
+        }
     }
 
     /** 用积分最低的可用万象源搜索一次（酷我 0.5 → 咪咕 0.5 → 网易云 1.0）；QQ 账号已登录时也并发取 0 积分结果 */

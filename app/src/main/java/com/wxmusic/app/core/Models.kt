@@ -304,11 +304,3 @@ data class LocalPlaylist(
 /** 播放模式 */
 enum class PlayMode(val label: String) { ORDER("顺序播放"), REPEAT_ONE("单曲循环"), SHUFFLE("随机播放") }
 
-/** 搜索框热门词 */
-object HotWords {
-    val LIST = listOf(
-        "周杰伦 晴天", "林俊杰 江南", "陈奕迅 十年", "刘德华 忘情水", "邓紫棋 泡沫", "稻香", "七里香",
-        "富士山下", "海阔天空", "后来", "杨千嬅 少女的祈祷", "五月天 突然好想你", "王菲 红豆", "薛之谦 演员",
-        "张学友 吻别", "莫文蔚 阴天", "孙燕姿 遇见"
-    )
-}

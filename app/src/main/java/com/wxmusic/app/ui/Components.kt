@@ -375,15 +375,21 @@ fun GhostButton(text: String, modifier: Modifier = Modifier, color: Color = Pale
 /** 圆形图标按钮（按下回弹） */
 @Composable
 fun RoundIconButton(modifier: Modifier = Modifier, size: Dp = 44.dp, background: Color = Color(0x0FFFFFFF), border: Color = Color.Transparent, onClick: () -> Unit, content: @Composable () -> Unit) {
+    // 触控区至少 44dp，视觉尺寸仍为 size（紧凑行内 34dp 图标也能轻松点中）
+    val touch = maxOf(size, 44.dp)
     Box(
-        modifier = modifier
-            .pressScale(0.88f, true, onClick)
-            .size(size)
-            .clip(CircleShape)
-            .background(background)
-            .then(if (border != Color.Transparent) Modifier.border(1.dp, border, CircleShape) else Modifier),
+        modifier = modifier.size(touch).pressScale(0.88f, true, onClick),
         contentAlignment = Alignment.Center
-    ) { content() }
+    ) {
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(background)
+                .then(if (border != Color.Transparent) Modifier.border(1.dp, border, CircleShape) else Modifier),
+            contentAlignment = Alignment.Center
+        ) { content() }
+    }
 }
 
 /** 自定义 Toast（墨色卡片 + 左侧状态色条） */

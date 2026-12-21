@@ -80,12 +80,9 @@ class HistoryStore(private val app: Context) {
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     private var saveJob: kotlinx.coroutines.Job? = null
 
-    init { load() }
-
-    private fun load() {
-        runCatching {
-            if (file.exists() && file.length() > 0) _entries.value = json.decodeFromString(ListSerializer(HistoryEntry.serializer()), file.readText())
-        }
+    init {
+        // 异步加载：不在主线程读 200 条历史 JSON（冷启动零阻塞）
+        scope.launch { runCatching { if (file.exists() && file.length() > 0) _entries.value = json.decodeFromString(ListSerializer(HistoryEntry.serializer()), file.readText()) } }
     }
 
     private fun saveSoon() {

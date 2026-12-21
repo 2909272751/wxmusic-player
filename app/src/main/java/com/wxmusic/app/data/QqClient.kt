@@ -32,9 +32,7 @@ import kotlin.random.Random
 
 /** QQ 音乐（官方账号音源）直连客户端：搜索 / 取 vkey / 歌词 / 登录态校验，全部手机直连腾讯接口 */
 class QqClient(
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS).readTimeout(16, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true).build()
+    private val client: OkHttpClient = Http.forQq()
 ) {
     companion object {
         const val MUSICU = "https://u.y.qq.com/cgi-bin/musicu.fcg"
