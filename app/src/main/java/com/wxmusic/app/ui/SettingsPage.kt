@@ -140,14 +140,12 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                 Spacer(Modifier.height(12.dp))
                 Text("设置", style = MaterialTheme.typography.displayMedium, color = Palette.TextPrimary)
                 Spacer(Modifier.height(6.dp))
-                Text("API Key · 默认音源 · 播放/下载音质 · 缓存 · 关于", style = MaterialTheme.typography.bodyMedium, color = Palette.TextSecondary)
-                Spacer(Modifier.height(6.dp))
             }
         }
 
         // ============ API Key ============
         item(key = "apiKey") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "01", title = "万象数据 API Key", subtitle = "在 api.vsaa.cn → 令牌管理 获取（sk- 开头）。已预填开发测试 Key，可替换为你自己的。") {
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "01", title = "万象数据 API Key", subtitle = "api.vsaa.cn → 令牌管理（sk- 开头）") {
                 val shape = RoundedCornerShape(16.dp)
                 val valid = keyInput.trim().startsWith("sk-") && keyInput.trim().length >= 16
                 val savedOk = keyInput.trim() == s.apiKey.trim()
@@ -245,7 +243,7 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
             var showQr by remember { mutableStateOf(false) }
             var showCookie by remember { mutableStateOf(false) }
             var checking by remember { mutableStateOf(false) }
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "02", title = "QQ 音乐账号（官方直连 · 0 积分）", subtitle = "登录官方 QQ 音乐账号后，可用 SVIP 音质（臻品母带 / 全景声 / Hi-Res / FLAC）直连腾讯接口播放，不消耗万象积分。凭证经 Android Keystore 加密后仅保存在本机。") {
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "02", title = "QQ 音乐账号 · 0 积分", subtitle = "官方直连，可用 SVIP 音质；凭证仅加密保存在本机") {
                 val cred = qqCred
                 if (cred != null && cred.isValid) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -299,7 +297,7 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text("未登录", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
-                            Text("未登录仍可搜索与入库 QQ 音乐曲目；播放需登录（否则无法获取 vkey）。", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                            Text("可搜索、入库；播放需登录", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     Spacer(Modifier.height(12.dp))
@@ -316,8 +314,6 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                         }
                     }
                 }
-                Spacer(Modifier.height(12.dp))
-                Note("方式一：扫码登录（推荐，自动完成授权，无需抓 Cookie）。方式二：在电脑浏览器登录 y.qq.com 后复制 Cookie 粘贴。登录失败/过期时可随时点「校验 / 刷新」。QQ 音乐音源与万象 API 的「QQ音乐（维护中）」是两个独立来源：前者是官方账号接口直连，后者是万象代理接口。")
             }
             if (showQr) com.wxmusic.app.ui.QqLoginDialog(app, onDismiss = { showQr = false }, onLoggedIn = { }, initialMode = 0)
             if (showCookie) com.wxmusic.app.ui.QqLoginDialog(app, onDismiss = { showCookie = false }, onLoggedIn = { }, initialMode = 1)
@@ -325,7 +321,7 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
 
         // ============ 默认音源 ============
         item(key = "src") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "02", title = "默认音源", subtitle = "首页搜索默认使用的来源；每次搜索前也会在首页显示并可随时切换，选单源可省积分。") {
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "03", title = "默认音源", subtitle = "单源搜索更省积分") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (def in Sources.ALL) {
                         val selected = s.defaultSource == def.key
@@ -353,14 +349,12 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                         }
                     }
                 }
-                Spacer(Modifier.height(12.dp))
-                Note("自动 = 酷我 + 网易云 + 咪咕 并发搜索并合并去重（约 1.5–2 积分/次）；单源：酷我 / 咪咕 / JOOX / B站 ≈0.5，网易云 / 酷狗 / 汽水 ≈1，QQ音乐维护中。")
             }
         }
 
         // ============ 默认播放音质 ============
         item(key = "qual") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "03", title = "默认播放音质", subtitle = "在线播放解析时优先请求的音质；源/歌曲不支持时自动依次降级：臻品母带 → FLAC → 320K → 128K。选「臻品母带」时，酷我曲目会走 master（约 180–200 MB，加密 .mflac 实时解密为 FLAC 播放）；其他来源只声明 FLAC 及以下时不会浪费积分去请求母带。") {
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "04", title = "默认播放音质", subtitle = "源或歌曲不支持时自动降级") {
                 QualityChoices(selected = s.defaultQuality) { key ->
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     app.settings.update { it.copy(defaultQuality = key) }
@@ -372,7 +366,7 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("优先播放本地文件", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
-                        Text("已下载到手机的同名歌曲直接播放本地文件，0 积分且离线可用", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                        Text("0 积分 · 离线可播", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
                     }
                     Spacer(Modifier.width(10.dp))
                     Switch(checked = s.preferLocal, onCheckedChange = { v -> app.settings.update { it.copy(preferLocal = v) }; app.showToast(if (v) "已开启：优先播放本地文件" else "已关闭：始终在线播放") }, colors = switchColors())
@@ -387,7 +381,7 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                 // 统计本地文件里实际降级下载的比例提示（有 320K/128K 本地文件时提示）
                 local.count { it.localQuality.isNotBlank() && !Quality.isLossless(it.localQuality) }
             }
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "04", title = "默认下载音质", subtitle = "下载到手机（Music/${LibraryStore_ALBUM}/）时优先请求的音质；同样按 臻品母带 → FLAC → 320K → 128K 自动降级。选「臻品母带」时酷我会下载加密 .mflac 并在手机内边下边解密，保存为明文 .flac（约 180–200 MB/首）。") {
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "05", title = "默认下载音质", subtitle = "保存到 Music/$LibraryStore_ALBUM/ · 不支持时自动降级") {
                 QualityChoices(selected = s.downloadQuality) { key ->
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     app.settings.update { it.copy(downloadQuality = key) }
@@ -395,38 +389,36 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                 }
                 if (dlFallback > 0) {
                     Spacer(Modifier.height(10.dp))
-                    Note("本机已有 $dlFallback 首本地文件因源不支持而无损降级下载（实际音质见「我的曲库」里的本地文件标签）。")
+                    Note("本机已有 $dlFallback 首本地文件为降级音质")
                 }
             }
         }
 
-        // ============ 积分说明 ============
+        // ============ 积分（紧凑两行） ============
         item(key = "points") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "05", title = "积分规则与省费技巧", subtitle = "本机估算：累计消耗 ≈${ledger.fmtPts()} 积分 · 缓存/本地已省下 ≈${saved.fmtPts()} 积分（实际以万象后台账单为准）") {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    PointRow("在线搜索 · 自动 3 源", "约 1.5–2 积分/次", Palette.Accent2)
-                    PointRow("在线搜索 · 单源", "0.5（酷我/咪咕/JOOX/B站）· 1（网易云/酷狗/汽水）", Palette.Accent2)
-                    PointRow("解析播放地址", "0.5–1 积分/首（按实际解析到的音质）", Palette.Accent2)
-                    PointRow("入库记录", "0 积分 · 只保存歌曲信息，不下载文件", Palette.Good)
-                    PointRow("搜索命中入库记录", "0 积分 · 不调用 API，直接显示", Palette.Good)
-                    PointRow("240 秒内重播同一首", "0 积分 · 命中内存地址缓存", Palette.Good)
-                    PointRow("播放已下载本地文件", "0 积分 · 离线可用", Palette.Good)
-                    PointRow("歌词", "不单独计费（随接口免费返回）", Palette.Good)
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "06", title = "积分", subtitle = null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    MiniStat("本机估算消耗", "≈${ledger.fmtPts()}", Palette.Accent2, Modifier.weight(1f))
+                    Spacer(Modifier.width(10.dp))
+                    MiniStat("缓存/本地省下", "≈${saved.fmtPts()}", Palette.Good, Modifier.weight(1f))
                 }
-                Spacer(Modifier.height(12.dp))
-                Note("体验包参考：¥9.9 / 1000 积分。省费建议：① 首页手动选 0.5 积分的单源；② 常听的歌先「入库」，之后搜索 0 积分命中；③ 喜欢的歌下载到本地，之后播放 0 积分。")
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("入库 / 命中入库记录 / 本地文件 / QQ账号音源：0 积分", color = Palette.Good, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    GhostButton("重置") { app.ledger.reset(); app.showToast("已重置积分估算") }
+                }
             }
         }
 
         // ============ 播放与歌词 ============
         item(key = "play") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "06", title = "播放与歌词", subtitle = "播放内核 Media3 ExoPlayer：直连 CDN、边播边缓存、音频焦点、耳机拔出暂停、来电打断、后台与锁屏控制。") {
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "07", title = "歌词字号", subtitle = null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Lyrics, null, tint = Palette.Accent2, modifier = Modifier.size(19.dp))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("歌词字号", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
-                        Text("${(s.lyricFontScale * 100).toInt()}%（播放页歌词视图生效）", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                        Text("${(s.lyricFontScale * 100).toInt()}%", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
+                        Text("播放页歌词视图生效", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
                     }
                     Row(
                         Modifier.clip(CircleShape).background(Color(0x0FFFFFFF)).border(1.dp, Palette.LineStrong, CircleShape).pressScale(0.92f, true) { app.settings.update { it.copy(lyricFontScale = (it.lyricFontScale - 0.1f).coerceIn(0.8f, 1.4f)) } }.padding(horizontal = 14.dp, vertical = 8.dp)
@@ -441,50 +433,34 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
 
         // ============ 缓存管理 ============
         item(key = "cache") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "07", title = "缓存管理", subtitle = "缓存命中可以避免重复扣费；清理后不影响入库记录与已下载的本地文件。") {
-                CacheRow("播放边播边缓存（LRU ≤ 512 MB）", Text.fmtSize(mediaCacheBytes).ifBlank { "0 KB" }, Palette.Accent2) { confirmClear = "media" }
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "08", title = "缓存", subtitle = null) {
+                CacheRow("播放缓存", Text.fmtSize(mediaCacheBytes).ifBlank { "0 KB" }, Palette.Accent2) { confirmClear = "media" }
                 CacheRow("封面缓存", Text.fmtSize(coverCacheBytes).ifBlank { "0 KB" }, Palette.Gold) { confirmClear = "cover" }
-                CacheRow("歌词缓存（1 小时有效）", Text.fmtSize(lyricCacheBytes).ifBlank { "0 KB" }, Palette.Good) { confirmClear = "lyric" }
-                CacheRow("播放地址缓存（240 秒有效）", "$urlCacheCount / 160 条", Palette.Accent) { confirmClear = "url" }
+                CacheRow("歌词缓存", Text.fmtSize(lyricCacheBytes).ifBlank { "0 KB" }, Palette.Good) { confirmClear = "lyric" }
+                CacheRow("播放地址缓存", "$urlCacheCount / 160 条", Palette.Accent) { confirmClear = "url" }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GhostButton("刷新统计", Modifier.weight(1f)) { tick++ }
+                    GhostButton("刷新", Modifier.weight(1f)) { tick++ }
                     GhostButton("清空全部缓存", Modifier.weight(1f), color = Color(0xFFFFC9D0), fill = Palette.Bad.copy(alpha = 0.12f), borderColor = Palette.Bad.copy(alpha = 0.45f)) { confirmClear = "all" }
-                }
-                Spacer(Modifier.height(12.dp))
-                Hairline()
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("重置积分估算统计", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
-                        Text("只清零本机估算的累计积分（≈${ledger.fmtPts()}）", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
-                    }
-                    GhostButton("重置") { app.ledger.reset(); app.showToast("已重置本机积分估算") }
                 }
             }
         }
 
-        // ============ 关于 ============
+        // ============ 关于（极简） ============
         item(key = "about") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "08", title = "关于万象点歌台", subtitle = null) {
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "09", title = "关于", subtitle = null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(Palette.BrandGradient), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.MusicNote, null, tint = Palette.Ink, modifier = Modifier.size(28.dp))
+                    Box(Modifier.size(48.dp).clip(RoundedCornerShape(15.dp)).background(Palette.BrandGradient), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.MusicNote, null, tint = Palette.Ink, modifier = Modifier.size(26.dp))
                     }
                     Spacer(Modifier.width(12.dp))
                     Column {
-                        Text("万象点歌台", style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary)
-                        Text("版本 v${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）· 包名 ${BuildConfig.APPLICATION_ID}", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary)
+                        Text("聚合音乐", style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary)
+                        Text("v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · ${BuildConfig.APPLICATION_ID}", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary)
                     }
                 }
-                Spacer(Modifier.height(14.dp))
-                AboutLine(Icons.Rounded.AutoAwesome, "搜索 / 解析 / 歌词由 万象数据 API（api.vsaa.cn）提供")
-                AboutLine(Icons.Rounded.Memory, "纯客户端直连：手机 → api.vsaa.cn → CDN，不经过任何自建服务器")
-                AboutLine(Icons.Rounded.Speed, "播放内核 Media3 ExoPlayer（FLAC/MP3/M4A 直连解码、边播边缓存、音频焦点、耳机拔出暂停、来电打断）")
-                AboutLine(Icons.Rounded.MusicNote, "支持来源：酷我 · 网易云 · 咪咕 · JOOX · 酷狗 · 汽水 · B站 · QQ音乐（维护中）")
-                AboutLine(Icons.Rounded.Security, "API Key 仅保存在本机设置中，不会上传到任何第三方")
-                Spacer(Modifier.height(8.dp))
-                Note("本应用仅用于个人学习与音乐欣赏；音乐版权归各平台与版权方所有，请支持正版。")
+                Spacer(Modifier.height(10.dp))
+                Text("数据：万象数据 API · QQ 音乐 · 酷我　|　播放/缓存：Media3 ExoPlayer · OkHttp · Coil · Jetpack Compose（Apache-2.0）", style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp), color = Palette.TextTertiary)
             }
         }
     }
@@ -494,12 +470,12 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
             "media" -> "播放边播边缓存"
             "cover" -> "封面缓存"
             "lyric" -> "歌词缓存"
-            "url" -> "播放地址缓存（清空后 240 秒内的重播可能需要重新解析）"
+            "url" -> "播放地址缓存"
             else -> "全部缓存（播放缓存、封面、歌词、播放地址缓存）"
         }
         ConfirmDialog(
             title = "清空$label？",
-            message = "清空后不影响入库记录与已下载的本地文件。",
+            message = "不影响入库记录与已下载的本地文件。",
             confirmText = "清空", danger = true,
             onConfirm = {
                 scope.launch {
@@ -534,24 +510,25 @@ private val LibraryStore_ALBUM = com.wxmusic.app.data.LibraryStore.ALBUM_DIR
 /** 三档音质单选列表（播放音质与下载音质共用） */
 @Composable
 private fun QualityChoices(selected: String, onSelect: (String) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // 7 档全部列出；每档右侧小字标注哪些来源提供（万象源没有的档位会自动降级到 FLAC/320K/128K）
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for ((key, title, desc) in Quality.CHOICES) {
             val isSel = selected == key
             val color = if (Quality.isLossless(key)) Palette.Good else if (key == Quality.K320) Palette.Accent2 else Palette.TextSecondary
-            val shape = RoundedCornerShape(18.dp)
+            val shape = RoundedCornerShape(16.dp)
             Row(
                 modifier = Modifier.fillMaxWidth().pressScale(0.98f, true) { onSelect(key) }.clip(shape)
                     .background(if (isSel) color.copy(alpha = 0.10f) else Color(0x06FFFFFF))
-                    .border(1.dp, if (isSel) color.copy(alpha = 0.65f) else Palette.Line, shape).padding(12.dp),
+                    .border(1.dp, if (isSel) color.copy(alpha = 0.65f) else Palette.Line, shape).padding(horizontal = 10.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(Modifier.size(46.dp).clip(RoundedCornerShape(13.dp)).background(color.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                    Text(Quality.badge(key), color = color, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold))
+                Box(Modifier.width(58.dp).height(36.dp).clip(RoundedCornerShape(11.dp)).background(color.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                    Text(Quality.badge(key), color = color, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold))
                 }
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(title, color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
-                    Text(desc, color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                    Text(title, color = Palette.TextPrimary, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                    Text(desc, color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                 }
                 Box(
                     Modifier.size(22.dp).clip(CircleShape).background(if (isSel) color else Color.Transparent).border(1.5.dp, if (isSel) color else Palette.TextTertiary, CircleShape),
@@ -592,6 +569,14 @@ private fun SectionCard(modifier: Modifier = Modifier, index: String, title: Str
         }
         Spacer(Modifier.height(14.dp))
         content()
+    }
+}
+
+@Composable
+private fun MiniStat(label: String, value: String, color: Color, modifier: Modifier = Modifier) {
+    Column(modifier.clip(RoundedCornerShape(14.dp)).background(Color(0x0FFFFFFF)).padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Text(label, color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+        Text(value, color = color, style = MaterialTheme.typography.titleLarge)
     }
 }
 

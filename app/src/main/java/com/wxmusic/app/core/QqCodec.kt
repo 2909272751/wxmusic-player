@@ -82,10 +82,19 @@ object QqQuality {
 
     val FULL: List<QqProbe> = listOf(MASTER_P, ATMOS_2_P, ATMOS_51_P, HIRES_P, FLAC_P, OGG640_P, K320_P, K128_P)
 
-    /** 依据偏好音质得到探测顺序：偏好 FLAC/母带/Hi-Res → 完整无损链；偏好 320K → [320K, 128K]；偏好 128K → [128K] */
+    /**
+     * 依据偏好音质得到探测顺序（母带 → 全景声 → Hi-Res → FLAC → OGG640 → 320K → 128K 逐级降级）：
+     * master → 完整链；atmos → 全景声起；hires → Hi-Res 起；flac → SQ 无损起；ogg640 → OGG640 起；320k → [320K,128K]；128k → [128K]。
+     * 一次请求带整条链的文件名，服务端按账号权限逐项返回 purl，取第一个可用的。
+     */
     fun chain(preferred: String): List<QqProbe> = when (preferred.lowercase()) {
-        K128 -> listOf(K128_P)
+        MASTER -> FULL
+        ATMOS -> listOf(ATMOS_2_P, ATMOS_51_P, HIRES_P, FLAC_P, OGG640_P, K320_P, K128_P)
+        HIRES -> listOf(HIRES_P, FLAC_P, OGG640_P, K320_P, K128_P)
+        FLAC -> listOf(FLAC_P, OGG640_P, K320_P, K128_P)
+        OGG640 -> listOf(OGG640_P, K320_P, K128_P)
         K320 -> listOf(K320_P, K128_P)
+        K128 -> listOf(K128_P)
         else -> FULL
     }
 

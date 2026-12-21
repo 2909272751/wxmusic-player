@@ -337,7 +337,7 @@ fun SearchPage(
             Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp)) {
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Eyebrow("WANXIANG · MUSIC", Palette.Accent2, Modifier.weight(1f))
+                    Eyebrow("JUHE · MUSIC", Palette.Accent2, Modifier.weight(1f))
                     PointsPill(app)
                     Spacer(Modifier.width(8.dp))
                     RoundIconButton(size = 38.dp, background = Color(0x0FFFFFFF), border = Palette.Line, onClick = onNavigateSettings) {
@@ -346,8 +346,6 @@ fun SearchPage(
                 }
                 Spacer(Modifier.height(12.dp))
                 Text("今夜，听点什么", style = MaterialTheme.typography.displayMedium, color = Palette.TextPrimary)
-                Spacer(Modifier.height(6.dp))
-                Text("直连万象数据 API · 搜全网 · 秒开播 · 一键入库", style = MaterialTheme.typography.bodyMedium, color = Palette.TextSecondary)
                 if (!online) {
                     Spacer(Modifier.height(12.dp))
                     Row(
@@ -418,15 +416,15 @@ fun SearchPage(
                 val def = Sources.def(source)
                 if (def != null && !def.maintaining) {
                     val desc = when (def.key) {
-                        Sources.AUTO -> "并发搜索 酷我 + 网易云 + 咪咕，合并去重、按匹配度排序。想省钱可在上方改选 0.5 积分的单源。"
-                        Src.KUWO -> "单源 · 速度快、曲库全，性价比高。"
-                        Src.WANGYI -> "单源 · 华语新歌与无损齐全，部分付费曲目可能无法解析。"
-                        Src.MIGU -> "单源 · 正版无损，0.5 积分里音质最稳。"
-                        Src.JOOX -> "单源 · 港台与海外曲库，无损资源多。"
-                        Src.KUGOU -> "单源 · 酷狗曲库。"
-                        Src.SODA -> "单源 · 抖音热歌、翻唱较多。"
-                        Src.BILI -> "单源 · 视频音轨，多为无损搬运，可能没有歌词。"
-                        Src.QQ_ACCT -> "官方 QQ 音乐 · 直连腾讯、不耗万象积分 · 支持 臻品母带 / 全景声 / Hi-Res / FLAC / 320K / 128K（按账号权限自动降级）。搜索与入库无需登录，播放需登录（设置 → QQ 音乐账号）。"
+                        Sources.AUTO -> "酷我 + 网易云 + 咪咕 合并去重"
+                        Src.KUWO -> "速度快 · 曲库全"
+                        Src.WANGYI -> "华语新歌 · 无损"
+                        Src.MIGU -> "正版无损"
+                        Src.JOOX -> "港台海外曲库"
+                        Src.KUGOU -> "酷狗曲库"
+                        Src.SODA -> "抖音热歌"
+                        Src.BILI -> "视频音轨"
+                        Src.QQ_ACCT -> "官方直连 · 0 积分 · 母带 / 全景声 / Hi-Res / FLAC"
                         else -> ""
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -504,7 +502,7 @@ fun SearchPage(
             item(key = "authError") {
                 StateMessage(
                     title = "API Key 无效或未填写",
-                    subtitle = (st.errorMessage ?: "") + "\n请到「设置」填写你在 api.vsaa.cn 申请的有效 Key。",
+                    subtitle = "请到「设置」填写有效的 API Key",
                     icon = { Icon(Icons.Rounded.Key, null, tint = Palette.Warn, modifier = Modifier.size(28.dp)) },
                     actionText = "去设置填写 Key", onAction = onNavigateSettings,
                     secondaryText = "重新尝试", onSecondary = { ctrl.retry(source) },
@@ -523,7 +521,7 @@ fun SearchPage(
             item(key = "empty") {
                 StateMessage(
                     title = "没有找到「${st.query}」",
-                    subtitle = if (source == Sources.AUTO) "三个来源都没有结果。换个关键词，或者换一个来源试试。" else "「${Sources.label(source)}」暂无结果，换个来源或关键词试试。",
+                    subtitle = "换个关键词或来源试试",
                     icon = { Icon(Icons.Rounded.SearchOff, null, tint = Palette.Accent2, modifier = Modifier.size(28.dp)) },
                     actionText = "重试", onAction = { ctrl.retry(source) }, accent = Palette.Accent2, modifier = Modifier.padding(horizontal = 8.dp)
                 )
@@ -557,7 +555,7 @@ fun SearchPage(
                 },
                 onDownload = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    app.downloads.enqueue(song, settings.downloadQuality)
+                    app.downloads.enqueue(song, app.songPrefs[song.key] ?: settings.downloadQuality)
                 }
             )
         }
@@ -641,7 +639,7 @@ private fun PointsPill(app: WxApp) {
                         MiniStat("缓存/本地省下", "≈${saved.fmtPts()}", Palette.Good, Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(14.dp))
-                    Text("自动搜索（并发 3 源）约 1.5–2 积分/次；单源 0.5–1 积分/次；解析地址 0.5–1 积分/首（240 秒内重播命中缓存不再扣）。入库记录、命中入库记录的搜索、播放本地文件均为 0 积分。", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary, lineHeight = 19.sp)
+                    Text("自动搜索 ≈1.5–2 分/次 · 单源 0.5–1 分/次 · 解析 0.5–1 分/首\n入库、命中入库记录、本地文件：0 积分", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary, lineHeight = 19.sp)
                     if (history.isNotEmpty()) {
                         Spacer(Modifier.height(14.dp))
                         Hairline()
@@ -818,7 +816,7 @@ private fun RecordsHitBanner(count: Int, query: String, sourceLabel: String, onO
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("已入库记录 · $count 首（未消耗积分）", color = Palette.Good, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                Text("「$query」命中本地入库记录 · 直接播放即可，0 积分", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("直接播放 0 积分", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Spacer(Modifier.height(14.dp))
@@ -881,7 +879,7 @@ private fun ResultSummary(query: String, source: String, count: Int, arrived: Li
                 Text("$count 首", color = Palette.TextSecondary, style = MaterialTheme.typography.bodyMedium)
             }
             Spacer(Modifier.height(2.dp))
-            Text("本次在线操作累计 ≈${points.fmtPts()} 积分 · 点每首歌的音质摘要可展开大小与音效等级", color = Palette.TextTertiary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("本次在线操作 ≈${points.fmtPts()} 积分 · 点音质标签看明细", color = Palette.TextTertiary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -892,19 +890,8 @@ private fun ResultSummary(query: String, source: String, count: Int, arrived: Li
 private fun IdleHome(records: List<Song>, localList: List<Song>, onNavigateLibrary: () -> Unit) {
     Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            QuickEntry(Modifier.weight(1f), Icons.Rounded.Star, Palette.Good, "${records.size}", "已入库记录 · 0 积分", onNavigateLibrary)
-            QuickEntry(Modifier.weight(1f), Icons.Rounded.DownloadDone, Palette.Accent2, "${localList.size}", "已下载本地 · 0 积分", onNavigateLibrary)
-        }
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Palette.Surface).border(1.dp, Palette.Line, RoundedCornerShape(24.dp)).padding(18.dp)) {
-            Eyebrow("HOW TO SAVE", Palette.Accent2)
-            Spacer(Modifier.height(6.dp))
-            Text("怎么用最省积分？", color = Palette.TextPrimary, style = MaterialTheme.typography.headlineSmall)
-            Spacer(Modifier.height(12.dp))
-            TipLine("01", "搜索前自动匹配本地入库记录，命中即 0 积分显示，不调用 API。")
-            TipLine("02", "入库只保存歌曲信息、不下载文件（0 积分），以后搜索同样的歌都能命中。")
-            TipLine("03", "首页可选来源：酷我 / 咪咕 / JOOX / B站 ≈0.5 积分/次，比自动三源更省。")
-            TipLine("04", "同一首歌 240 秒内重播命中地址缓存，不重复扣解析积分。")
-            TipLine("05", "下载到手机后离线播放 0 积分，且优先播放本地文件。")
+            QuickEntry(Modifier.weight(1f), Icons.Rounded.Star, Palette.Good, "${records.size}", "已入库 · 0 积分", onNavigateLibrary)
+            QuickEntry(Modifier.weight(1f), Icons.Rounded.DownloadDone, Palette.Accent2, "${localList.size}", "已下载 · 0 积分", onNavigateLibrary)
         }
     }
 }
@@ -960,6 +947,9 @@ fun SongRow(
     onDeleteLocal: (() -> Unit)? = null
 ) {
     var expandQualities by remember(song.key) { mutableStateOf(false) }
+    var qualityDialog by remember(song.key) { mutableStateOf(false) }
+    var pickerOpen by remember(song.key) { mutableStateOf(false) }
+    val songPref = app.songPrefs[song.key]
     val dlTask = app.downloads.tasks.collectAsState().value.firstOrNull { it.key == song.key && it.status != DownloadStatus.CANCELLED }
     val shape = RoundedCornerShape(20.dp)
     val bg by animateColorAsState(if (playing) Palette.Accent.copy(alpha = 0.09f) else Color.Transparent, tween(240), label = "rowBg")
@@ -1005,7 +995,20 @@ fun SongRow(
                         if (song.localSize > 0) Tag(Text.fmtSize(song.localSize), Palette.Gold)
                     } else {
                         SourceTag(song.source)
-                        QualityTags(infos = song.qualityInfo, max = if (expandQualities) 10 else 3)
+                        // 音质标签整组可点：直接切换本曲首选音质（不必进播放页/展开明细），当前首选以「首选 xx」标出
+                        Row(
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).pressScale(0.94f, true) { pickerOpen = true }.padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (song.qualityInfo.isNotEmpty()) QualityTags(infos = song.qualityInfo, max = if (expandQualities) 10 else 3)
+                            else Tag("选音质", Palette.Accent2)
+                            val defQ = app.settings.state.value.defaultQuality
+                            val shown = songPref ?: defQ
+                            Box(Modifier.clip(RoundedCornerShape(6.dp)).background(Palette.Accent.copy(alpha = if (songPref != null) 0.22f else 0.10f)).border(1.dp, Palette.Accent.copy(alpha = if (songPref != null) 0.7f else 0.32f), RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 1.5.dp)) {
+                                Text((if (songPref != null) "首选 " else "切换·") + Quality.badge(shown) + " ▾", color = Palette.Accent2, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
                         if (recorded) Tag("已入库", Palette.Good)
                         if (localMatch != null) Tag("本地已下载", Palette.Accent2)
                         if (dlTask != null) {
@@ -1050,9 +1053,8 @@ fun SongRow(
                                 when (st) {
                                     DownloadStatus.DOWNLOADING, DownloadStatus.RESOLVING, DownloadStatus.QUEUED -> { app.downloads.pause(song.key); app.showToast("已暂停：${song.title}") }
                                     DownloadStatus.PAUSED -> { app.downloads.resume(song.key); app.showToast("继续下载：${song.title}") }
-                                    DownloadStatus.FAILED -> app.downloads.retry(song.key)
-                                    DownloadStatus.COMPLETED -> app.showToast("已下载到手机：${dlTask.savedPath}")
-                                    else -> onDownload()
+                                    // 未下载 / 失败 / 已完成：打开「下载音质」选择（7 档，不可用置灰+原因）
+                                    else -> qualityDialog = true
                                 }
                             }
                         ) {
@@ -1116,6 +1118,8 @@ fun SongRow(
             SongQualityDetail(app, song, fromRecords, Modifier.padding(start = 74.dp, end = 4.dp, top = 6.dp))
         }
     }
+    if (qualityDialog) DownloadQualityDialog(app = app, song = song, currentTask = dlTask, onDismiss = { qualityDialog = false })
+    if (pickerOpen) PlaybackQualityDialog(app = app, song = song, onDismiss = { pickerOpen = false })
 }
 
 /** 一句话摘要：最高音质 + 等级 + 大小 + 码率 */
@@ -1140,8 +1144,8 @@ fun qualityBrief(song: Song): String {
 @Composable
 private fun SongQualityDetail(app: WxApp, song: Song, fromRecords: Boolean, modifier: Modifier = Modifier) {
     val pref = app.settings.state.collectAsState().value.defaultQuality
-    val userPick = app.playbackPrefs[song.key]
-    // 实际生效的音质：该曲手动选择 > 默认音质
+    val userPick = app.songPrefs[song.key]
+    // 实际生效的音质：该曲单独选择 > 默认音质
     val effective = userPick ?: pref
     val plan = remember(song.qualityInfo, effective, song.source) { QualityPlan.plan(effective, song.qualities, song.source) }
     val realAvail = remember(song.qualityInfo, song.source) { QualityPlan.effectiveAvailable(song.source, song.qualities) }
@@ -1175,8 +1179,8 @@ private fun SongQualityDetail(app: WxApp, song: Song, fromRecords: Boolean, modi
             Row(
                 Modifier.fillMaxWidth().then(
                     if (selectable && supported) Modifier.clip(RoundedCornerShape(8.dp)).pressScale(0.97f, true) {
-                        // 选为本曲首选音质：记入用户偏好（用于在线解析与下载），已在播放当前曲则立即按新音质重解析
-                        app.setPlaybackPref(song.key, q.key)
+                        // 设为本曲首选音质：在线播放与下载都优先走该档位（已在播放当前曲则立即按新音质重解析）
+                        app.setSongPref(song.key, q.key)
                         if (app.playback.current.value?.key == song.key) app.playback.setSongQuality(q.key)
                         app.showToast("《${song.title}》首选音质：${Quality.badge(q.key)}" + if (q.key == Quality.MASTER) "（臻品母带 · QMC 实时解密）" else "")
                     }.padding(vertical = 2.dp) else Modifier.padding(vertical = 2.dp)
@@ -1200,13 +1204,7 @@ private fun SongQualityDetail(app: WxApp, song: Song, fromRecords: Boolean, modi
                 }
             }
         }
-        val hint = when {
-            song.source == com.wxmusic.app.core.Src.KUWO && "master" in realAvail -> "点任一档位可设为该曲首选音质：选「母带」时请求 master（约 180–200 MB，加密 .mflac → 播放/下载时实时解密为 FLAC）；实际解析按「${plan.joinToString(" → ") { Quality.badge(it) }}」依次降级。母带与全景声仅酷我提供。"
-            song.source == com.wxmusic.app.core.Src.MIGU -> "咪咕仅提供 FLAC / 320K / 128K 三档真实音质（接口声明的其他档位为回退档，已隐藏）；实际解析按「${plan.joinToString(" → ") { Quality.badge(it) }}」依次降级。"
-            song.source == com.wxmusic.app.core.Src.WANGYI -> "网易云仅提供 FLAC / 320K / 128K 真实档位（Hi-Res 为其 FLAC 同源）；实际解析按「${plan.joinToString(" → ") { Quality.badge(it) }}」依次降级，部分付费曲目可能解析失败。"
-            song.source == com.wxmusic.app.core.Src.QQ_ACCT -> "QQ 账号音源：实测直接请求高解析为加密容器（无 ekey 无法解密），当前仅直连明文档位（FLAC / OGG640 / 320K / 128K），按账号权限自动降级并在设置中扫码登录。"
-            else -> "实际解析按「${plan.joinToString(" → ") { Quality.badge(it) }}」依次尝试；点档位可设为本曲首选音质。"
-        }
+        val hint = if (selectable) "点档位设为本曲首选；按 ${plan.joinToString(" → ") { Quality.badge(it) }} 依次解析" else ""
         Text(hint, color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp))
     }
 }

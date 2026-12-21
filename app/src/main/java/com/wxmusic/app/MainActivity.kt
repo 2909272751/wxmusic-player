@@ -284,9 +284,9 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
         // ---------- 首次使用：积分说明 ----------
         if (showPointsIntro) {
             ConfirmDialog(
-                title = "欢迎使用万象点歌台",
-                message = "本应用直连「万象数据 API」（api.vsaa.cn）搜索与解析，会消耗你账户的积分：\n\n• 自动搜索（酷我+网易云+咪咕）约 1.5–2 积分/次\n• 单源搜索 ≈0.5 积分（酷我/咪咕/JOOX/B站）或 1 积分\n• 解析播放地址 0.5–1 积分/首（240 秒内重播不重复扣）\n• 入库记录、命中入库记录的搜索、播放已下载的本地文件：0 积分\n\n在首页可自由选源以节省费用；在「设置」里可填写你自己的 API Key。",
-                confirmText = "我知道了", danger = false,
+                title = "聚合音乐",
+                message = "在线搜索与解析会消耗万象数据 API 的积分（入库、命中入库记录、本地文件、QQ音乐账号音源为 0 积分）。",
+                confirmText = "我知道了", danger = false, dontShowAgain = true,
                 onConfirm = { app.settings.markPointsTipShown(); showPointsIntro = false },
                 onDismiss = { app.settings.markPointsTipShown(); showPointsIntro = false }
             )
@@ -302,8 +302,8 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
             }
             ConfirmDialog(
                 title = "即将消耗积分在线搜索",
-                message = "来源：${def?.label ?: "自动"}（$pts）\n关键词：$q\n\n提示：\n• 搜索前会先匹配本地入库记录，命中即 0 积分；\n• 把常听的歌「入库」后，再次搜索同样的歌 0 积分显示；\n• 首页可改选 0.5 积分的单源（酷我 / 咪咕 / JOOX / B站）更省。",
-                confirmText = "继续搜索", danger = false,
+                message = "${def?.label ?: "自动"} · $pts · 先匹配入库记录（命中 0 积分）",
+                confirmText = "继续搜索", danger = false, dontShowAgain = true,
                 onConfirm = {
                     prefs.edit().putBoolean("online_tip_shown", true).apply()
                     tipQuery = null

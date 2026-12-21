@@ -1,4 +1,4 @@
-﻿# 万象点歌台 - Android APK build script
+﻿# 聚合音乐（原万象点歌台）- Android APK build script
 # Usage: powershell -ExecutionPolicy Bypass -File .\build_release.ps1 [-Debug] [-Offline] [-Tasks "compileDebugKotlin", ...]
 # Path self-discovery: never hard-code the workspace root (目录规范 rule 7).
 param(
@@ -68,10 +68,10 @@ if ($ExtraTasks.Count -gt 0) { return }
 $version = (Select-String -Path (Join-Path $root "app\build.gradle") -Pattern 'versionName\s+"([^"]+)"').Matches[0].Groups[1].Value
 if ($Debug) {
     $apk = Join-Path $root "app\build\outputs\apk\debug\app-debug.apk"
-    $final = Join-Path $root "dist\万象点歌台-v$version-debug.apk"
+    $final = Join-Path $root "dist\聚合音乐-v$version-debug.apk"
 } else {
     $apk = Join-Path $root "app\build\outputs\apk\release\app-release.apk"
-    $final = Join-Path $root "dist\万象点歌台-v$version.apk"
+    $final = Join-Path $root "dist\聚合音乐-v$version.apk"
 }
 if (-not (Test-Path $apk)) { throw "build succeeded but APK missing: $apk" }
 $dist = Join-Path $root "dist"

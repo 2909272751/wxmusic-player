@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">万象点歌台</string>
+    <string name="app_name">聚合音乐</string>
     <string name="playback_channel_name">播放控制</string>
     <string name="download_channel_name">下载进度</string>
 </resources>

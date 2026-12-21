@@ -94,3 +94,51 @@ object LrcParser {
         return ans
     }
 }
+
+
+/**
+ * 歌词跟随（纯逻辑，便于单测）：
+ * - 当前行始终锚定在歌词视口正中：首句之前（index = -1）锚定第 0 行但不高亮
+ * - 非当前行按与当前行的距离逐级淡化
+ * - 居中滚动分两步：先 scrollToItem 把目标行放到 contentPadding 顶部附近，再按 centerDelta 精确微调使其中心落在视口正中
+ */
+object LyricFollow {
+    /** 当前行下标 → 需要居中的行下标（越界/首句前 -1 时锚定第一行） */
+    fun anchorIndex(lyricIndex: Int, count: Int): Int = when {
+        count <= 0 -> 0
+        lyricIndex < 0 -> 0
+        else -> lyricIndex.coerceAtMost(count - 1)
+    }
+
+    /** 行透明度：0=当前行，1=相邻行，2=隔一行，更远最淡；非逐行歌词统一 0.86 */
+    fun lineAlpha(distance: Int, timed: Boolean): Float = if (!timed) 0.86f else when (distance) {
+        0 -> 1f
+        1 -> 0.62f
+        2 -> 0.42f
+        else -> 0.26f
+    }
+
+    /**
+     * 精确居中所需的滚动量（像素），直接传给 LazyListState.scrollBy / animateScrollBy（正值 = 向前滚，内容上移）。
+     * [offset] 是 LazyColumn visibleItemsInfo.offset（相对「内容区起点」，不含 contentPadding）；
+     * [viewportStartOffset] 是 layoutInfo.viewportStartOffset（顶部有 contentPadding 时为负数），
+     * 因此行顶边距容器顶部的真实距离 = offset - viewportStartOffset。
+     */
+    fun centerDelta(offset: Int, itemSize: Int, viewportH: Int, viewportStartOffset: Int = 0): Float {
+        val topInContainer = offset - viewportStartOffset
+        return (topInContainer + itemSize / 2f) - viewportH / 2f
+    }
+
+    /** 居中滚动动画时长（ms）：相邻行切换轻快，大跨度（拖动进度/点击远处行）稍长 */
+    fun scrollDurationMs(fromAnchor: Int, toAnchor: Int): Int {
+        val d = kotlin.math.abs(toAnchor - fromAnchor)
+        return when {
+            d <= 1 -> 380
+            d <= 4 -> 460
+            else -> 540
+        }
+    }
+
+    /** 手动滚动后暂停自动跟随的时长（毫秒） */
+    const val MANUAL_HOLD_MS: Long = 3000L
+}

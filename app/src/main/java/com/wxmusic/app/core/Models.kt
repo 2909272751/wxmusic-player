@@ -98,29 +98,47 @@ object Sources {
     fun isWxApi(key: String): Boolean = key != AUTO && key != Src.QQ_ACCT && key != Src.LOCAL
 }
 
-/** 默认音质选项（万象来源）。顺序即降级顺序：母带 → FLAC → 320K → 128K */
+/**
+ * 全局音质档位（设置默认播放/下载音质、逐曲选择、下载选择共用）：
+ * 臻品母带 → 全景声 → Hi-Res → FLAC → OGG 640K → 320K → 128K。各来源实际可用档位由 QualityPlan / QualityChooser 判定。
+ */
 object Quality {
     const val MASTER = "master"
+    const val ATMOS = "atmos"
+    const val HIRES = "hires"
     const val FLAC = "flac"
+    const val OGG640 = "ogg640"
     const val K320 = "320k"
     const val K128 = "128k"
-    /** 解析降级顺序（每个 key 都会真实发给接口；只对声明了该音质的歌尝试，避免白花积分） */
+    /** 从高到低的完整档位顺序 */
+    val ALL_KEYS = listOf(MASTER, ATMOS, HIRES, FLAC, OGG640, K320, K128)
+    /** 万象 API 来源的解析降级顺序（每个 key 都会真实发给接口；只对声明了该音质的歌尝试） */
     val FALLBACK = listOf(MASTER, FLAC, K320, K128)
 
     /**
-     * 偏好音质 → 尝试顺序（降级链）。
-     * - master（臻品母带）：master → flac → 320k → 128k（仅酷我真实提供 master；其他源由 QualityPlan 过滤）
-     * - flac / hires / 其他：flac → 320k → 128k
-     * - 320k：320k → 128k；128k：128k
+     * 偏好音质 → 通用降级链（QQ 账号音源与界面说明用）：
+     * master → master, atmos, hires, flac, ogg640, 320k, 128k … 依次向下。
      */
-    fun order(preferred: String): List<String> = when (preferred.lowercase()) {
+    fun order(preferred: String): List<String> {
+        val k = preferred.lowercase()
+        val idx = ALL_KEYS.indexOf(k).let { if (it < 0) ALL_KEYS.indexOf(FLAC) else it }
+        return ALL_KEYS.drop(idx)
+    }
+
+    /**
+     * 万象 API 来源（酷我/网易云/咪咕…）的偏好 → 尝试顺序：
+     * master → master, flac, 320k, 128k；atmos → atmos, flac, 320k, 128k；
+     * hires / ogg640 / flac → flac, 320k, 128k；320k → 320k, 128k；128k → 128k。
+     */
+    fun wxOrder(preferred: String): List<String> = when (preferred.lowercase()) {
         MASTER -> listOf(MASTER, FLAC, K320, K128)
+        ATMOS -> listOf(ATMOS, FLAC, K320, K128)
         K320 -> listOf(K320, K128)
         K128 -> listOf(K128)
         else -> listOf(FLAC, K320, K128)
     }
 
-    /** 卡片上的音质角标顺序：母带在前 → 无损类 → 320K / 128K */
+    /** 卡片上的音质角标顺序：母带 → 无损类 → 640K → 320K / 128K */
     private val rank = listOf("master", "flac", "atmos", "atmos_plus", "dolby", "hires", "ogg640", "320k", "192k", "128k", "96k")
 
     fun sorted(keys: List<String>): List<String> = keys.distinct().sortedBy { rank.indexOf(it.lowercase()).let { i -> if (i < 0) 99 else i } }
@@ -140,7 +158,6 @@ object Quality {
         "mp3" -> "MP3"
         "m4a" -> "M4A"
         "ogg" -> "OGG"
-        "flac" -> "FLAC"
         else -> q.uppercase()
     }
 
@@ -165,13 +182,70 @@ object Quality {
         else -> ""
     }
 
-    /** 音质选项（设置页 · 默认播放/下载音质，三元组：key / 标题 / 说明） */
-    val CHOICES = listOf(
-        Triple(MASTER, "臻品母带（最高）", "优先请求母带 master（酷我约 180–200 MB/首，QMC 加密·App 内实时解密为 FLAC）；无母带时自动降级 FLAC→320K→128K"),
-        Triple(FLAC, "FLAC 无损", "优先解析明文无损 FLAC（约 20–55 MB/首），失败自动降级 320K / 128K"),
-        Triple(K320, "320K 高品质", "更省流量、解析更快"),
-        Triple(K128, "128K 标准", "最省流量与存储")
-    )
+    /** 档位一句短说明（设置页用，保持简洁） */
+    fun shortDesc(q: String): String = when (q.lowercase()) {
+        MASTER -> "约 180–200 MB · 酷我 / QQ"
+        ATMOS -> "空间音频 · 酷我 / QQ"
+        HIRES -> "高解析无损 · QQ"
+        FLAC -> "无损 · 约 20–55 MB"
+        OGG640 -> "无损 640K · QQ"
+        K320 -> "高品质 320K"
+        K128 -> "标准 128K"
+        else -> ""
+    }
+
+    /** 设置页默认音质选项（全档位；实际可用性由 QualityPlan / QualityChooser 决定） */
+    val CHOICES: List<Triple<String, String, String>> = ALL_KEYS.map { k -> Triple(k, levelText(k), shortDesc(k)) }
+}
+
+/** 某首歌在具体音源下各档位是否可选 + 不可选原因（逐曲音质选择、下载音质选择共用） */
+data class QualityOption(val key: String, val label: String, val available: Boolean, val reason: String, val size: Long = 0L, val bitrate: Int = 0)
+
+object QualityChooser {
+    /**
+     * 按音源/歌曲实际支持情况给出 7 档的可选状态。不可用时 available=false 并给出简短原因（置灰显示）。
+     * qqLoggedIn 仅用于 QQ 账号音源的高档位说明（未登录仍可选择，解析时会提示登录）。
+     */
+    fun optionsFor(song: Song, qqLoggedIn: Boolean = true): List<QualityOption> {
+        val src = song.source
+        val declared = song.qualities.map { it.lowercase() }.toSet()
+        val empty = declared.isEmpty()
+        val avail: Set<String> = if (src == Src.QQ_ACCT) declared else QualityPlan.effectiveAvailable(src, song.qualities).toSet()
+        val infos = song.qualityInfo
+        fun has(vararg keys: String): Boolean = empty || keys.any { it in avail }
+        return Quality.ALL_KEYS.map { key ->
+            val qi = infos.firstOrNull { it.key.lowercase() == key }
+            val (ok, reason) = when (src) {
+                Src.QQ_ACCT -> when (key) {
+                    // QQ 账号的母带/全景声/OGG640 直链为加密容器且不含 ekey（实测），明确置灰并说明
+                    Quality.MASTER -> if (has("master")) false to "QQ 账号下加密，暂不支持" else false to "该曲无母带资源"
+                    Quality.ATMOS -> if (has("atmos")) false to "QQ 账号下加密，暂不支持" else false to "该曲无全景声资源"
+                    Quality.HIRES -> if (has("flac", "hires")) true to "需 SVIP 权限" else false to "该曲无无损资源"
+                    Quality.FLAC -> if (has("flac", "hires")) true to "" else false to "该曲无无损资源"
+                    Quality.OGG640 -> if (has("ogg640")) false to "QQ 账号下加密，暂不支持" else false to "该曲无 640K 资源"
+                    Quality.K320 -> if (has("320k")) true to "" else false to "该曲无 320K 资源"
+                    else -> if (has("128k")) true to "" else false to "该曲无 128K 资源"
+                }
+                Src.KUWO -> when (key) {
+                    Quality.MASTER -> has("master") to (if (has("master")) "加密流 · 实时解密" else "该曲无母带资源")
+                    Quality.ATMOS -> has("atmos", "atmos_plus") to (if (has("atmos", "atmos_plus")) "加密流 · 实时解密" else "该曲无全景声资源")
+                    Quality.HIRES, Quality.OGG640 -> false to "仅 QQ账号 音源提供"
+                    Quality.FLAC -> has("flac", "hires") to (if (has("flac", "hires")) "" else "该曲无无损资源")
+                    Quality.K320 -> has("320k") to (if (has("320k")) "" else "该曲无 320K 资源")
+                    else -> has("128k") to (if (has("128k")) "" else "该曲无 128K 资源")
+                }
+                else -> when (key) {
+                    Quality.MASTER -> false to "仅酷我 / QQ账号 提供"
+                    Quality.ATMOS -> false to "仅酷我 / QQ账号 提供"
+                    Quality.HIRES, Quality.OGG640 -> false to "仅 QQ账号 音源提供"
+                    Quality.FLAC -> has("flac", "hires") to (if (has("flac", "hires")) "" else "该曲无无损资源")
+                    Quality.K320 -> has("320k") to (if (has("320k")) "" else "该曲无 320K 资源")
+                    else -> has("128k") to (if (has("128k")) "" else "该曲无 128K 资源")
+                }
+            }
+            QualityOption(key, Quality.levelText(key).ifBlank { Quality.badge(key) }, ok, reason, qi?.size ?: 0L, qi?.bitrate ?: 0)
+        }
+    }
 }
 
 /** 播放模式 */

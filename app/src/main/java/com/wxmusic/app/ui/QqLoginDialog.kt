@@ -133,7 +133,7 @@ fun QqLoginDialog(app: WxApp, onDismiss: () -> Unit, onLoggedIn: () -> Unit, ini
             Spacer(Modifier.height(6.dp))
             Text("登录官方 QQ 音乐账号", style = MaterialTheme.typography.headlineSmall, color = Palette.TextPrimary)
             Spacer(Modifier.height(4.dp))
-            Text("登录后可用 SVIP 音质（臻品母带 / 全景声 / Hi-Res / FLAC）直连播放，不消耗万象积分。凭证仅加密保存在本机。", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary, lineHeight = 17.sp)
+            Text("官方直连 · 0 积分 · 凭证仅加密保存在本机", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary, lineHeight = 17.sp)
             Spacer(Modifier.height(14.dp))
             // 方式切换
             Row(Modifier.fillMaxWidth().clip(CircleShape).background(Color(0x0DFFFFFF)).padding(3.dp)) {
@@ -200,7 +200,7 @@ fun QqLoginDialog(app: WxApp, onDismiss: () -> Unit, onLoggedIn: () -> Unit, ini
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (qrType == QqLoginSession.Type.QQ) "打开手机 QQ → 右上角「+」→ 扫一扫；确认后自动完成登录。" else "打开微信 → 扫一扫；确认授权后自动完成登录。",
+                    if (qrType == QqLoginSession.Type.QQ) "手机 QQ → 右上角「+」→ 扫一扫" else "打开微信 → 扫一扫；确认授权后自动完成登录。",
                     color = Palette.TextTertiary, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(10.dp))
@@ -251,7 +251,7 @@ fun QqLoginDialog(app: WxApp, onDismiss: () -> Unit, onLoggedIn: () -> Unit, ini
                 }
                 Spacer(Modifier.height(10.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("如何获取：电脑浏览器打开 y.qq.com 并登录 → 按 F12 → Application（应用）→ Cookies → https://y.qq.com → 找到 uin（或 p_uin，去掉前缀字母 o）与 qqmusic_key（即 musickey，部分账号为 p_skey / skey），按「uin=…; qqmusic_key=…」粘贴；也可以直接复制整段 Cookie。", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp))
+                    Text("y.qq.com 登录 → F12 → Application → Cookies → 复制全部（含 uin、qqmusic_key）", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp))
                 }
                 Spacer(Modifier.height(14.dp))
                 GradientButton(
@@ -276,7 +276,7 @@ fun QqLoginDialog(app: WxApp, onDismiss: () -> Unit, onLoggedIn: () -> Unit, ini
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                Text(if (app.qqAccount.status.value.isNotBlank()) app.qqAccount.status.value else "Cookie 只用于本机向腾讯接口换取 vkey，经 Android Keystore 加密保存，不会上传到任何第三方。", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall, lineHeight = 16.sp)
+                Text(if (app.qqAccount.status.value.isNotBlank()) app.qqAccount.status.value else "Cookie 仅本机加密保存，用于换取播放凭证", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall, lineHeight = 16.sp)
             }
         }
     }

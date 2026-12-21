@@ -28,7 +28,9 @@ import java.io.File
 class LibraryStore(private val app: Context) {
 
     companion object {
-        const val ALBUM_DIR = "万象点歌台"
+        const val ALBUM_DIR = "聚合音乐"
+        /** 旧版下载目录（v1.0–1.2 用过），扫描本地文件时一并兼容 */
+        const val LEGACY_ALBUM_DIR = "万象点歌台"
         private const val TAG = "LibraryStore"
         private const val PREF = "wx_library"
         private const val KEY_RECORDS = "records_json"
@@ -186,8 +188,8 @@ class LibraryStore(private val app: Context) {
                 MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.ALBUM,
                 MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.RELATIVE_PATH, MediaStore.Audio.Media.DISPLAY_NAME
             )
-            val sel = "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ? OR ${MediaStore.Audio.Media.DATA} LIKE ?"
-            val args = arrayOf("%Music/$ALBUM_DIR%", "%/$ALBUM_DIR/%")
+            val sel = "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ? OR ${MediaStore.Audio.Media.DATA} LIKE ? OR ${MediaStore.Audio.Media.DATA} LIKE ?"
+            val args = arrayOf("%Music/$ALBUM_DIR%", "%/$ALBUM_DIR/%", "%/$LEGACY_ALBUM_DIR/%")
             app.contentResolver.query(collection, proj, sel, args, "${MediaStore.Audio.Media.DATE_ADDED} DESC")?.use { c ->
                 val iId = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
                 val iData = c.getColumnIndex(MediaStore.Audio.Media.DATA)

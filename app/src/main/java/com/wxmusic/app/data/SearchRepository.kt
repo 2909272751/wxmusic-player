@@ -70,7 +70,7 @@ class SearchRepository(
     fun peekCachedUrl(source: String, id: String, preferred: String): ResolvedUrl? {
         val now = System.currentTimeMillis()
         synchronized(urlLock) {
-            for (q in Quality.order(preferred)) {
+            for (q in Quality.wxOrder(preferred) + Quality.order(preferred)) {
                 val k = cacheKey(source, id, q)
                 val c = urlCache[k] ?: continue
                 if (c.expiry > now) return c.r.copy(fromCache = true)
@@ -175,8 +175,14 @@ class SearchRepository(
                     break
                 }
                 if (picked != null && (picked.first.probe.ext == ".mflac" || picked.first.probe.ext == ".mgg")) {
-                    // 只拿到加密档位
-                    throw ApiException(null, "QQ 音乐当前可用的音质为加密容器（${picked.first.probe.ext}），暂不支持直接播放；可改用 万象 来源的酷我 / 咪咕等", retryable = false)
+                    // 只拿到加密档位（无 ekey 无法解密）：按用户声明的音质给简短原因
+                    val want = preferredQuality.lowercase()
+                    val why = when (want) {
+                        QqQuality.MASTER -> "臻品母带在 QQ 音乐为加密格式且缺少解密密钥，暂不支持直接播放"
+                        QqQuality.ATMOS -> "全景声在 QQ 音乐为加密格式且缺少解密密钥，暂不支持直接播放"
+                        else -> "该档位在 QQ 音乐为加密格式且缺少解密密钥，暂不支持直接播放"
+                    }
+                    throw ApiException(null, "$why；请换 FLAC/320K/128K，或改用酷我来源", retryable = false)
                 }
             }
         }
@@ -194,7 +200,10 @@ class SearchRepository(
         }
         val (req, url) = picked
         val key = req.probe.key
-        val prefKey = when (preferredQuality.lowercase()) { QqQuality.K320 -> QqQuality.K320; QqQuality.K128 -> QqQuality.K128; else -> QqQuality.FLAC }
+        val prefKey = when (preferredQuality.lowercase()) {
+            QqQuality.MASTER -> QqQuality.MASTER; QqQuality.ATMOS -> QqQuality.ATMOS; QqQuality.HIRES -> QqQuality.HIRES; QqQuality.FLAC -> QqQuality.FLAC
+            QqQuality.OGG640 -> QqQuality.OGG640; QqQuality.K320 -> QqQuality.K320; QqQuality.K128 -> QqQuality.K128; else -> QqQuality.FLAC
+        }
         if (key != prefKey) {
             lastQqDowngrade = if (cred == null) "QQ 音乐未登录，已降级为 ${QqQuality.label(key)} 试听" else "当前账号无 ${QqQuality.label(prefKey)} 权限，已自动降级为 ${QqQuality.label(key)}"
         }

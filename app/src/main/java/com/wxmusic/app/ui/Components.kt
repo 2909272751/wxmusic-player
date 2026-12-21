@@ -39,6 +39,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.WifiOff
@@ -47,6 +49,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -65,6 +71,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.wxmusic.app.core.Src
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
@@ -440,4 +447,182 @@ fun Eyebrow(text: String, color: Color = Palette.Accent2, modifier: Modifier = M
 @Composable
 fun Hairline(modifier: Modifier = Modifier, color: Color = Palette.Line) {
     Box(modifier.fillMaxWidth().height(1.dp).background(color))
+}
+
+
+/**
+ * 统一音质选项列表（播放页切换音质、下载音质选择、曲库本地文件重下共用）：
+ * 7 档（臻品母带 / 全景声 / Hi-Res / FLAC / OGG640 / 320K / 128K）全部列出；按当前音源与歌曲实际支持情况判断可选，
+ * 不可用项置灰并显示简短原因（如「仅 QQ账号 音源提供」「该曲无母带资源」）。
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun QualityOptionsList(
+    song: Song,
+    current: String,
+    qqLoggedIn: Boolean,
+    onPick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    disabledReasonOverride: (String) -> String? = { null }
+) {
+    val options = remember(song.key, song.qualities, song.source, qqLoggedIn) { com.wxmusic.app.core.QualityChooser.optionsFor(song, qqLoggedIn) }
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (q in options) {
+            val selected = current == q.key
+            val override = if (q.available) null else disabledReasonOverride(q.key)?.takeIf { it.isNotBlank() }
+            val usable = q.available || override != null
+            val reason = if (q.available) q.reason else (override ?: q.reason)
+            val color = when {
+                !usable -> Palette.TextTertiary
+                Quality.isLossless(q.key) -> Palette.Good
+                q.key == "320k" || q.key == "192k" -> Palette.Accent2
+                else -> Palette.TextSecondary
+            }
+            val shape = RoundedCornerShape(18.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .then(if (usable) Modifier.pressScale(0.98f, true) { onPick(q.key) } else Modifier)
+                    .clip(shape)
+                    .background(if (selected) color.copy(alpha = 0.14f) else Color(0x06FFFFFF))
+                    .border(1.dp, if (selected) color.copy(alpha = 0.7f) else Palette.Line, shape)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(46.dp).clip(RoundedCornerShape(13.dp)).background(color.copy(alpha = if (usable) 0.14f else 0.06f)), contentAlignment = Alignment.Center) {
+                    Text(Quality.badge(q.key), color = color, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold))
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            q.label.ifBlank { Quality.badge(q.key) },
+                            color = if (usable) Palette.TextPrimary else Palette.TextTertiary,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold)
+                        )
+                        if (q.key == Quality.MASTER) {
+                            Spacer(Modifier.width(6.dp))
+                            Box(Modifier.clip(RoundedCornerShape(6.dp)).background(Palette.Gold.copy(alpha = if (usable) 0.18f else 0.06f)).padding(horizontal = 5.dp, vertical = 1.dp)) {
+                                Text("最高", color = if (usable) Palette.Gold else Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp))
+                            }
+                        }
+                    }
+                    val sub = buildString {
+                        if (!usable) {
+                            append(reason)
+                        } else {
+                            if (q.size > 0) append(Text.fmtSize(q.size)) else if (q.bitrate > 0) append(Text.fmtBitrateKbps(q.bitrate)) else append(Quality.shortDesc(q.key).substringAfter("· ").let { if (it == Quality.shortDesc(q.key)) "" else it })
+                            if (q.size > 0 && q.bitrate > 0) append(" · ").append(Text.fmtBitrateKbps(q.bitrate))
+                            if (reason.isNotBlank()) { if (isNotEmpty()) append(" · "); append(reason) }
+                            if (q.key == "master" && song.source == Src.KUWO) { if (isNotEmpty()) append(" · "); append("加密流实时解密") }
+                        }
+                    }
+                    if (sub.isNotBlank()) {
+                        Text(sub, color = if (usable) Palette.TextSecondary else Palette.TextTertiary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Box(
+                    Modifier.size(22.dp).clip(CircleShape).background(if (selected) color else Color.Transparent).border(1.5.dp, if (selected) color else Color(0x33FFFFFF), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) { if (selected) Icon(Icons.Rounded.CheckCircle, null, tint = Palette.Ink, modifier = Modifier.size(15.dp)) }
+            }
+        }
+    }
+}
+
+
+/**
+ * 下载音质选择弹层：7 档按当前音源/歌曲实际支持情况列出（不可用置灰 + 原因）。
+ * - 点选一档：记住为本曲下载音质（app.songPrefs）→ 回调 onPick(key)：未下载则立即开始下载；已有任务（暂停/失败/已完成/进行中）则按新音质重新下载。
+ */
+@Composable
+fun DownloadQualityDialog(app: WxApp, song: Song, currentTask: com.wxmusic.app.data.DownloadTask?, onDismiss: () -> Unit) {
+    val settings by app.settings.state.collectAsState()
+    val qqLoggedIn = app.qqAccount.isLoggedIn
+    val effective = app.songPrefs[song.key] ?: settings.downloadQuality
+    val hasTask = currentTask != null && currentTask.status != com.wxmusic.app.data.DownloadStatus.CANCELLED
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.fillMaxWidth().fillMaxHeight(0.86f).clip(RoundedCornerShape(28.dp)).background(Palette.SurfaceHigh).border(1.dp, Palette.LineStrong, RoundedCornerShape(28.dp)).padding(horizontal = 18.dp, vertical = 16.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Eyebrow("DOWNLOAD QUALITY", Palette.Accent2)
+                    Spacer(Modifier.height(3.dp))
+                    Text("下载《${song.title}》", style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${Sources.label(song.source)} 来源 · 保存到 Music/${com.wxmusic.app.data.LibraryStore.ALBUM_DIR}/", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary)
+                }
+                RoundIconButton(size = 32.dp, background = Color(0x0FFFFFFF), onClick = onDismiss) { Icon(Icons.Rounded.Close, null, tint = Palette.TextSecondary, modifier = Modifier.size(17.dp)) }
+            }
+            Spacer(Modifier.height(12.dp))
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                QualityOptionsList(song = song, current = if (hasTask) effective else effective, qqLoggedIn = qqLoggedIn, onPick = { key ->
+                    app.setSongPref(song.key, key)
+                    if (hasTask) {
+                        app.downloads.redownload(song.key, key)
+                        app.showToast("按 ${Quality.badge(key)} 重新下载：${song.title}")
+                    } else {
+                        app.downloads.enqueue(song, key, key)
+                        app.showToast("开始下载（${Quality.badge(key)}）：${song.title}")
+                    }
+                    onDismiss()
+                })
+                Spacer(Modifier.height(8.dp))
+                Text("无权限或来源不支持所选档位时会自动降级，并在任务卡片与通知中标注实际音质。", style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp), color = Palette.TextTertiary)
+            }
+        }
+    }
+}
+
+/**
+ * 播放/首选音质弹层（播放页「切换音质」与搜索结果行音质标签共用）：
+ * 7 档全列出（臻品母带 / 全景声 / Hi-Res / FLAC / OGG640 / 320K / 128K），按当前音源与歌曲实际支持情况判断可选，
+ * 不可用置灰并说明原因；点选一档 → 记为本曲首选音质（app.songPrefs），若正在播放当前曲则立即按新音质重新解析播放，下载也沿用。
+ */
+@Composable
+fun PlaybackQualityDialog(app: WxApp, song: Song, onDismiss: () -> Unit) {
+    val settings by app.settings.state.collectAsState()
+    val qqLoggedIn = app.qqAccount.isLoggedIn
+    val current = app.songPrefs[song.key] ?: settings.defaultQuality
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.fillMaxWidth().fillMaxHeight(0.86f).clip(RoundedCornerShape(28.dp)).background(Palette.SurfaceHigh).border(1.dp, Palette.LineStrong, RoundedCornerShape(28.dp)).padding(horizontal = 18.dp, vertical = 16.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Eyebrow("PLAYBACK QUALITY", Palette.Accent2)
+                    Spacer(Modifier.height(3.dp))
+                    Text("《${song.title}》", style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${Sources.label(song.source)} 来源 · 点选即切换", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary)
+                }
+                RoundIconButton(size = 32.dp, background = Color(0x0FFFFFFF), onClick = onDismiss) { Icon(Icons.Rounded.Close, null, tint = Palette.TextSecondary, modifier = Modifier.size(17.dp)) }
+            }
+            Spacer(Modifier.height(12.dp))
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                QualityOptionsList(song = song, current = current, qqLoggedIn = qqLoggedIn, onPick = { key ->
+                    app.setSongPref(song.key, key)
+                    val playing = app.playback.current.value?.key == song.key
+                    if (playing) app.playback.setSongQuality(key)
+                    val extra = if (key == Quality.MASTER && song.source == Src.KUWO) " · 实时解密" else ""
+                    app.showToast("《${song.title}》首选音质：${Quality.levelText(key).ifBlank { Quality.badge(key) }}$extra" + if (playing) "" else "（播放/下载时生效）")
+                    onDismiss()
+                })
+                Spacer(Modifier.height(8.dp))
+                val follow = app.songPrefs[song.key] == null
+                Row(
+                    modifier = Modifier.fillMaxWidth().pressScale(0.98f, true) {
+                        app.setSongPref(song.key, null)
+                        val playing = app.playback.current.value?.key == song.key
+                        if (playing) app.playback.clearSongQuality()
+                        app.showToast("跟随默认音质：${Quality.badge(app.settings.state.value.defaultQuality)}")
+                        onDismiss()
+                    }.clip(CircleShape).background(Color(0x0DFFFFFF)).border(1.dp, Palette.LineStrong, CircleShape).padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.size(18.dp).clip(CircleShape).background(if (follow) Palette.TextPrimary else Color.Transparent).border(1.5.dp, if (follow) Palette.TextPrimary else Palette.TextTertiary, CircleShape))
+                    Spacer(Modifier.width(10.dp))
+                    Text("跟随默认音质（${Quality.badge(app.settings.state.value.defaultQuality)}）", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
 }

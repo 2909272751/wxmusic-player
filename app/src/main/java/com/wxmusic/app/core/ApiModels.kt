@@ -49,9 +49,10 @@ object QualityPlan {
     fun effectiveAvailable(source: String, available: List<String>): List<String> {
         val norm = available.map { it.lowercase() }.distinct()
         return when (source) {
-            Src.MIGU -> norm.filter { it == Quality.FLAC || it == Quality.K320 || it == Quality.K128 || it == "320k" || it == "192k" || it == "96k" }
+            Src.MIGU -> norm.filter { it == Quality.FLAC || it == Quality.K320 || it == Quality.K128 || it == "192k" || it == "96k" }
                 .ifEmpty { listOf(Quality.FLAC, Quality.K320, Quality.K128) }
-            Src.WANGYI -> norm.filter { it != "master" && it != "atmos" && it != "atmos_plus" && it != "dolby" }
+            Src.WANGYI -> norm.filter { it != "master" && it != "atmos" && it != "atmos_plus" && it != "dolby" && it != "ogg640" }
+                .ifEmpty { listOf(Quality.FLAC, Quality.K320, Quality.K128) }
             Src.KUWO -> norm.filter { it == Quality.MASTER || it == Quality.FLAC || it == Quality.K320 || it == Quality.K128 || it == "96k" || it == "atmos" || it == "atmos_plus" }
                 .ifEmpty { listOf(Quality.FLAC, Quality.K320, Quality.K128) }
             Src.QQ_ACCT, Src.QQ -> norm
@@ -60,33 +61,36 @@ object QualityPlan {
     }
 
     /**
-     * 按偏好音质 + 可用音质，得到实际会依次尝试的解析顺序：
+     * 万物来源按偏好音质 + 可用音质，得到实际会依次尝试的解析顺序（万象 API 的降级链）：
      * 只保留可用音质里声明存在的档位（例如网易云只有 flac/320k/192k/128k 时，偏好母带也只会走 flac→320k→128k，不白花积分请求 master）。
      */
     fun plan(preferred: String, available: List<String>, source: String = ""): List<String> {
-        val order = Quality.order(preferred)
+        val order = Quality.wxOrder(preferred)
         if (available.isEmpty()) return order
         val avail = if (source.isBlank()) available.map { it.lowercase() }.toSet() else effectiveAvailable(source, available).toSet()
         val filtered = order.filter { q ->
             when (q) {
                 Quality.MASTER -> Quality.MASTER in avail
-                Quality.FLAC -> Quality.isLossless(q) && avail.any { it in setOf("flac", "hires") }
+                Quality.ATMOS -> avail.any { it == "atmos" || it == "atmos_plus" }
+                Quality.FLAC -> avail.any { it == "flac" || it == "hires" }
                 Quality.K320 -> Quality.K320 in avail || "192k" in avail
                 Quality.K128 -> Quality.K128 in avail || "96k" in avail
                 else -> q in avail
             }
         }
-        return filtered.ifEmpty { order.filter { it != Quality.MASTER }.ifEmpty { order } }
+        return filtered.ifEmpty { order.filter { it != Quality.MASTER && it != Quality.ATMOS }.ifEmpty { order } }
     }
 
     /** 取某档音质的声明大小（母带 不是 FLAC：没有该档时返回 0，而不是拿 FLAC 的大小冒充） */
     fun availableSize(infos: List<QualityInfo>, q: String): Long {
         val key = q.lowercase()
+        if (key == Quality.ATMOS) return infos.filter { it.key.lowercase() == "atmos" || it.key.lowercase() == "atmos_plus" }.maxOfOrNull { it.size } ?: 0L
         return infos.firstOrNull { it.key.lowercase() == key }?.size ?: 0L
     }
 
     fun availableBitrate(infos: List<QualityInfo>, q: String): Int {
         val key = q.lowercase()
+        if (key == Quality.ATMOS) return infos.filter { it.key.lowercase() == "atmos" || it.key.lowercase() == "atmos_plus" }.maxOfOrNull { it.bitrate } ?: 0
         return infos.firstOrNull { it.key.lowercase() == key }?.bitrate ?: 0
     }
 }

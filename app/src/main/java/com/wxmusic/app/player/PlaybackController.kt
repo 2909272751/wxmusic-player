@@ -114,7 +114,6 @@ class PlaybackController(private val app: WxApp) {
     /** 用户为「当前曲目」单独选择的音质（null = 跟随设置里的默认音质） */
     private val _songQuality = MutableStateFlow<String?>(null)
     val songQuality: StateFlow<String?> = _songQuality.asStateFlow()
-    private val songQualityOverride: Map<String, String> get() = app.playbackPrefs   // song.key → 音质（持久化在 WxApp）
 
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
@@ -469,14 +468,14 @@ class PlaybackController(private val app: WxApp) {
         startLoad(song, autoPlay, force = false)
     }
 
-    /** 当前歌实际使用的偏好音质：单曲选择优先，否则用设置里的默认音质 */
+    /** 当前歌实际使用的偏好音质：该曲单独选定优先，否则用设置里的默认播放音质 */
     fun effectiveQuality(song: Song? = _current.value): String {
         if (song == null) return app.settings.state.value.defaultQuality
-        return songQualityOverride[song.key] ?: app.settings.state.value.defaultQuality
+        return app.songPrefs[song.key] ?: app.settings.state.value.defaultQuality
     }
 
-    /** 解析请求带的偏好音质（对外暴露给下载等复用） */
-    fun preferredFor(song: Song): String = songQualityOverride[song.key] ?: app.settings.state.value.defaultQuality
+    /** 解析请求带的偏好音质（逐曲首选 > 默认播放音质） */
+    fun preferredFor(song: Song): String = app.songPrefs[song.key] ?: app.settings.state.value.defaultQuality
 
     /**
      * 为当前曲目切换音质并立即重新解析播放（如 选中「臻品母带」→ 请求 master，经 QMC 解密播放）。
@@ -484,7 +483,7 @@ class PlaybackController(private val app: WxApp) {
      */
     fun setSongQuality(quality: String) {
         val song = _current.value ?: return
-        app.setPlaybackPref(song.key, quality)
+        app.setSongPref(song.key, quality)
         _songQuality.value = quality
         app.repo.invalidateUrl(song.source, song.id)
         startLoad(song, autoPlay = isPlaying.value || player.playWhenReady, force = true)
@@ -493,7 +492,7 @@ class PlaybackController(private val app: WxApp) {
     /** 恢复跟随默认音质 */
     fun clearSongQuality() {
         val song = _current.value ?: return
-        app.setPlaybackPref(song.key, null)
+        app.setSongPref(song.key, null)
         _songQuality.value = null
         app.repo.invalidateUrl(song.source, song.id)
         startLoad(song, autoPlay = isPlaying.value || player.playWhenReady, force = true)
@@ -516,7 +515,7 @@ class PlaybackController(private val app: WxApp) {
         _lyricIndex.value = -1
         _playingLocal.value = false
         _resolving.value = false
-        _songQuality.value = songQualityOverride[song.key]
+        _songQuality.value = app.songPrefs[song.key]
         serviceStarter?.invoke()
         onPlayerChanged?.invoke()
 

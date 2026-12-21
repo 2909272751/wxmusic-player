@@ -4,6 +4,12 @@ import com.wxmusic.app.core.ApiCodec
 import com.wxmusic.app.core.ApiException
 import com.wxmusic.app.core.LrcParser
 import com.wxmusic.app.core.Quality
+import com.wxmusic.app.core.QualityChooser
+import com.wxmusic.app.core.QualityInfo
+import com.wxmusic.app.core.LyricFollow
+import com.wxmusic.app.core.LrcLine
+import com.wxmusic.app.core.QqCodec
+import com.wxmusic.app.core.QqQuality
 import com.wxmusic.app.core.QualityPlan
 import com.wxmusic.app.core.RecordMatch
 import com.wxmusic.app.core.SearchLogic
@@ -148,17 +154,63 @@ class CoreLogicTest {
     // ------------------------------------------------------------ 质量降级顺序 / 计划
 
     @Test fun qualityOrder_fallback() {
-        assertEquals(listOf("flac", "320k", "128k"), Quality.order("flac"))
-        assertEquals(listOf("flac", "320k", "128k"), Quality.order("hires"))
-        assertEquals(listOf("master", "flac", "320k", "128k"), Quality.order("master"))
+        // 全局 7 档降级链：母带 → 全景声 → Hi-Res → FLAC → OGG640 → 320K → 128K
+        assertEquals(listOf("master", "atmos", "hires", "flac", "ogg640", "320k", "128k"), Quality.order("master"))
+        assertEquals(listOf("atmos", "hires", "flac", "ogg640", "320k", "128k"), Quality.order("atmos"))
+        assertEquals(listOf("hires", "flac", "ogg640", "320k", "128k"), Quality.order("hires"))
+        assertEquals(listOf("flac", "ogg640", "320k", "128k"), Quality.order("flac"))
+        assertEquals(listOf("ogg640", "320k", "128k"), Quality.order("ogg640"))
         assertEquals(listOf("320k", "128k"), Quality.order("320k"))
         assertEquals(listOf("128k"), Quality.order("128k"))
+        assertEquals(7, Quality.CHOICES.size)
+        // 万象来源降级链
+        assertEquals(listOf("master", "flac", "320k", "128k"), Quality.wxOrder("master"))
+        assertEquals(listOf("flac", "320k", "128k"), Quality.wxOrder("ogg640"))
         // 计划：声明只有 128k 的歌不浪费积分去试 flac/320k
         assertEquals(listOf("128k"), QualityPlan.plan("flac", listOf("128k")))
         assertEquals(listOf("flac", "128k"), QualityPlan.plan("flac", listOf("flac", "128k")))
         assertEquals(listOf("320k"), QualityPlan.plan("320k", listOf("flac", "320k")))
         assertEquals(listOf("flac", "320k", "128k"), QualityPlan.plan("flac", emptyList()))
         assertEquals(55396270L, QualityPlan.availableSize(ApiCodec.parseSearch("kuwo", ApiCodec.parseObject(kuwoSample))[0].qualityInfo, "flac"))
+    }
+
+    // ------------------------------------------------------------ 逐曲/下载音质选择（7 档 + 不可用原因）
+
+    @Test fun qualityChooser_reasons() {
+        // 酷我曲目：声明 master/flac/atmos/atmos_plus/320k/128k/96k → 母带/全景声/FLAC/320K/128K 可选，Hi-Res 与 OGG640 不可（仅 QQ）
+        val kuwo = Song(id = "1", title = "t", artist = "a", source = Src.KUWO, qualities = listOf("master", "flac", "atmos", "320k", "128k"), qualityInfo = listOf(QualityInfo("master", 186980254L, 0, ""), QualityInfo("flac", 55396270L, 0, "")))
+        val kw = QualityChooser.optionsFor(kuwo).associateBy { it.key }
+        assertEquals(listOf("master", "atmos", "hires", "flac", "ogg640", "320k", "128k"), QualityChooser.optionsFor(kuwo).map { it.key })
+        assertTrue(kw["master"]!!.available && kw["atmos"]!!.available && kw["flac"]!!.available && kw["320k"]!!.available && kw["128k"]!!.available)
+        assertFalse(kw["hires"]!!.available); assertFalse(kw["ogg640"]!!.available)
+        assertEquals("仅 QQ账号 音源提供", kw["hires"]!!.reason)
+        assertEquals(186980254L, kw["master"]!!.size)
+        // 无母带资源的酷我歌：master 置灰并说明「该曲无母带资源」
+        val kuwo2 = Song(id = "2", title = "t", artist = "a", source = Src.KUWO, qualities = listOf("flac", "320k", "128k"))
+        val kw2 = QualityChooser.optionsFor(kuwo2).associateBy { it.key }
+        assertFalse(kw2["master"]!!.available); assertEquals("该曲无母带资源", kw2["master"]!!.reason)
+        assertFalse(kw2["atmos"]!!.available)
+        // 咪咕：声明三档 → 只有 FLAC/320K/128K 可选；母带/全景声/OGG640 说明仅酷我/QQ；Hi-Res 仅 QQ
+        val migu = Song(id = "3", title = "t", artist = "a", source = Src.MIGU, qualities = listOf("flac", "320k", "128k"))
+        val mg = QualityChooser.optionsFor(migu).associateBy { it.key }
+        assertTrue(mg["flac"]!!.available && mg["320k"]!!.available && mg["128k"]!!.available)
+        assertFalse(mg["master"]!!.available && mg["atmos"]!!.available && mg["hires"]!!.available && mg["ogg640"]!!.available)
+        assertEquals("仅酷我 / QQ账号 提供", mg["master"]!!.reason)
+        assertEquals("仅 QQ账号 音源提供", mg["ogg640"]!!.reason)
+        // 网易云：hires 声明的歌也视为无损可选；母带不可选
+        val wy = Song(id = "4", title = "t", artist = "a", source = Src.WANGYI, qualities = listOf("hires", "flac", "320k", "128k"))
+        val wyo = QualityChooser.optionsFor(wy).associateBy { it.key }
+        assertTrue(wyo["flac"]!!.available && wyo["320k"]!!.available); assertFalse(wyo["master"]!!.available)
+        // QQ 账号：母带/全景声/OGG640 实测为加密容器 → 置灰并说明「QQ 账号下加密，暂不支持」；Hi-Res/FLAC/320K/128K 可选
+        val qq = Song(id = "5", title = "t", artist = "a", source = Src.QQ_ACCT, qualities = listOf("master", "atmos", "hires", "flac", "ogg640", "320k", "128k"))
+        val qo = QualityChooser.optionsFor(qq).associateBy { it.key }
+        assertFalse(qo["master"]!!.available); assertEquals("QQ 账号下加密，暂不支持", qo["master"]!!.reason)
+        assertFalse(qo["atmos"]!!.available); assertFalse(qo["ogg640"]!!.available)
+        assertTrue(qo["hires"]!!.available && qo["flac"]!!.available && qo["320k"]!!.available && qo["128k"]!!.available)
+        // 未声明可用音质的 QQ 曲目：高档位按「有资源」可选，仍受加密限制
+        val qq2 = Song(id = "6", title = "t", artist = "a", source = Src.QQ_ACCT, qualities = emptyList())
+        val qo2 = QualityChooser.optionsFor(qq2).associateBy { it.key }
+        assertFalse(qo2["master"]!!.available); assertTrue(qo2["flac"]!!.available && qo2["hires"]!!.available)
     }
 
     // ------------------------------------------------------------ 评分 / 合并去重
@@ -324,6 +376,80 @@ class CoreLogicTest {
         assertEquals("晴天原唱周杰伦|ryavocal", Text.normKey("晴天 (原唱 周杰伦)", "RyaVocal"))
         assertEquals("1.5", 1.5.fmtPtsForTest()); assertEquals("2", 2.0.fmtPtsForTest())
         assertNull(null as String?)
+    }
+
+    // ------------------------------------------------------------ 重做歌词：锚点居中 / 滚动逻辑
+
+    @Test fun lyricFollow_anchorAndCenter() {
+        // 当前行下标 → 锚定行（首句前 -1 锚定第一行；越界收敛到最后一行）
+        assertEquals(0, LyricFollow.anchorIndex(-1, 10))
+        assertEquals(0, LyricFollow.anchorIndex(0, 10))
+        assertEquals(6, LyricFollow.anchorIndex(6, 10))
+        assertEquals(9, LyricFollow.anchorIndex(99, 10))
+        assertEquals(0, LyricFollow.anchorIndex(3, 0))
+        // 逐行淡化：当前 1.0，相邻 0.62，隔一行 0.42，更远 0.26；非逐行歌词统一 0.86
+        assertEquals(1f, LyricFollow.lineAlpha(0, true), 1e-6f)
+        assertEquals(0.62f, LyricFollow.lineAlpha(1, true), 1e-6f)
+        assertEquals(0.42f, LyricFollow.lineAlpha(2, true), 1e-6f)
+        assertEquals(0.26f, LyricFollow.lineAlpha(5, true), 1e-6f)
+        assertEquals(0.86f, LyricFollow.lineAlpha(0, false), 1e-6f)
+        // 居中滚动量（直接传给 scrollBy，正值 = 向前滚/内容上移）：无内边距时 item 顶边 900、高 120、容器高 1000 → 中心 960 在中线 500 下方 → 需向前滚 460
+        assertEquals(460f, LyricFollow.centerDelta(900, 120, 1000), 1e-4f)
+        // 已居中 → 0；item 偏上 → 负值（需向后滚）
+        assertEquals(0f, LyricFollow.centerDelta(440, 120, 1000), 1e-4f)
+        assertEquals(-200f, LyricFollow.centerDelta(240, 120, 1000), 1e-4f)
+        // 屏幕旋转/分屏后视口高度变化，滚动量按新视口计算
+        assertEquals(0f, LyricFollow.centerDelta(315, 120, 750), 1e-4f)
+        // 带 contentPadding 的真实场景（模拟器实测：容器高 1187、顶部留白 572 → viewportStartOffset=-572、行高 81）
+        // 第 3 行 offset=230 → 距容器顶 802，中心 842.5 → 向前滚 249 后中心落在 593.5 正中
+        assertEquals(249f, LyricFollow.centerDelta(230, 81, 1187, -572), 1e-4f)
+        // 第 1 行在滚动起点 offset=0 → 距容器顶 572，中心 612.5 → 向前滚 19 后正中
+        assertEquals(19f, LyricFollow.centerDelta(0, 81, 1187, -572), 1e-4f)
+        // 已居中：offset 满足 (offset+572)+40.5-593.5=0 → offset=-19（LazyColumn 居中时的合法偏移量）
+        assertEquals(0f, LyricFollow.centerDelta(-19, 81, 1187, -572), 1e-4f)
+        // 滚动动画时长：相邻行更轻快，大跨度稍长
+        assertEquals(380, LyricFollow.scrollDurationMs(5, 6))
+        assertEquals(460, LyricFollow.scrollDurationMs(5, 8))
+        assertEquals(540, LyricFollow.scrollDurationMs(5, 20))
+        assertEquals(3000L, LyricFollow.MANUAL_HOLD_MS)
+    }
+
+    @Test fun lyricFollow_indexSyncWithAnchoredLines() {
+        // 逐行同步：二分定位当前行 + 锚点；模拟播放推进验证「当前行变化 → 锚点变化 → 始终居中」
+        val raw = "[ti:t]\n[00:01.00]Line 1\n[00:05.50]Line 2\n[00:10.00]Line 3\n[00:10.00]译文三\n[01:02.00]Line 4\n[02:00.00]Line 5"
+        val lines: List<LrcLine> = LrcParser.parse(raw)
+        assertEquals(5, lines.size)
+        assertEquals("译文三", lines[2].translation)   // 同时间戳合并为翻译
+        // 首句前（index=-1）→ 锚定第 0 行，不高亮
+        assertEquals(-1, LrcParser.indexAt(lines, 0))
+        assertEquals(0, LyricFollow.anchorIndex(-1, lines.size))
+        // 逐毫秒推进：锚点始终等于当前行（首句前为 0），不会落后/超前
+        val expectTimes = listOf(999L to -1, 1000L to 0, 5499L to 0, 5500L to 1, 9999L to 1, 10000L to 2, 61999L to 2, 62000L to 3, 119999L to 3, 120000L to 4, 999999L to 4)
+        for ((t, idx) in expectTimes) {
+            val i = LrcParser.indexAt(lines, t)
+            assertEquals("t=$t", idx, i)
+            assertEquals(LyricFollow.anchorIndex(i, lines.size), if (i < 0) 0 else i)
+        }
+        // 空歌词 / 纯文本歌词
+        assertEquals(-1, LrcParser.indexAt(emptyList(), 5000))
+        val plain = LrcParser.parseWithMeta("第一行\n\n第二行\n")
+        assertTrue(plain.lines.isEmpty())
+        assertEquals("第一行\n第二行", plain.plain)
+    }
+
+    @Test fun qqChain_preferredTiers() {
+        // QQ 源按偏好依次降级：母带 → 全景声 → Hi-Res → FLAC → OGG640 → 320K → 128K
+        assertEquals(listOf("master", "atmos", "atmos", "hires", "flac", "ogg640", "320k", "128k"), QqQuality.chain("master").map { it.key })
+        assertEquals(listOf("atmos", "atmos", "hires", "flac", "ogg640", "320k", "128k"), QqQuality.chain("atmos").map { it.key })
+        assertEquals(listOf("hires", "flac", "ogg640", "320k", "128k"), QqQuality.chain("hires").map { it.key })
+        assertEquals(listOf("flac", "ogg640", "320k", "128k"), QqQuality.chain("flac").map { it.key })
+        assertEquals(listOf("ogg640", "320k", "128k"), QqQuality.chain("ogg640").map { it.key })
+        assertEquals(listOf("320k", "128k"), QqQuality.chain("320k").map { it.key })
+        assertEquals(listOf("128k"), QqQuality.chain("128k").map { it.key })
+        // 真实扩展名：母带/全景声/Hi-Res/FLAC → .flac，OGG640 → .ogg，320K/128K → .mp3
+        assertEquals(".flac", QqQuality.chain("master")[0].ext)
+        assertEquals(".ogg", QqQuality.chain("ogg640")[0].ext)
+        assertEquals(".mp3", QqQuality.chain("320k")[0].ext)
     }
 }
 

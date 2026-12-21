@@ -1,10 +1,10 @@
-# 万象点歌台（WxMusic）v1.2.0
+# 聚合音乐（原万象点歌台 · WxMusic）v1.2.1
 
 专门深度适配 **万象数据 API（api.vsaa.cn）** 的 Android 音乐播放器：手机原生客户端**直连**万象 API 搜索 / 解析 / 歌词，音频**直连 CDN** 播放，**不依赖任何自建服务器**。
 
 - 设计语言「Nocturne · 夜曲」：墨黑底 + 暖琥珀主色，杂志编辑式大标题与细发丝线（Jetpack Compose + Material 3，中文界面）
-- 产物：`dist/万象点歌台-v1.2.0.apk`（正式签名 v2，14.4 MB；包名 `com.wxmusic.app`，minSdk 26 / targetSdk 35）
-- v1.2.0 修复：**臻品母带可真正解析/播放/下载**（酷我 master 约 180–200 MB，QMC 加密流在 App 内实时解密为 FLAC，边下边播、下载落盘即明文 `.flac`）；设置与播放页新增母带档位与逐曲音质选择；修正咪咕/网易云假音质档位、按文件魔数校正真实格式
+- 产物：`dist/聚合音乐-v1.2.1.apk`（正式签名 v2，14.4 MB，应用名「聚合音乐」，包名 `com.wxmusic.app` 不变，可直接覆盖安装旧版；minSdk 26 / targetSdk 35）
+- v1.2.1 更新：**应用改名「聚合音乐」**（桌面图标/通知/关于页/下载目录 `Music/聚合音乐/`，自动兼容扫描旧目录 `Music/万象点歌台/`）；**音质档位扩为 7 档**（臻品母带 / 全景声 / Hi-Res / FLAC 无损 / OGG 640K / 320K / 128K），设置默认音质、播放页切换、下载音质选择、搜索结果行内「切换」统一可选，不可用档位置灰并说明原因；**搜索结果行内直接点音质标签即可切换本曲首选音质**（无需进播放页）；**界面去冗**（设置/搜索/曲库/播放/弹窗清理长段说明，仅保留短标签与一句话提示）；**歌词重做**（当前行固定居中锚点、可靠自动滚动、手动滚动暂停 3 秒后自动回正+「回到当前句」、点击行跳转、全屏歌词、逐行动画）；修复 QMC 实时解密播放 NPE（之前仅 JVM 层验证，模拟器实测现已出进度）
 - v1.1.0 新增：**官方 QQ 音乐账号音源「QQ账号」**（直连腾讯接口、不走万象积分，支持 臻品母带 / 全景声 / Hi-Res / FLAC / OGG640 / 320K / 128K，QQ / 微信扫码登录 + Cookie 粘贴登录，自动降级提示）
 
 ## 功能一览
@@ -16,7 +16,7 @@
 | 播放 | Media3 ExoPlayer 直连 CDN（`usesCleartextTraffic`），`flac → 320k → 128k` 自动降级；地址按 (源,id,音质) 缓存 240 秒；播放失败自动强制重解析一次 → 仍失败则尝试队列里同名歌曲的其他来源候选 → toast 带错误信息；MediaSessionService 后台播放、通知栏/锁屏控制（上一首/播放暂停/下一首/进度/封面）；音频焦点、耳机拔出暂停、来电打断、Wifi 锁；边播边缓存（LRU ≤ 512 MB）；音量、倍速（0.5–2.0x） |
 | 歌词 | LRC 解析（多时间标签、offset、翻译合并、纯文本兜底），逐行同步高亮、当前行放大、自动居中滚动、点击行跳转；缓存 1 小时（内存 + 磁盘） |
 | 入库记录 | **只保存歌曲信息、不下载文件、0 积分**；搜索前先匹配本地入库记录 → 命中显示「已入库记录 · N 首（未消耗积分）」，并提供「仍要在线搜索（消耗积分）」；曲库页可播放 / 移除 / 下载 |
-| 下载到手机 | FLAC 优先（按「默认下载音质」自动降级），保存到 `Music/万象点歌台/歌手 - 歌名.flac`（Android 10+ MediaStore 分区存储，下载中写临时文件支持断点续传，完成后一次性发布并清 IS_PENDING）；进度 / 速度 / 暂停 / 继续 / 取消 / 重试；通知栏进度 + 一键暂停/取消；封面离线缓存 |
+| 下载到手机 | FLAC 优先（按「默认下载音质」自动降级），保存到 `Music/聚合音乐/歌手 - 歌名.flac`（Android 10+ MediaStore 分区存储，下载中写临时文件支持断点续传，完成后一次性发布并清 IS_PENDING）；进度 / 速度 / 暂停 / 继续 / 取消 / 重试；通知栏进度 + 一键暂停/取消；封面离线缓存 |
 | 本地文件 | 扫描 MediaStore + 私有目录兜底；本地文件播放 **0 积分**、离线可听；设置「优先播放本地文件」开关默认开启；曲库可删除本地文件 |
 | 设置 | API Key（预填测试 Key，可改 / 显示隐藏 / 保存并验证）、**默认音源**、**默认播放音质**、**默认下载音质**（各三档 FLAC/320K/128K）、优先本地、积分规则说明、歌词字号、缓存管理（播放缓存/封面/歌词/地址缓存分别清理与统计）、本机积分估算、关于 |
 | 动画/体验 | 封面主色提取（Palette）染色播放页背景与模糊封面；列表行整行弹性按压；迷你播放条为悬浮胶囊；全屏播放页从底部上滑展开、**下拉跟随手指 + spring 回弹收起**（封面区与歌词区均可下拉；上滑切歌词）；播放按钮呼吸光环；加载 shimmer；页面切换滑入淡入；自定义 Toast；预测性返回（全屏播放页/队列/其他 Tab 逐级返回）；Edge-to-Edge；启动即用不等网络 |
@@ -30,7 +30,7 @@
 - **臻品母带如何拿到**：万象 `musicSource?quality=master` 只返回加密 `.mflac`（无 ekey）；App 直连酷我旧接口 `nmobi.kuwo.cn/mobi.s?type=convert_url_with_sign&br=20900kmflac`（免费、不耗万象积分）拿 url + ekey（全景声 20201/20501 同理；接口失败自动降级 FLAC）。实测《晴天》→ 186,980,254 字节，解密后为 `fLaC` **192 kHz / 24 bit / 2ch**。
 - **QMC 解密（纯 Kotlin `core/QmcCrypto.kt`，参考开源实现自行移植）**：ekey → 自定义 DES("ylzsxkwm") → rawKey → TC-TEA（含 EncV2 双层）→ 512 字节 key → Rc4Cipher（首 128 字节查表 + 5120 字节分段 RC4）；≤300 字节走 MapCipher。1:1 异或流、可任意偏移随机访问 → 拖动进度条无需整文件下载。
 - **播放**：`MediaHttpFactory` 新增 `QmcDataSource`（`wxqmc://` scheme 路由）：按 ExoPlayer 请求位置 Range 拉密文、原地解密后喂给解码器，边下边播；普通地址仍走原 缓存/Referer 管道。
-- **下载**：下载流的每个 64 KB 块先解密再落盘，`.part` 即明文；完成后直接发布为 `Music/万象点歌台/歌手 - 歌名.flac`（断点续传按已写偏移继续解密）。
+- **下载**：下载流的每个 64 KB 块先解密再落盘，`.part` 即明文；完成后直接发布为 `Music/聚合音乐/歌手 - 歌名.flac`（断点续传按已写偏移继续解密）。
 - **逐曲音质选择**：歌曲行「音质摘要」展开后每档可点（首选/默认/选母带 标记）；播放页标签旁的「切换音质」弹出档位面板（大小/码率/是否加密）→ 选定即重新解析播放；选择持久化（`playback_prefs.json`），下载也沿用该曲所选音质。降级/加密/未登录等以 toast 与标签说明（如「已自动降级为 FLAC」「QMC·已解密」）。
 - 局限：QQ 账号音源高档位若为加密容器且无 ekey 时自动跳过取可播明文档位并提示；酷我 母带/全景声 之外的来源不存在真实母带。
 
@@ -57,7 +57,7 @@
 
 ```powershell
 # 在项目目录执行；脚本自动向上找 .android_build_tools 与工作区 .gradle-home，不写死任何绝对路径
-powershell -ExecutionPolicy Bypass -File .\build_release.ps1            # 签名 release → dist\万象点歌台-v1.0.0.apk
+powershell -ExecutionPolicy Bypass -File .\build_release.ps1            # 签名 release → dist\聚合音乐-v<版本>.apk（构建后按需重命名）
 powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 包
 ```
 
@@ -101,10 +101,24 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 | --- | --- | --- |
 | ![QQ搜索](docs/screenshots/16-QQ账号音源-搜索结果(0积分).png) | ![翻页](docs/screenshots/17-QQ账号-翻页加载更多.png) | ![QQ账号](docs/screenshots/18-设置-QQ音乐账号.png) |
 
+**v1.2.1 · 改名「聚合音乐」· 7 档音质 · 精简界面 · 歌词重做**
+
+| 搜索行直接点音质切换 | 音质弹层（不可用置灰+原因） | 播放页 · 母带 QMC 实时解密 |
+| --- | --- | --- |
+| ![行内切换](docs/screenshots/19-搜索行直接切换音质.png) | ![音质弹层](docs/screenshots/20-音质选择弹层(7档-不可用置灰说明).png) | ![母带解密](docs/screenshots/21-播放页-母带QMC实时解密.png) |
+
+| 歌词 · 当前行居中 | 歌词 · 全屏展开 | 歌词 · 手动滚动暂停跟随 |
+| --- | --- | --- |
+| ![歌词居中](docs/screenshots/22-歌词-当前行居中自动滚动.png) | ![全屏歌词](docs/screenshots/23-歌词-全屏展开.png) | ![手动滚动](docs/screenshots/24-歌词-手动滚动暂停跟随.png) |
+
+| 设置 · 精简版 | 设置 · 7 档默认播放音质 | 下载音质选择（7 档） |
+| --- | --- | --- |
+| ![设置](docs/screenshots/25-设置-精简版.png) | ![播放音质](docs/screenshots/26-设置-7档默认播放音质.png) | ![下载音质](docs/screenshots/27-下载音质选择弹层(7档).png) |
+
 ## 发布
 
 - GitHub 仓库（private）：<https://github.com/2909272751/wxmusic-player>（分支 `main`，tag `v1.1.0`）
-- Release v1.2.0：<https://github.com/2909272751/wxmusic-player/releases/tag/v1.2.0>，附件 `wxmusic-player-v1.2.0.apk`（与本目录 `dist/万象点歌台-v1.2.0.apk` 相同）；历史 v1.1.0 同仓库
+- Release v1.2.1：<https://github.com/2909272751/wxmusic-player/releases/tag/v1.2.1>，附件 `juhe-music-v1.2.1.apk`（与本目录 `dist/聚合音乐-v1.2.1.apk` 相同，SHA-256 `b311af135e6d1012…`）；历史 v1.2.0 / v1.1.0 同仓库
 - 仓库未收录 `keystore/`、`signing.properties`、`.scratch/`、构建缓存；源码内 `SettingsStore.DEFAULT_KEY` 为开发测试用万象 Key，如需公开仓库请先移除或换成占位符。
 
 ## 目录结构
@@ -120,7 +134,7 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 │  └─ MainActivity.kt  底部导航 + 迷你条 + 全屏播放页 + 队列 + Toast + 引导弹窗
 │  └─ res\         自适应图标、通知小图标、主题
 ├─ app\src\test\   CoreLogicTest.kt（28 用例） + QqCodecTest.kt（8 用例）
-├─ dist\           万象点歌台-v1.1.0.apk（历史 v1.0.0）
+├─ dist\           聚合音乐-v1.2.1.apk（当前版本；历史版本见 GitHub Releases）
 ├─ docs\           设计说明.md、验证记录.md、screenshots\
 ├─ keystore\       wxmusic-release.jks（不进仓库）
 ├─ signing.properties（不进仓库）
@@ -130,7 +144,7 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 
 ## 安装
 
-1. 把 `dist\万象点歌台-v1.2.0.apk` 传到 Android 手机（Android 8.0 及以上），点击安装并允许「安装未知应用」。
+1. 把 `dist\聚合音乐-v1.2.1.apk` 传到 Android 手机（Android 8.0 及以上），点击安装并允许「安装未知应用」（可覆盖安装旧版「万象点歌台」，数据保留）。
 2. 首次启动按提示允许通知权限（用于播放控制与下载进度通知）。
 3. 默认已填入开发测试 Key，可在「设置 → 万象数据 API Key」换成你自己的 Key 并点「验证 Key」。
 4. 想用官方 QQ 音乐（SVIP 音质）：首页来源条向右滑到「QQ账号」，或在「设置 → 02 QQ 音乐账号」点「扫码登录（QQ / 微信）」用手机 QQ/微信扫码，或「粘贴 Cookie」。登录成功后回到首页选择「QQ账号」搜索即可播放。
@@ -140,6 +154,8 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 - 万象 API 的「QQ音乐」接口处于维护中（errcode 11006），界面标注维护且不可选；官方账号音源请用「QQ账号」。
 - 臻品母带/全景声仅酷我提供且为 QMC 加密：需要酷我旧接口 `nmobi.kuwo.cn` 可达；不可达时自动降级 FLAC。咪咕/网易云不提供母带。
 - v1.2.0 改动文件：core/Models.kt、core/ApiModels.kt、core/ApiCodec.kt、core/QmcCrypto.kt（新）、data/KuwoClient.kt（新）、data/ApiClient.kt、data/SearchRepository.kt、data/MediaHttpFactory.kt、data/DownloadManager.kt、player/PlaybackController.kt、ui/SearchPage.kt、ui/PlayerUi.kt、ui/SettingsPage.kt、WxApp.kt、app/src/test/…（QmcCryptoTest 新 + 既有断言更新）
+- v1.2.1 改动文件：`res/values/strings.xml`（app_name=聚合音乐）、`WxApp.kt`、`MainActivity.kt`、`core/Models.kt`（7 档 + `QualityChooser`）、`core/ApiModels.kt`、`core/QqCodec.kt`、`core/Lrc.kt`（`LyricFollow`）、`data/ApiClient.kt`、`data/SearchRepository.kt`、`data/DownloadManager.kt`（`requestedQuality`/`redownload`/降级标注）、`data/MediaHttpFactory.kt`（修复 QMC 数据源 `transferInitializing`）、`data/LibraryStore.kt`（`ALBUM_DIR=聚合音乐`，兼容旧目录）、`player/PlaybackController.kt`、`ui/Components.kt`（`QualityOptionsList`/`PlaybackQualityDialog`/`DownloadQualityDialog`）、`ui/SearchPage.kt`、`ui/LibraryPage.kt`、`ui/PlayerUi.kt`、`ui/SettingsPage.kt`、`ui/QqLoginDialog.kt`、`app/build.gradle`（1.2.1/121）、测试（CoreLogicTest +3、QqCodecTest 断言更新）。
+- QQ 账号音源的母带（AI00）/全景声（Q000/Q001）/OGG640（O801）实测直链为加密容器且无 ekey：在逐曲/下载音质列表中**置灰并标注「QQ 账号下加密，暂不支持」**；Hi-Res/FLAC/320K/128K 可选并按账号权限自动降级（需 SVIP）。
 - QQ账号音源的**实际播放**需要有效登录态（真实 QQ / 微信扫码或有效 Cookie），开发环境未持有用户账号，扫码确认与 vkey 成功取链只做到协议层验证（二维码拉取、状态轮询、错误码处理均有实测），见 docs/验证记录.md。
 - 网易云部分付费/会员曲目可能解析失败（返回空地址），会自动降级或提示换来源。
 - B 站音轨为视频音轨，可能没有歌词。

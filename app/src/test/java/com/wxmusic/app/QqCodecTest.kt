@@ -77,8 +77,12 @@ class QqCodecTest {
     }
 
     @Test fun filenameRules() {
-        val chain = QqQuality.chain("flac")
+        // 偏好「臻品母带」→ 完整 8 项探测链（母带→全景声 2.0/5.1→Hi-Res→FLAC→OGG640→320K→128K）
+        val chain = QqQuality.chain("master")
         assertEquals(8, chain.size)
+        // 偏好 FLAC → 从 SQ 无损起（4 项）；偏好 320K → 2 项
+        assertEquals(listOf("flac", "ogg640", "320k", "128k"), QqQuality.chain("flac").map { it.key })
+        assertEquals(listOf("320k", "128k"), QqQuality.chain("320k").map { it.key })
         val reqs = QqCodec.buildRequests(chain, "0039MnYb0qxYhV", "003Qui1q2u1Zho")
         assertEquals("AI00003Qui1q2u1Zho.flac", reqs[0].filename)   // 臻品母带
         assertEquals("Q001003Qui1q2u1Zho.flac", reqs[2].filename)   // 全景声 5.1

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -127,7 +128,7 @@ fun LibraryPage(app: WxApp, bottomContentPadding: PaddingValues, onGoSearch: () 
                     item(key = "recEmpty") {
                         StateMessage(
                             title = "还没有入库记录",
-                            subtitle = "搜到喜欢的歌，点行尾的 ☆ 即可「入库」：只保存歌曲信息、不下载文件、0 积分。\n之后搜索同样的歌会优先命中入库记录，不调用 API、不消耗积分。",
+                            subtitle = "点歌曲行尾的 ☆ 入库：0 积分，再次搜索优先命中",
                             icon = { Icon(Icons.Rounded.Star, null, tint = Palette.Good, modifier = Modifier.size(28.dp)) },
                             actionText = "去搜索", onAction = onGoSearch, accent = Palette.Good, modifier = Modifier.padding(horizontal = 8.dp)
                         )
@@ -137,7 +138,7 @@ fun LibraryPage(app: WxApp, bottomContentPadding: PaddingValues, onGoSearch: () 
                         Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.width(3.dp).height(12.dp).clip(CircleShape).background(Palette.Good))
                             Spacer(Modifier.width(8.dp))
-                            Text("${records.size} 首已入库 · 搜索时优先命中 · 点封面在线播放（首次解析约 0.5–1 积分）", color = Palette.TextTertiary, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                            Text("${records.size} 首已入库 · 搜索优先命中 · 在线播放首解析约 0.5–1 分", color = Palette.TextTertiary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     itemsIndexed(records, key = { _, s -> "rec-" + s.key }) { idx, song ->
@@ -160,7 +161,7 @@ fun LibraryPage(app: WxApp, bottomContentPadding: PaddingValues, onGoSearch: () 
                     item(key = "localEmpty") {
                         StateMessage(
                             title = "还没有下载到手机的歌",
-                            subtitle = "在歌曲行尾点云朵下载按钮，会把 FLAC（或降级后的 320K/128K）保存到手机 Music/${LibraryStore.ALBUM_DIR}/ 目录。\n下载完成后播放本地文件 0 积分、离线也能听。",
+                            subtitle = "点歌曲行尾的下载按钮保存到 Music/${LibraryStore.ALBUM_DIR}/，播放 0 积分",
                             icon = { Icon(Icons.Rounded.FolderOpen, null, tint = Palette.Accent2, modifier = Modifier.size(28.dp)) },
                             actionText = "去搜索", onAction = onGoSearch, accent = Palette.Accent2, modifier = Modifier.padding(horizontal = 8.dp)
                         )
@@ -193,7 +194,7 @@ fun LibraryPage(app: WxApp, bottomContentPadding: PaddingValues, onGoSearch: () 
                     item(key = "taskEmpty") {
                         StateMessage(
                             title = "暂无下载任务",
-                            subtitle = "下载支持：进度百分比与速度、暂停/继续（断点续传）、取消、失败重试；通知栏同步显示进度并可一键暂停/取消。\n默认保存路径：Music/${LibraryStore.ALBUM_DIR}/歌手 - 歌名.flac",
+                            subtitle = "搜索时点歌曲行尾的下载按钮即可创建任务",
                             icon = { Icon(Icons.Rounded.CloudDownload, null, tint = Palette.Accent, modifier = Modifier.size(28.dp)) },
                             accent = Palette.Accent, modifier = Modifier.padding(horizontal = 8.dp)
                         )
@@ -202,7 +203,7 @@ fun LibraryPage(app: WxApp, bottomContentPadding: PaddingValues, onGoSearch: () 
                     if (finishedCount > 0) {
                         item(key = "taskClear") {
                             Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text("共 ${tasks.size} 个任务 · 完成/失败各一份，可清理", color = Palette.TextTertiary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                Text("共 ${tasks.size} 个任务", color = Palette.TextTertiary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                                 Text("清除已完成/失败", color = Palette.Accent2, style = MaterialTheme.typography.labelMedium, modifier = Modifier.clip(CircleShape).pressScale(0.94f, true) { app.downloads.clearFinished() }.padding(horizontal = 10.dp, vertical = 5.dp))
                             }
                         }
@@ -265,6 +266,7 @@ private fun StatTile(label: String, number: String, sub: String, color: Color, s
 @Composable
 private fun DownloadTaskCard(app: WxApp, t: DownloadTask, modifier: Modifier = Modifier) {
     val song = t.song
+    var qualityOpen by remember(t.key) { mutableStateOf(false) }
     val statusColor = when (t.status) {
         DownloadStatus.COMPLETED -> Palette.Good
         DownloadStatus.FAILED -> Palette.Bad
@@ -284,9 +286,36 @@ private fun DownloadTaskCard(app: WxApp, t: DownloadTask, modifier: Modifier = M
                 Text(song.artist, color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(5.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val q = t.quality
-                    if (q.isNotBlank()) Tag(Quality.badge(q) + " " + Quality.levelText(q), if (Quality.isLossless(q)) Palette.Good else Palette.Accent2)
-                    if (t.ext.isNotBlank()) Tag(t.ext.uppercase(), Palette.TextSecondary)
+                    val q = t.quality.lowercase()
+                    val req = t.requestedQuality.lowercase()
+                    val qc = if (Quality.isLossless(q)) Palette.Good else Palette.Accent2
+                    if (t.status == DownloadStatus.QUEUED || t.status == DownloadStatus.RESOLVING) {
+                        // 尚未解析出实际音质：显示所选档位
+                        val shown = req.ifBlank { q }
+                        if (shown.isNotBlank()) {
+                            Row(
+                                Modifier.clip(RoundedCornerShape(8.dp)).pressScale(0.93f, true) { qualityOpen = true }.padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Tag("所选 " + Quality.badge(shown), if (Quality.isLossless(shown)) Palette.Good else Palette.Accent2)
+                                Text(" ▾", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    } else if (q.isNotBlank()) {
+                        // 实际音质（可点击改选音质 → 按新档位重新下载）
+                        Row(
+                            Modifier.clip(RoundedCornerShape(8.dp)).pressScale(0.93f, true) { qualityOpen = true }.padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Tag(Quality.badge(q) + " " + Quality.levelText(q), qc)
+                            if (t.status != DownloadStatus.COMPLETED) Text(" ▾", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall)
+                        }
+                        // 无权限/来源不支持 → 实际音质低于所选：明确标注「所选 X → 实际 Y」
+                        if (req.isNotBlank() && req != q && t.status == DownloadStatus.DOWNLOADING || (req.isNotBlank() && req != q && t.status == DownloadStatus.PAUSED)) {
+                            Tag("降级", Palette.Warn)
+                        }
+                    }
+                    if (t.ext.isNotBlank() && t.status == DownloadStatus.COMPLETED) Tag(t.ext.uppercase(), Palette.TextSecondary)
                     StatusTag(t)
                 }
             }
@@ -338,7 +367,8 @@ private fun DownloadTaskCard(app: WxApp, t: DownloadTask, modifier: Modifier = M
                     Column(Modifier.padding(top = 10.dp, start = 2.dp, end = 2.dp)) {
                         IndeterminateBar(Palette.Accent)
                         Spacer(Modifier.height(6.dp))
-                        Text(if (status == DownloadStatus.QUEUED) "排队中 · 准备解析播放地址…" else "正在解析播放地址（${Quality.badge(t.quality.ifBlank { "flac" })} 优先，失败自动降级）…", color = statusColor, style = MaterialTheme.typography.labelSmall)
+                        val sel = t.requestedQuality.ifBlank { t.quality }.ifBlank { "flac" }
+                        Text(if (status == DownloadStatus.QUEUED) "排队中…" else "正在解析（${Quality.badge(sel)} 优先，不支持时自动降级）…", color = statusColor, style = MaterialTheme.typography.labelSmall)
                     }
                 }
                 DownloadStatus.DOWNLOADING, DownloadStatus.PAUSED -> {
@@ -383,7 +413,19 @@ private fun DownloadTaskCard(app: WxApp, t: DownloadTask, modifier: Modifier = M
                 else -> {}
             }
         }
+        // 自动降级提示：所选档位未能获取，实际下载为更低档位
+        val req = t.requestedQuality.lowercase()
+        val act = t.quality.lowercase()
+        if (req.isNotBlank() && act.isNotBlank() && req != act && (t.status == DownloadStatus.DOWNLOADING || t.status == DownloadStatus.PAUSED || t.status == DownloadStatus.COMPLETED)) {
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Info, null, tint = Palette.Warn, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("所选 ${Quality.badge(req)} 不可用或无权限，已自动降级为 ${Quality.badge(act)}", color = Palette.Warn, style = MaterialTheme.typography.labelSmall)
+            }
+        }
     }
+    if (qualityOpen) DownloadQualityDialog(app = app, song = song, currentTask = t, onDismiss = { qualityOpen = false })
 }
 
 /** 不确定进度条（暖色光带来回扫动） */
@@ -417,7 +459,7 @@ private fun StatusTag(t: DownloadTask) {
 
 /** 通用确认对话框（墨色卡片 + 琥珀主按钮 / 红色危险按钮） */
 @Composable
-fun ConfirmDialog(title: String, message: String, confirmText: String, danger: Boolean = false, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+fun ConfirmDialog(title: String, message: String, confirmText: String, danger: Boolean = false, dontShowAgain: Boolean = false, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Palette.SurfaceHigh).border(1.dp, Palette.LineStrong, RoundedCornerShape(28.dp)).padding(22.dp)
@@ -425,7 +467,11 @@ fun ConfirmDialog(title: String, message: String, confirmText: String, danger: B
             Text(title, style = MaterialTheme.typography.headlineSmall, color = Palette.TextPrimary)
             Spacer(Modifier.height(10.dp))
             Text(message, style = MaterialTheme.typography.bodyMedium, color = Palette.TextSecondary, lineHeight = 22.sp)
-            Spacer(Modifier.height(22.dp))
+            if (dontShowAgain) {
+                Spacer(Modifier.height(10.dp))
+                Text("确认后不再提示", style = MaterialTheme.typography.labelSmall, color = Palette.TextTertiary)
+            }
+            Spacer(Modifier.height(20.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 GhostButton("取消", Modifier.weight(1f), color = Palette.TextPrimary, onClick = { onDismiss() })
                 if (danger) {

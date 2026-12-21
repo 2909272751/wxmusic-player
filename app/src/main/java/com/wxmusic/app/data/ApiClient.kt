@@ -195,7 +195,7 @@ class ApiClient(private val baseUrl: String = DEFAULT_BASE) {
 
     /** 实际请求顺序：偏好音质对应的降级链 ∩ 该歌声明的可用音质（避免白花积分）；声明为空时按偏好链 */
     private fun planChain(source: String, preferred: String, available: List<String>): List<String> {
-        val order = Quality.order(preferred)
+        val order = Quality.wxOrder(preferred)
         if (available.isEmpty()) return order
         val eff = com.wxmusic.app.core.QualityPlan.effectiveAvailable(source, available)
         if (eff.isEmpty()) return order.filter { it != Quality.MASTER }.ifEmpty { order }
@@ -203,13 +203,14 @@ class ApiClient(private val baseUrl: String = DEFAULT_BASE) {
         val filtered = order.filter { q ->
             when (q) {
                 Quality.MASTER -> "master" in avail
+                Quality.ATMOS -> avail.any { it == "atmos" || it == "atmos_plus" }
                 Quality.FLAC -> avail.any { it == "flac" || it == "hires" }
                 Quality.K320 -> "320k" in avail || "192k" in avail
                 Quality.K128 -> "128k" in avail || "96k" in avail
                 else -> q in avail
             }
         }
-        return filtered.ifEmpty { order.filter { it != Quality.MASTER } }
+        return filtered.ifEmpty { order.filter { it != Quality.MASTER && it != Quality.ATMOS } }
     }
 
     /** 读取文件前 2048 字节用于魔数判断（只花极小流量）；失败返回 null */

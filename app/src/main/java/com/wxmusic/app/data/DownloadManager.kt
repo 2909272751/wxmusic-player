@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat
 import com.wxmusic.app.MainActivity
 import com.wxmusic.app.R
 import com.wxmusic.app.core.ApiException
+import com.wxmusic.app.core.Quality
 import com.wxmusic.app.core.ResolvedUrl
 import com.wxmusic.app.core.Song
 import com.wxmusic.app.core.Text
@@ -59,7 +60,8 @@ data class DownloadTask(
     val status: DownloadStatus = DownloadStatus.QUEUED,
     val bytes: Long = 0L,
     val total: Long = 0L,          // 0 表示未知（服务器未给 Content-Length）
-    val quality: String = "",      // 实际下载的音质
+    val quality: String = "",      // 实际下载的音质（解析结果）
+    val requestedQuality: String = "", // 用户选择的偏好音质（重试/续传沿用）
     val ext: String = "",
     val error: String = "",
     val speedBps: Long = 0L,
@@ -127,15 +129,19 @@ class DownloadManager private constructor(private val app: Context) {
     /** 用户为某首歌单独选的音质（下载优先用；null 用默认下载音质） */
     @Volatile var qualityOverride: ((Song) -> String?)? = null
 
-    fun enqueue(song: Song, preferredQuality: String) {
+    fun enqueue(song: Song, preferredQuality: String, requestedQuality: String? = null) {
         if (song.isLocal) return
         val key = song.key
+        val reqQ = (requestedQuality ?: preferredQuality).lowercase()
         val existing = _tasks.value.firstOrNull { it.key == key }
         if (existing != null) {
             when (existing.status) {
                 DownloadStatus.COMPLETED -> { onNotify?.invoke("《${song.title}》已下载到手机", false); return }
                 DownloadStatus.QUEUED, DownloadStatus.RESOLVING, DownloadStatus.DOWNLOADING -> { onNotify?.invoke("《${song.title}》正在下载中", false); return }
-                DownloadStatus.PAUSED -> { resume(key); return }
+                // 已暂停：若这次用户选了不同音质，则放弃旧进度按新音质重新下载
+                DownloadStatus.PAUSED -> { if (existing.requestedQuality.lowercase() == reqQ) { resume(key); return } else cancel(key) }
+                // 失败任务：按（可能已更换的）音质重新解析下载
+                DownloadStatus.FAILED -> cancel(key)
                 else -> {}
             }
         }
@@ -147,10 +153,11 @@ class DownloadManager private constructor(private val app: Context) {
             return
         }
         urlRefreshed.remove(key)
-        val prefQ = qualityOverride?.invoke(song) ?: preferredQuality
+        // 显式指定的音质优先；否则沿用「播放页逐曲首选」，再否则用设置里的默认下载音质
+        val prefQ = requestedQuality?.lowercase() ?: reqQ
         // 记住歌曲声明可用的音质，解析时只尝试这些档位（避免白花积分）
         repo.rememberSong(song)
-        upsert(DownloadTask(key, song, DownloadStatus.QUEUED, quality = prefQ))
+        upsert(DownloadTask(key, song, DownloadStatus.QUEUED, quality = Quality.badge(prefQ), requestedQuality = prefQ))
         ensureService()
         jobs[key] = scope.launch { runTask(key, song, prefQ, startAt = 0L) }
     }
@@ -172,7 +179,9 @@ class DownloadManager private constructor(private val app: Context) {
         if (t.status != DownloadStatus.PAUSED) return
         update(key) { it.copy(status = DownloadStatus.QUEUED, error = "") }
         ensureService()
-        val prefQ = qualityOverride?.invoke(t.song) ?: settings.state.value.downloadQuality
+        val prefQ = t.requestedQuality.ifBlank { qualityOverride?.invoke(t.song) ?: settings.state.value.downloadQuality }
+        // 续传必须沿用同一音质（.part 是已解析档位的字节流）
+        update(key) { it.copy(requestedQuality = prefQ, quality = Quality.badge(prefQ)) }
         jobs[key] = scope.launch { runTask(key, t.song, prefQ, startAt = t.bytes) }
     }
 
@@ -192,8 +201,16 @@ class DownloadManager private constructor(private val app: Context) {
 
     fun retry(key: String) {
         val t = _tasks.value.firstOrNull { it.key == key } ?: return
+        val q = t.requestedQuality.ifBlank { settings.state.value.downloadQuality }
         cancel(key)
-        enqueue(t.song, settings.state.value.downloadQuality)
+        enqueue(t.song, q, q)
+    }
+
+    /** 用户为某个（暂停/失败/已完成）任务改选下载音质：取消旧任务并按新音质重新下载 */
+    fun redownload(key: String, newQuality: String) {
+        val t = _tasks.value.firstOrNull { it.key == key } ?: return
+        cancel(key)
+        enqueue(t.song, newQuality, newQuality)
     }
 
     fun clearFinished() {
@@ -264,6 +281,10 @@ class DownloadManager private constructor(private val app: Context) {
             if (song.source == com.wxmusic.app.core.Src.QQ_ACCT) repo.lastQqDowngrade?.let { onNotify?.invoke("《${song.title}》$it", false) }
             else if (r.note.isNotBlank()) onNotify?.invoke("《${song.title}》${r.note}", false)
             update(key) { it.copy(status = DownloadStatus.DOWNLOADING, quality = quality, ext = ext, total = r.size) }
+            // 实际音质与所选不同 → 在任务上标注「已降级」（界面显示所选 → 实际），并提示
+            if (r.note.isNotBlank() && quality.lowercase() != preferredQuality.lowercase()) {
+                update(key) { it.copy(error = "") }
+            }
             // 封面离线缓存（失败不影响下载）
             cacheCover(song)
             val sink = openSink(song, ext, quality)
@@ -295,7 +316,7 @@ class DownloadManager private constructor(private val app: Context) {
                 expired && urlRefreshed[key] != true -> {
                     urlRefreshed[key] = true
                     repo.invalidateUrl(song.source, song.id)
-                    runCatching { repo.resolve(song.source, song.id, settings.state.value.downloadQuality, force = true) }
+                    runCatching { repo.resolve(song.source, song.id, preferredQuality, force = true) }
                     "下载地址已过期，已自动刷新，请点重试继续"
                 }
                 e is IOException -> "网络中断：${e.message ?: "下载失败"}"
@@ -387,7 +408,7 @@ class DownloadManager private constructor(private val app: Context) {
                 put(MediaStore.Audio.Media.MIME_TYPE, Text.mimeFor(ext))
                 put(MediaStore.Audio.Media.TITLE, song.title)
                 put(MediaStore.Audio.Media.ARTIST, song.artist)
-                put(MediaStore.Audio.Media.ALBUM, song.album.ifBlank { "万象点歌台" })
+                put(MediaStore.Audio.Media.ALBUM, song.album.ifBlank { "聚合音乐" })
                 put(MediaStore.Audio.Media.IS_PENDING, 1)
             }
             val uri: Uri = if (target != null) {

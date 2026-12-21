@@ -110,6 +110,7 @@ class MediaHttpFactory(
         override fun open(dataSpec: DataSpec): Long {
             uri = dataSpec.uri
             val (realUrl, ekey) = parseQmcUri(dataSpec.uri) ?: throw java.io.IOException("无效的加密流地址")
+            transferInitializing(dataSpec)
             cipher = QmcCrypto.cipherFromEkey(ekey)
             val start = dataSpec.position
             val rb = Request.Builder().url(realUrl).header("User-Agent", ua)
@@ -148,7 +149,7 @@ class MediaHttpFactory(
                 bytesRemaining = if (bytesRemaining == C.LENGTH_UNSET.toLong()) dataSpec.length else minOf(bytesRemaining, dataSpec.length)
             }
             opened = true
-            bytesTransferred(0)
+            transferStarted(dataSpec)
             return bytesRemaining
         }
 

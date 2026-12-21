@@ -42,23 +42,23 @@ class WxApp : Application() {
     lateinit var qqAccount: QqAccount
         private set
     val ledger = PointLedger()
-    /** 逐曲首选音质（song.key → quality）：卡片「音质明细」点选 / 播放页音质菜单写入，持久化到本机，在线解析与下载都沿用 */
-    val playbackPrefs = java.util.concurrent.ConcurrentHashMap<String, String>()
-    private val playbackPrefsFile by lazy { java.io.File(filesDir, "playback_prefs.json") }
+    /** 逐曲首选音质（song.key → quality）：播放页「切换音质」或下载时选定后写入，在线播放与下载都优先使用；持久化到本机 */
+    val songPrefs = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val songPrefsFile by lazy { java.io.File(filesDir, "song_quality_prefs.json") }
 
     fun loadPlaybackPrefs() {
         runCatching {
-            if (playbackPrefsFile.exists()) {
-                playbackPrefsFile.readText().split('\n').mapNotNull { line ->
+            if (songPrefsFile.exists()) {
+                songPrefsFile.readText().split('\n').mapNotNull { line ->
                     val i = line.indexOf('='); if (i <= 0) null else line.substring(0, i) to line.substring(i + 1)
-                }.forEach { (k, v) -> playbackPrefs[k] = v }
+                }.forEach { (k, v) -> songPrefs[k] = v }
             }
         }
     }
 
-    fun setPlaybackPref(songKey: String, quality: String?) = synchronized(playbackPrefs) {
-        if (quality == null) playbackPrefs.remove(songKey) else playbackPrefs[songKey] = quality
-        runCatching { playbackPrefsFile.writeText(playbackPrefs.entries.joinToString("\n") { it.key + "=" + it.value }) }
+    fun setSongPref(songKey: String, quality: String?) = synchronized(songPrefs) {
+        if (quality == null) songPrefs.remove(songKey) else songPrefs[songKey] = quality
+        runCatching { songPrefsFile.writeText(songPrefs.entries.joinToString("\n") { it.key + "=" + it.value }) }
     }
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -88,7 +88,7 @@ class WxApp : Application() {
             it.library = store; it.repo = repo; it.settings = settings
             it.onNotify = { m, err -> showToast(m, err) }
             // 某首歌在播放页手动选过音质 → 下载时优先用它（否则用默认下载音质）
-            it.qualityOverride = { song -> playbackPrefs[song.key] }
+            it.qualityOverride = { song -> songPrefs[song.key] }
         }
         loadPlaybackPrefs()
         // 刷新本地已下载文件（后台线程，不阻塞冷启动）

@@ -98,17 +98,22 @@ class QmcCryptoTest {
     /** 本版修复：音质档位（母带 / 全景声）与真实降级顺序 */
     @Test fun qualityMasterAndPlan() {
         assertTrue(Quality.isLossless("master")); assertEquals("母带", Quality.badge("master")); assertEquals("臻品母带", Quality.levelText("master"))
-        // 偏好母带：master → flac → 320k → 128k；偏好 flac：flac → 320k → 128k；320k：320k → 128k；128k：仅 128k
-        assertEquals(listOf("master", "flac", "320k", "128k"), Quality.order("master"))
-        assertEquals(listOf("flac", "320k", "128k"), Quality.order("flac"))
-        assertEquals(listOf("320k", "128k"), Quality.order("320k"))
-        assertEquals(listOf("128k"), Quality.order("128k"))
+        // 万象来源的降级链（wxOrder）：偏好母带 master → flac → 320k → 128k；偏好全景声 atmos → flac → 320k → 128k ……
+        assertEquals(listOf("master", "flac", "320k", "128k"), Quality.wxOrder("master"))
+        assertEquals(listOf("atmos", "flac", "320k", "128k"), Quality.wxOrder("atmos"))
+        assertEquals(listOf("flac", "320k", "128k"), Quality.wxOrder("flac"))
+        assertEquals(listOf("flac", "320k", "128k"), Quality.wxOrder("hires"))
+        assertEquals(listOf("flac", "320k", "128k"), Quality.wxOrder("ogg640"))
+        assertEquals(listOf("320k", "128k"), Quality.wxOrder("320k"))
+        assertEquals(listOf("128k"), Quality.wxOrder("128k"))
         // 可用音质过滤：只有 FLAC/320K/192K 的网易云歌，偏好母带时不请求 master（避免无意义调用）
         assertEquals(listOf("flac", "320k"), QualityPlan.plan("master", listOf("flac", "320k", "192k"), "wangyi"))
         // 酷我歌曲声明有 master：偏好母带时计划以 master 开头
         assertEquals(listOf("master", "flac", "320k", "128k"), QualityPlan.plan("master", listOf("master", "flac", "320k", "128k", "96k"), "kuwo"))
         // 偏好 FLAC 时不会尝试 master
         assertEquals(listOf("flac", "320k", "128k"), QualityPlan.plan("flac", listOf("master", "flac", "320k", "128k"), "kuwo"))
+        // 偏好全景声：酷我声明有 atmos 时走 atmos 起
+        assertEquals(listOf("atmos", "flac", "320k", "128k"), QualityPlan.plan("atmos", listOf("master", "atmos", "atmos_plus", "flac", "320k", "128k"), "kuwo"))
         // 咪咕即便接口声明了 master/hires（假档），也只会走 flac/320k/128k
         assertEquals(listOf("flac", "320k", "128k"), QualityPlan.plan("master", listOf("master", "hires", "flac", "320k", "128k"), "migu"))
         assertEquals(listOf("flac", "320k"), QualityPlan.plan("master", listOf("master", "hires", "flac", "320k"), "migu"))
