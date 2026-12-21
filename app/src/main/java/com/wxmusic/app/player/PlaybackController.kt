@@ -131,6 +131,9 @@ class PlaybackController(private val app: WxApp) {
     /** 最近播放（最多 200 首，含历史时间；持久化到 recent_plays.json） */
     private val _recent = MutableStateFlow<List<Song>>(emptyList())
     val recent: StateFlow<List<Song>> = _recent.asStateFlow()
+    /** 最近播放（磁盘加载完成后填充；不阻塞主线程） */
+    private val _recentLoaded = MutableStateFlow(false)
+    val recentLoaded: StateFlow<Boolean> = _recentLoaded.asStateFlow()
 
     private val store: PlaybackStore = PlaybackStore(app)
     @Volatile private var lastSavedAt = 0L
@@ -177,11 +180,17 @@ class PlaybackController(private val app: WxApp) {
 
     private var tickerJob: Job? = null
 
+    /** 前台 Activity 是否 RESUMED（MainActivity LifecycleResumeEffect 维护） */
+    @Volatile var foregroundResumed: Boolean = false
+    /** 全屏沉浸播放页是否展开且前台可见（NowPlayingSheet 维护） */
+    @Volatile var nowPlayingExpanded: Boolean = false
+
     private fun attachTicker(p: ExoPlayer) {
         tickerJob?.cancel()
         tickerJob = scope.launch {
             while (true) {
-                if (p.isPlaying || p.playbackState == Player.STATE_BUFFERING) {
+                val playing = p.isPlaying
+                if (playing || p.playbackState == Player.STATE_BUFFERING) {
                     _positionMs.value = p.currentPosition.coerceAtLeast(0L)
                     val d = p.duration
                     if (d != C.TIME_UNSET && d > 0) _durationMs.value = d
@@ -194,10 +203,30 @@ class PlaybackController(private val app: WxApp) {
                     // 断点续播：播放中每 5 秒持久化一次位置（节流，IO 线程写）
                     persistIfDue(important = false)
                 }
-                // 进度轮询：播放中 100ms（只在歌词可见时才需要更细粒度，这里保持 100ms 让进度条顺滑），暂停/缓冲 800ms 降功耗
-                delay(if (p.isPlaying) 100 else 800)
+                // 进度轮询节拍（v1.4.0）：全屏播放页可见且播放中 100ms；仅迷你条/列表 250ms；
+                // 缓冲 400ms；暂停 1000ms；App 退后台 500/1500ms（仅保证节流持久化）
+                delay(com.wxmusic.app.core.UiCadence.tickDelayMs(playing, p.playbackState == Player.STATE_BUFFERING, foregroundResumed, nowPlayingExpanded))
             }
         }
+    }
+
+    // ------------------------------------------------------------------ first-play latency（首播延迟打点）
+
+    /** 首播延迟追踪（点击→READY / →出声）；逻辑见 core/PlayLatency.kt，JVM 单测覆盖 */
+    private val latency = com.wxmusic.app.core.PlayLatency()
+    val lastFirstPlayReadyMs: Long get() = latency.lastReadyMs
+    val lastFirstPlayAudioMs: Long get() = latency.lastAudioMs
+
+    private fun beginPlayLatency(song: Song) { latency.begin(song.key) }
+
+    private fun logReadyLatency() {
+        val ms = latency.markReady() ?: return
+        Log.i(TAG, "first_play_ready latency=${ms}ms song=${latency.song} local=${_playingLocal.value} quality=${_resolvedInfo.value?.quality.orEmpty()}")
+    }
+
+    private fun logAudioLatency() {
+        val ms = latency.markAudio() ?: return
+        Log.i(TAG, "first_play_audio latency=${ms}ms song=${latency.song} local=${_playingLocal.value}")
     }
 
     private val playerListener = object : Player.Listener {
@@ -206,6 +235,7 @@ class PlaybackController(private val app: WxApp) {
             if (isPlaying) {
                 // 真正开始播放：清除「待续播/已还原」标记，并立即记录一次位置
                 _restored.value = false
+                logAudioLatency()
                 persistIfDue(important = true)
                 // 听歌历史：记录一次播放（去重置顶）
                 val cur = _current.value
@@ -220,6 +250,7 @@ class PlaybackController(private val app: WxApp) {
             _buffering.value = playbackState == Player.STATE_BUFFERING
             if (playbackState == Player.STATE_ENDED) onTrackEnded()
             if (playbackState == Player.STATE_READY) {
+                logReadyLatency()
                 val d = player.duration
                 if (d != C.TIME_UNSET && d > 0) _durationMs.value = d
                 _error.value = null
@@ -234,10 +265,17 @@ class PlaybackController(private val app: WxApp) {
     // ------------------------------------------------------------------ persistence / restore
 
     init {
-        // 最近播放列表（先于恢复加载，UI 启动即有内容）
-        _recent.value = store.loadRecent()
-        // 断点续播：恢复上次的曲目 / 队列 / 索引 / 模式 / 位置（不自动播放，等待用户点播放从上次位置继续）
-        restoreFromDisk()
+        // 冷启动零阻塞：文件读取（最近播放 + 断点续播快照）全部放到 IO 线程，加载完再写入 StateFlow
+        // （StateFlow 碰撞自动合并，不会有并发写问题）；UI 首帧不等磁盘。
+        scope.launch(Dispatchers.IO) {
+            com.wxmusic.app.core.Startup.mark("playback_disk_load_start")
+            val recent = runCatching { store.loadRecent() }.getOrDefault(emptyList())
+            if (recent.isNotEmpty()) _recent.value = recent
+            _recentLoaded.value = true
+            com.wxmusic.app.core.Startup.mark("playback_recent_loaded")
+            restoreFromDisk()
+            com.wxmusic.app.core.Startup.mark("playback_restore_done")
+        }
     }
 
     private fun restoreFromDisk() {
@@ -395,7 +433,7 @@ class PlaybackController(private val app: WxApp) {
         if (songs.isEmpty()) return 0
         val q = _queue.value.toMutableList()
         val keys = q.map { it.key }.toHashSet()
-        val add = songs.filter { it.key !in keys && !it.isLocal }.map { it.copy(queueTag = "auto", recordedAt = 0L) }
+        val add = songs.filter { it.key !in keys && !it.isLocal }.map { it.copy(queueTag = "auto", recordedAt = 0L, recSource = it.recSource) }
         if (add.isEmpty()) return 0
         q.addAll(add)
         _queue.value = q
@@ -795,6 +833,7 @@ class PlaybackController(private val app: WxApp) {
         _playingLocal.value = false
         _resolving.value = false
         _songQuality.value = app.songPrefs[song.key]
+        beginPlayLatency(song)
         serviceStarter?.invoke()
         // 立即持久化「当前曲目」快照（保留待续播位置），进程被杀也能恢复到这首歌
         lastSavedAt = 0L
@@ -917,12 +956,7 @@ class PlaybackController(private val app: WxApp) {
         val song = _current.value ?: return
         val codeName = PlaybackException.getErrorCodeName(error.errorCode)
         val httpCode = (error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
-        val detail = buildString {
-            append(codeName)
-            if (httpCode != null) append(" · HTTP ").append(httpCode)
-            val cause = (error.cause ?: error).javaClass.simpleName
-            if (cause.isNotBlank()) append(" · ").append(cause)
-        }
+        val detail = com.wxmusic.app.core.TrackError.describe(codeName, httpCode, (error.cause ?: error).javaClass.simpleName)
         Log.w(TAG, "playback error $detail for ${song.key}: ${error.message}")
         if (_playingLocal.value || song.isLocal) {
             _isPlaying.value = false
@@ -985,12 +1019,7 @@ class PlaybackController(private val app: WxApp) {
                 return
             }
         }
-        val detail = buildString {
-            append("播放失败（")
-            append(codeName)
-            if (extra.isNotBlank()) append("：").append(extra)
-            append("）")
-        }
+        val detail = com.wxmusic.app.core.TrackError.failText(codeName, extra)
         _error.value = detail
         _isPlaying.value = false
         _buffering.value = false

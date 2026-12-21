@@ -306,6 +306,12 @@ fun NowPlayingSheet(app: WxApp, visible: Boolean, onCollapse: () -> Unit, onOpen
         }
     }
 
+    // 进度轮询节拍（v1.4.0）：全屏播放页真正可见时才启用 100ms 高频 ticker；收起后回落 250ms
+    androidx.compose.runtime.DisposableEffect(visible, rendered) {
+        app.playback.nowPlayingExpanded = visible && rendered
+        onDispose { app.playback.nowPlayingExpanded = false }
+    }
+
     if (!rendered && !visible) return
 
     val p = progress.value
@@ -509,7 +515,7 @@ private fun NowPlayingContent(
                                     }.padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Rounded.Lyrics, null, tint = Color(0xE6FFFFFF), modifier = Modifier.size(14.dp))
+                                Icon(Icons.Rounded.Lyrics, "歌词样式", tint = Color(0xE6FFFFFF), modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(if (refinedLyrics) "逐行" else "沉浸", color = Color(0xE6FFFFFF), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                             }
@@ -539,7 +545,7 @@ private fun NowPlayingContent(
                             .background(Palette.Bad.copy(alpha = 0.16f)).border(1.dp, Palette.Bad.copy(alpha = 0.45f), RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.ErrorOutline, null, tint = Palette.Bad, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.ErrorOutline, "播放出错", tint = Palette.Bad, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(msg, color = Color(0xFFFFC9D0), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.width(8.dp))
@@ -547,7 +553,7 @@ private fun NowPlayingContent(
                             Modifier.clip(CircleShape).background(Palette.Bad).pressScale(0.92f, true) { app.playback.retryCurrent() }.padding(horizontal = 12.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.Refresh, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                            Icon(Icons.Rounded.Refresh, "重试", tint = Color.White, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("重试", color = Color.White, style = MaterialTheme.typography.labelMedium)
                         }
@@ -572,7 +578,7 @@ private fun NowPlayingContent(
                         modifier = Modifier.padding(bottom = 8.dp).clip(CircleShape).background(Palette.Accent.copy(alpha = 0.18f)).border(1.dp, Palette.Accent.copy(alpha = 0.5f), CircleShape).padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.History, null, tint = Palette.Accent2, modifier = Modifier.size(13.dp))
+                        Icon(Icons.Rounded.History, "上次播放进度", tint = Palette.Accent2, modifier = Modifier.size(13.dp))
                         Spacer(Modifier.width(5.dp))
                         Text("上次播放到 ${com.wxmusic.app.core.Text.fmtTime((position / 1000).toInt())}，点播放继续", color = Palette.Accent2, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                     }
@@ -871,7 +877,7 @@ private fun NowPlayingQualityRow(app: WxApp, song: Song, resolved: ResolvedUrl?,
                     Text(sub, color = Color(0xB8FFFFFF), style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Spacer(Modifier.width(6.dp))
-                Icon(Icons.Rounded.ExpandMore, null, tint = pillColor, modifier = Modifier.size(20.dp))
+                Icon(Icons.Rounded.ExpandMore, "音质详情", tint = pillColor, modifier = Modifier.size(20.dp))
             }
             // 次级信息标签（来源 / QMC / 缓存命中 / 降级）
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1026,7 +1032,7 @@ fun LyricsPanel(
         count == 0 -> {
             Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Box(Modifier.size(64.dp).clip(CircleShape).background(Color(0x1FFFFFFF)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Lyrics, null, tint = Color(0x99FFFFFF), modifier = Modifier.size(30.dp))
+                    Icon(Icons.Rounded.Lyrics, "暂无歌词", tint = Color(0x99FFFFFF), modifier = Modifier.size(30.dp))
                 }
                 Spacer(Modifier.height(14.dp))
                 Text(if (lyric.error.isNotBlank() && lyric.error != "暂无歌词") lyric.error else "暂无歌词，请欣赏", color = Color(0xCCFFFFFF), style = MaterialTheme.typography.titleMedium)
@@ -1073,6 +1079,15 @@ private fun LyricsRefinedView(
     val curStart = cur.timeMs
     val curEnd = next?.timeMs?.takeIf { it > curStart } ?: (curStart + 6000L)
     val lineFrac = if (upcoming) 0f else ((positionMs - curStart).toFloat() / (curEnd - curStart).toFloat()).coerceIn(0f, 1f)
+    // 长句自动降字号（v1.4.0）：当前句 >18 字 29→24sp、>26 字 29→21sp；>34 字 18sp（长英文按字符数同样生效），避免两行把进度条挤走
+    val baseCur = if (expanded) 33f else 29f
+    val curFontSp = when {
+        cur.text.length > 34 -> 18f
+        cur.text.length > 26 -> 21f
+        cur.text.length > 18 -> 24f
+        else -> baseCur
+    }
+    val curLineSp = (curFontSp * 1.34f)
 
     BoxWithConstraints(modifier = modifier.fillMaxSize().clipToBounds()) {
         // 背景暖光（随主色），比逐行模式更克制
@@ -1093,7 +1108,7 @@ private fun LyricsRefinedView(
                             modifier = Modifier.pressScale(0.95f, true) { if (!upcoming) onSeekLine((lines.getOrNull(curIdx)?.timeMs ?: 0L).coerceAtLeast(0L)) }.padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.Replay10, null, tint = Color(0x66FFFFFF), modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Replay10, "重听当前句", tint = Color(0x66FFFFFF), modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
                             Text("点击「上一句」重听这一句", color = Color(0x66FFFFFF), style = MaterialTheme.typography.bodySmall.copy(fontSize = (14.5f * fs).sp), maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                         }
@@ -1103,7 +1118,7 @@ private fun LyricsRefinedView(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Replay10, null, tint = Palette.Accent2.copy(alpha = 0.75f), modifier = Modifier.size(15.dp))
+                                Icon(Icons.Rounded.Replay10, "重听上一句", tint = Palette.Accent2.copy(alpha = 0.75f), modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(5.dp))
                                 Text("上一句", color = Palette.Accent2.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                             }
@@ -1133,8 +1148,8 @@ private fun LyricsRefinedView(
                             style = androidx.compose.ui.text.TextStyle(
                                 brush = if (upcoming) Brush.linearGradient(listOf(Color(0xCCFFFFFF), Color(0xB3FFE2B0))) else Brush.linearGradient(listOf(Color(0xFFFFF6E5), Color(0xFFFFC46B), Color(0xFFFFE2B0))),
                                 fontWeight = FontWeight.ExtraBold,
-                                fontSize = (if (expanded) 33f else 29f).times(fs).sp,
-                                lineHeight = (if (expanded) 44f else 39f).times(fs).sp,
+                                fontSize = curFontSp.times(fs).sp,
+                                lineHeight = curLineSp.times(fs).sp,
                                 letterSpacing = 0.6.sp,
                                 textAlign = TextAlign.Center,
                                 shadow = androidx.compose.ui.graphics.Shadow(color = Color(0x66000000), offset = Offset(0f, 4f), blurRadius = 18f)
@@ -1169,7 +1184,7 @@ private fun LyricsRefinedView(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("下一句", color = Palette.Accent2.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                                 Spacer(Modifier.width(5.dp))
-                                Icon(Icons.Rounded.KeyboardArrowDown, null, tint = Palette.Accent2.copy(alpha = 0.75f), modifier = Modifier.size(15.dp))
+                                Icon(Icons.Rounded.KeyboardArrowDown, "下一句", tint = Palette.Accent2.copy(alpha = 0.75f), modifier = Modifier.size(15.dp))
                             }
                         }
                     }
@@ -1308,7 +1323,7 @@ private fun LyricsAnchoredList(
                     }.padding(horizontal = 11.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.Lyrics, null, tint = Palette.Accent2, modifier = Modifier.size(13.dp))
+                Icon(Icons.Rounded.Lyrics, "歌词", tint = Palette.Accent2, modifier = Modifier.size(13.dp))
                 Spacer(Modifier.width(5.dp))
                 Text("回到当前句", color = Palette.Accent2, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
             }

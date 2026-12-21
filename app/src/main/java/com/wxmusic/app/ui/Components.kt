@@ -68,6 +68,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -110,25 +111,22 @@ fun Modifier.pressScale(scaleDown: Float = 0.96f, enabled: Boolean = true, onCli
 }
 
 /**
- * 背景：墨黑底 + 顶部一束极克制的琥珀暖光 + 细噪点。开销很低（低频动画）。
- * intensity 控制暖光强度；tint 可被封面主色替换（播放页）。
+ * 背景：墨黑底 + 顶部一束极克制的琥珀暖光 + 细噪点。
+ * v1.4.0：去掉 30 秒无限动画（原先每帧重绘 90 个噪点圆 + 2 个径向渐变，软件渲染首帧/后台都很贵）→ 静态绘制一次，
+ * 只在尺寸/主色变化时重绘；省电且减少首帧栅格化开销。intensity / tint 参数保留兼容。
  */
 @Composable
 fun AmbientBackground(modifier: Modifier = Modifier, tint: Color? = null, intensity: Float = 1f) {
-    val transition = rememberInfiniteTransition(label = "ambient")
-    val t by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(30_000, easing = LinearEasing)), label = "t")
     Canvas(modifier = modifier.fillMaxSize()) {
         drawRect(Brush.verticalGradient(listOf(Color(0xFF0B0B12), Palette.Bg, Palette.BgDeep)))
         val w = size.width
         val h = size.height
         val warm = tint ?: Palette.Accent
-        val a = 2 * PI.toFloat() * t
-        // 顶部暖光（缓慢明暗呼吸）
-        val breath = 0.80f + 0.20f * sin(a)
-        val p1 = Offset(w * (0.86f + 0.05f * cos(a)), h * (-0.04f))
-        drawCircle(Brush.radialGradient(listOf(warm.copy(alpha = 0.30f * intensity * breath), warm.copy(alpha = 0.08f * intensity * breath), Color.Transparent), center = p1, radius = w * 1.15f), radius = w * 1.15f, center = p1)
+        // 顶部暖光（静态）
+        val p1 = Offset(w * 0.86f, h * (-0.04f))
+        drawCircle(Brush.radialGradient(listOf(warm.copy(alpha = 0.26f * intensity), warm.copy(alpha = 0.07f * intensity), Color.Transparent), center = p1, radius = w * 1.15f), radius = w * 1.15f, center = p1)
         // 中段一缕极淡的冷色平衡画面
-        val p2 = Offset(w * (0.05f + 0.04f * sin(a + 1f)), h * 0.55f)
+        val p2 = Offset(w * 0.05f, h * 0.55f)
         drawCircle(Brush.radialGradient(listOf(Color(0xFF3B4C8C).copy(alpha = 0.10f * intensity), Color.Transparent), center = p2, radius = w * 0.9f), radius = w * 0.9f, center = p2)
         // 胶片颗粒（静态伪随机细点）
         var seed = 11L
@@ -632,7 +630,7 @@ fun PlaybackQualityDialog(app: WxApp, song: Song, onDismiss: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary
                     )
                 }
-                RoundIconButton(size = 32.dp, background = Color(0x0FFFFFFF), onClick = onDismiss) { Icon(Icons.Rounded.Close, null, tint = Palette.TextSecondary, modifier = Modifier.size(17.dp)) }
+                RoundIconButton(size = 32.dp, background = Color(0x0FFFFFFF), onClick = onDismiss) { Icon(Icons.Rounded.Close, "关闭", tint = Palette.TextSecondary, modifier = Modifier.size(17.dp)) }
             }
             Spacer(Modifier.height(12.dp))
             Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
@@ -685,7 +683,7 @@ fun DownloadQualityDialog(app: WxApp, song: Song, currentTask: com.wxmusic.app.d
                     Text((if (hasTask) "重新下载 · " else "下载 · ") + "《${song.title}》", style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("${Sources.label(song.source)} 来源 · 保存到 Music/${com.wxmusic.app.data.LibraryStore.ALBUM_DIR}/", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary)
                 }
-                RoundIconButton(size = 32.dp, background = Color(0x0FFFFFFF), onClick = onDismiss) { Icon(Icons.Rounded.Close, null, tint = Palette.TextSecondary, modifier = Modifier.size(17.dp)) }
+                RoundIconButton(size = 32.dp, background = Color(0x0FFFFFFF), onClick = onDismiss) { Icon(Icons.Rounded.Close, "关闭", tint = Palette.TextSecondary, modifier = Modifier.size(17.dp)) }
             }
             Spacer(Modifier.height(12.dp))
             Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
@@ -702,6 +700,82 @@ fun DownloadQualityDialog(app: WxApp, song: Song, currentTask: com.wxmusic.app.d
                 })
                 Spacer(Modifier.height(8.dp))
                 Text("无权限或来源不支持所选档位时会自动降级，并在任务卡片与通知中标注实际音质。", style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp), color = Palette.TextTertiary)
+            }
+        }
+    }
+}
+
+
+/**
+ * 歌曲行「更多」底部菜单（v1.4.0）：行尾只保留 收藏 / 播放 / 更多，下载、加入歌单、下一首播放、其他 收进这里。
+ * 复用 BottomSheetHost（弹簧滑入、遮罩淡入、下拉/返回关闭），每项 ≥48dp 触控高度。
+ */
+@Composable
+fun SongMoreSheet(
+    song: Song,
+    onDismiss: () -> Unit,
+    actions: List<Pair<String, () -> Unit>>
+) {
+    BottomSheetHost(onDismiss = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Eyebrow("MORE ACTIONS", Palette.Accent2)
+                    Spacer(Modifier.height(3.dp))
+                    Text(song.title, style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(song.artist + (if (song.album.isNotBlank()) " · " + song.album else ""), style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                RoundIconButton(size = 32.dp, background = Color(0x0FFFFFFF), onClick = onDismiss) { Icon(Icons.Rounded.Close, "关闭", tint = Palette.TextSecondary, modifier = Modifier.size(17.dp)) }
+            }
+            Spacer(Modifier.height(12.dp))
+            Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((label, act) in actions) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().pressScale(0.98f, true) { onDismiss(); act() }
+                            .clip(RoundedCornerShape(18.dp)).background(Color(0x0DFFFFFF)).border(1.dp, Palette.Line, RoundedCornerShape(18.dp))
+                            .padding(horizontal = 16.dp, vertical = 15.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(label, color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text("点击歌曲行直接播放；☆ 收藏＝入库（0 积分，之后搜索优先命中）。", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+/** 通用确认弹层的底部样式入口（重命名歌单等输入场景）：带输入框的底部弹层 */
+@Composable
+fun NameInputSheet(title: String, eyebrow: String, placeholder: String, initial: String = "", confirmText: String, onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
+    var name by remember(initial) { mutableStateOf(initial) }
+    BottomSheetHost(onDismiss = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Eyebrow(eyebrow, Palette.Accent2)
+                    Spacer(Modifier.height(3.dp))
+                    Text(title, style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                RoundIconButton(size = 32.dp, background = Color(0x0FFFFFFF), onClick = onDismiss) { Icon(Icons.Rounded.Close, "关闭", tint = Palette.TextSecondary, modifier = Modifier.size(17.dp)) }
+            }
+            Spacer(Modifier.height(14.dp))
+            val focusReq = remember { androidx.compose.ui.focus.FocusRequester() }
+            LaunchedEffect(Unit) { runCatching { focusReq.requestFocus() } }
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0x0DFFFFFF)).border(1.dp, Palette.Accent.copy(alpha = 0.55f), RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 12.dp)) {
+                if (name.isEmpty()) Text(placeholder, color = Palette.TextTertiary, style = MaterialTheme.typography.bodyMedium)
+                androidx.compose.foundation.text.BasicTextField(
+                    value = name, onValueChange = { if (it.length <= 30) name = it }, singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(color = Palette.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(Palette.Accent),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focusReq)
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GradientButton(confirmText, Modifier.weight(1f)) { onConfirm(name); onDismiss() }
+                GhostButton("取消", Modifier.weight(1f)) { onDismiss() }
             }
         }
     }

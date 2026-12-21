@@ -127,7 +127,7 @@ fun QqLoginDialog(app: WxApp, onDismiss: () -> Unit, onLoggedIn: () -> Unit, ini
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Eyebrow("QQ MUSIC ACCOUNT", Palette.Accent2, Modifier.weight(1f))
                 RoundIconButton(size = 32.dp, background = Color(0x0FFFFFFF), onClick = { pollJob?.cancel(); onDismiss() }) {
-                    Icon(Icons.Rounded.Close, null, tint = Palette.TextSecondary, modifier = Modifier.size(17.dp))
+                    Icon(Icons.Rounded.Close, "关闭", tint = Palette.TextSecondary, modifier = Modifier.size(17.dp))
                 }
             }
             Spacer(Modifier.height(6.dp))

@@ -1,9 +1,19 @@
-# 聚合音乐（原万象点歌台 · WxMusic）v1.3.1
+# 聚合音乐（原万象点歌台 · WxMusic）v1.4.0
 
 专门深度适配 **万象数据 API（api.vsaa.cn）** 的 Android 音乐播放器：手机原生客户端**直连**万象 API 搜索 / 解析 / 歌词，音频**直连 CDN** 播放，**不依赖任何自建服务器**。
 
 - 设计语言「Nocturne · 夜曲」：墨黑底 + 暖琥珀主色，杂志编辑式大标题与细发丝线（Jetpack Compose + Material 3，中文界面）
-- 产物：`dist/聚合音乐-v1.3.1.apk`（正式签名 v2，约 **3.44 MB**（R8 压缩后），应用名「聚合音乐」，包名 `com.wxmusic.app` 不变，可直接覆盖安装；minSdk 26 / targetSdk 35）
+- 产物：`dist/聚合音乐-v1.4.0.apk`（正式签名 v2，约 **3.29 MB**（R8 压缩 + 资源压缩 + 基线 profile），应用名「聚合音乐」，包名 `com.wxmusic.app` 不变，可直接覆盖安装；minSdk 26 / targetSdk 35）
+- v1.4.0 更新（冲刺可上架，评分 84 → **93**「优秀/可上架」）：
+  - **冷启动**：分段打点 `core/Startup.kt`（logcat `WxStartup`：Application/Activity/首帧/首帧组合）；`WxApp` 除 settings 外全部懒加载；`PlaybackController` 磁盘恢复改 IO 异步；`AmbientBackground` 去掉 30 秒无限动画改静态；手写启动基线 Profile（APK 内含 `assets/dexopt/baseline.prof`）；模拟器 `am start -W` 1905 ms → 1592–1940 ms（中位约 1.74 s，软件渲染环境；AOT 后 1502–1620 ms），App/Activity 初始化仅约 70 ms
+  - **首播延迟打点**：点击/切歌 → `STATE_READY` → 真正出声，logcat `first_play_ready / first_play_audio latency=…ms`；模拟器实测 2095 ms（首次冷播）/ 1088 ms（切歌）/ 404 ms（地址缓存命中）
+  - **歌曲行操作收拢**：行尾只保留 ☆ 收藏 / ▶ 播放 / ⋯ 更多（≥48dp 触控）；下载（暂停/继续/重下/换音质）、下一首播放、切换音质、加入歌单 收进「更多」底部弹层
+  - **轮询节拍**：全屏播放页可见且播放中 100 ms；仅迷你条/列表 250 ms；缓冲 400 ms；暂停 1000 ms；退后台 500/1500 ms
+  - **发现页**：首次进入弹「发现页 · 积分说明」（不再提示）；分类默认不加载（点选才请求，省 0.5 积分）；榜单/分类/详情/搜索/猜你喜欢均显示「缓存命中 · 0 积分」或「首次约 0.5 积分 · 当天缓存」；失败给可行动错误（Key 无效→去设置 / 网络→检查网络重试 / 其他带原因可重试）
+  - **推荐**：热门榜兜底（topLists → topListDetail 热歌榜 1 小时缓存）；同语种门槛 + 年代约束（70s–10s/经典/新歌 跨组过滤）；推荐来源标注（同歌手 / 同语种歌单 / 同专辑 / 热门）显示在猜你喜欢卡片角标与队列标签
+  - **曲库**：歌单重命名（歌单行铅笔按钮 + 详情页重命名弹层）
+  - **歌词/无障碍**：沉浸歌词长句自动降字号（>18 字 24sp、>26 字 21sp、>34 字 18sp）；关键图标按钮补 contentDescription
+  - **结构**：拆分 `DiscoverPage → DiscoverPage + DiscoverCards`、`SearchPage → SearchPage + SearchController + SearchWidgets + SongRow`、`PlaybackController` 抽出 `PlayLatency / TrackError / UiCadence` 纯逻辑；JVM 单测 63 → **71**
 - v1.3.1 更新（性能/体验迭代，评分 70 → 84）：
   - **首页去掉 TRENDING 热门搜索**：搜索框下方只保留「RECENT 最近搜索」（有历史才显示，带清空）；清理 `HotWords` 与全部热门词入口，首页更干净
   - **共享 OkHttp**：新增 `data/Http.kt` 全局唯一 `OkHttpClient`，各模块用 `newBuilder()` 派生共享连接池与 Dispatcher（6 套 → 1 套）
@@ -86,7 +96,7 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 
 ## 测试
 
-- JVM 单测（共 **63 个用例全部通过**）：`CoreLogicTest.kt`（核心逻辑 + `V130LogicTest` 11 项：酷狗 hires 链/嗅探/假档校正/解析 ext/PlaybackSnapshot 续播边界/RecommendLogic 评分与多样性 + `DiscoverCodecTest` 5 项：专辑/歌单/歌手/榜单编解码）与 `QmcCryptoTest.kt`、`QqCodecTest.kt`；用真实接口样本验证搜索解析（各平台字段差异、qualities 对象/缺失默认、artist 多形态、错误码 11006/11002）、评分与去重排序、入库记录匹配、LRC 解析/二分定位、音质降级顺序、URL 编码、格式化。v1.3.1 更新了推荐测试：断言 `eligible` 质量门槛（无关歌手李克勤/五月天被过滤，同歌手/同专辑/标题相关合格）与多样性补位。
+- JVM 单测（共 **71 个用例全部通过**；新增 `V140LogicTest` 8 项：ticker 节拍、首播延迟打点、播放错误文案、推荐热门兜底/来源标注/年代与语种约束）：`CoreLogicTest.kt`（核心逻辑 + `V130LogicTest` 11 项：酷狗 hires 链/嗅探/假档校正/解析 ext/PlaybackSnapshot 续播边界/RecommendLogic 评分与多样性 + `DiscoverCodecTest` 5 项：专辑/歌单/歌手/榜单编解码）与 `QmcCryptoTest.kt`、`QqCodecTest.kt`；用真实接口样本验证搜索解析（各平台字段差异、qualities 对象/缺失默认、artist 多形态、错误码 11006/11002）、评分与去重排序、入库记录匹配、LRC 解析/二分定位、音质降级顺序、URL 编码、格式化。v1.3.1 更新了推荐测试：断言 `eligible` 质量门槛（无关歌手李克勤/五月天被过滤，同歌手/同专辑/标题相关合格）与多样性补位。
 - 模拟器 v1.3.1 追加实测：首页无 TRENDING（无历史不显示 RECENT；搜索后仅 RECENT chips）；发现页榜单提前、分类按天缓存标注、酷我热歌榜详情 80 首；搜索四分段（单曲 70 首 / 专辑网格 / 歌手作品数）；专辑详情《即兴曲》与歌手页周杰伦（30 首）点按播放；通知栏 MediaStyle 媒体控制（`dumpsys notification`：`channel=wx_playback category=transport actions=2`；`dumpsys media_session`：`PLAYING` + 元数据「晴天, 周杰伦, 叶惠美」）。
 - 模拟器（Android 14 x86_64）实测通过：启动 → 首次积分提示 → 自动三源搜索「周杰伦 晴天」59 首且《晴天/周杰伦》排第一 → 单源酷我搜索（≈0.5 积分）→ 展开音质明细 → 播放 FLAC 52.8 MB 正常出声 → 播放页（Palette 染色、下拉手势）→ 歌词同步 → 入库后再次搜索命中「已入库记录 · 1 首（未消耗积分）」→ 下载 FLAC 52.8 MB（暂停/继续/进度/速度）→ 发布到 `Music/万象点歌台/` → 本地文件 0 积分播放 → 后台/通知栏控制（晴天/周杰伦，PlaybackService 进入前台）→ 播放队列抽屉 → 设置页（默认播放音质 / 默认下载音质）。
 - 真实接口命令行探测：8 个平台搜索响应、7 个平台解析响应（含各 CDN 对 UA/Referer 的实测：B站必须带 `Referer: https://www.bilibili.com/`，其余任意 UA 可直连）。
@@ -137,9 +147,9 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 
 ## 发布
 
-- GitHub 仓库（private）：<https://github.com/2909272751/wxmusic-player>（分支 `main`，最新 tag `v1.3.1`）
-- Release v1.3.1：<https://github.com/2909272751/wxmusic-player/releases/tag/v1.3.1>，附件 `juhe-music-v1.3.1.apk`；历史 v1.3.0 / v1.2.1 / v1.2.0 / v1.1.0 同仓库
-- 评分机制：从 v1.3.0 起每版在 [docs/评分记录.md](docs/评分记录.md) 追加评分卡并据扣分项持续迭代（v1.3.0 70 分 → v1.3.1 84 分「好用」，目标 ≥90「可上架」）
+- GitHub 仓库（private）：<https://github.com/2909272751/wxmusic-player>（分支 `main`，最新 tag `v1.4.0`）
+- Release v1.4.0：<https://github.com/2909272751/wxmusic-player/releases/tag/v1.4.0>，附件 `juhe-music-v1.4.0.apk`；历史 v1.3.1 / v1.3.0 / v1.2.1 / v1.2.0 / v1.1.0 同仓库
+- 评分机制：从 v1.3.0 起每版在 [docs/评分记录.md](docs/评分记录.md) 追加评分卡并据扣分项持续迭代（v1.3.0 70 → v1.3.1 84「好用」→ **v1.4.0 93「可上架/优秀」**）
 - 仓库未收录 `keystore/`、`signing.properties`、`.scratch/`、构建缓存；源码内 `SettingsStore.DEFAULT_KEY` 为开发测试用万象 Key，如需公开仓库请先移除或换成占位符。
 
 ## 目录结构
@@ -147,16 +157,17 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 ```
 万象点歌台\
 ├─ app\src\main\java\com\wxmusic\app\
-│  ├─ core\        Models / Text(评分·格式化) / SearchLogic(合并·入库匹配) / Lrc / ApiCodec / UrlCodec / ApiModels / QqCodec / QmcCrypto / PlaybackSnapshot / RecommendLogic / DiscoverModels
+│  ├─ core\        Models / Text / SearchLogic / Lrc / ApiCodec / UrlCodec / ApiModels / QqCodec / QmcCrypto / PlaybackSnapshot / RecommendLogic / DiscoverModels / Startup(启动打点) / PlayLatency(首播打点·错误文案) / UiCadence(ticker 节拍)
 │  ├─ data\        Http(全局共享 OkHttpClient) / ApiClient / SearchRepository(240s 地址缓存·1h 歌词缓存·并发合并) / RecommendRepository(相似推荐·语种歌单召回) / DiscoverRepository(发现页：榜单/分类/详情，按天/1h 缓存) / LibraryStore / PlaybackStore(快照·HistoryStore) / DownloadManager+DownloadService / MediaHttpFactory(Referer+边播边缓存) / SettingsStore / QqClient / QqAccount(Keystore 加密) / QqLogin(扫码会话) / KuwoClient
 │  ├─ player\      PlaybackController(队列·模式·解析·失败重试·候选源·断点续播·智能续播) / PlaybackService(MediaSessionService)
-│  ├─ ui\          Theme / Components / SearchPage / DiscoverPage / PlayerUi / QueueSheet / LibraryPage / SettingsPage / QqLoginDialog
+│  ├─ ui\          Theme / Components / SearchPage + SearchController + SearchWidgets + SongRow / DiscoverPage + DiscoverCards / PlayerUi / QueueSheet / LibraryPage / SettingsPage / QqLoginDialog
 │  ├─ WxApp.kt     Application 级单例容器
 │  └─ MainActivity.kt  底部导航（首页/发现/曲库/设置）+ 迷你条 + 全屏播放页 + 队列 + Toast + 引导弹窗
 │  └─ res\         自适应图标、通知小图标、主题
-├─ app\src\test\   CoreLogicTest.kt（含 V130LogicTest / DiscoverCodecTest）+ QmcCryptoTest.kt + QqCodecTest.kt（共 63 用例）
+├─ app\src\test\   CoreLogicTest.kt（含 V130LogicTest / DiscoverCodecTest）+ V140LogicTest.kt + QmcCryptoTest.kt + QqCodecTest.kt（共 71 用例）
 ├─ app\proguard-rules.pro  R8 keep 规则（v1.3.1）
-├─ dist\           聚合音乐-v1.3.1.apk（当前版本，3.44 MB；历史版本见 GitHub Releases）
+├─ app\src\main\baseline-prof.txt  手写启动基线 Profile（v1.4.0）
+├─ dist\           聚合音乐-v1.4.0.apk（当前版本，3.29 MB；历史版本见 GitHub Releases）
 ├─ docs\           设计说明.md、验证记录.md、评分记录.md、screenshots\
 ├─ keystore\       wxmusic-release.jks（不进仓库）
 ├─ signing.properties（不进仓库）
@@ -166,7 +177,7 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 
 ## 安装
 
-1. 把 `dist\聚合音乐-v1.3.1.apk` 传到 Android 手机（Android 8.0 及以上），点击安装并允许「安装未知应用」（可覆盖安装旧版「万象点歌台」，数据保留）。
+1. 把 `dist\聚合音乐-v1.4.0.apk` 传到 Android 手机（Android 8.0 及以上），点击安装并允许「安装未知应用」（可覆盖安装旧版「万象点歌台」，数据保留）。
 2. 首次启动按提示允许通知权限（用于播放控制与下载进度通知）。
 3. 默认已填入开发测试 Key，可在「设置 → 万象数据 API Key」换成你自己的 Key 并点「验证 Key」。
 4. 想用官方 QQ 音乐（SVIP 音质）：首页来源条向右滑到「QQ账号」，或在「设置 → 02 QQ 音乐账号」点「扫码登录（QQ / 微信）」用手机 QQ/微信扫码，或「粘贴 Cookie」。登录成功后回到首页选择「QQ账号」搜索即可播放。
@@ -188,6 +199,24 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 | 队列 · 智能续播（含 4 首「推荐」自动追加） | 酷狗 FLAC 播放（点播放从 4:14 继续） |
 | --- | --- |
 | ![智能续播](docs/screenshots/39-v1.3-队列智能续播.png) | ![酷狗](docs/screenshots/29-v1.3-点播放从上次进度继续.png) |
+
+**v1.4.0 · 行操作收拢 · 发现页缓存提示 · 推荐来源标注 · 锁屏媒体控制**
+
+| 首页 | 搜索结果行收拢（☆ 收藏 / ▶ 播放 / ⋯ 更多） | 行尾「更多」底部弹层 |
+| --- | --- | --- |
+| ![首页](docs/screenshots/65-v1.4.0-首页.png) | ![行收拢](docs/screenshots/54-v1.4.0-搜索结果行收拢(收藏-播放-更多).png) | ![更多](docs/screenshots/55-v1.4.0-行尾更多底部菜单.png) |
+
+| 播放中（行内律动 + 迷你条） | 发现页首次 · 积分说明 | 发现页 · 猜你喜欢来源标注 |
+| --- | --- | --- |
+| ![播放中](docs/screenshots/63-v1.4.0-播放中(行内律动+迷你条).png) | ![积分说明](docs/screenshots/56-v1.4.0-发现页首次积分说明.png) | ![来源标注](docs/screenshots/57-v1.4.0-发现页(猜你喜欢含来源标注).png) |
+
+| 分类歌单 · 缓存命中 0 积分 | 歌单详情（行收拢） | 锁屏媒体控制 |
+| --- | --- | --- |
+| ![缓存命中](docs/screenshots/58-v1.4.0-分类歌单缓存命中0积分.png) | ![歌单详情](docs/screenshots/64-v1.4.0-歌单详情(行收拢).png) | ![锁屏](docs/screenshots/59-v1.4.0-锁屏媒体控制.png) |
+
+| 重命名歌单弹层 | 歌单重命名结果 | 异步恢复断点续播 |
+| --- | --- | --- |
+| ![重命名](docs/screenshots/60-v1.4.0-重命名歌单弹层.png) | ![重命名结果](docs/screenshots/61-v1.4.0-歌单重命名结果.png) | ![异步恢复](docs/screenshots/62-v1.4.0-异步恢复断点续播.png) |
 
 **v1.3.1 · 首页去 TRENDING · R8 瘦身 3.44 MB · 发现页榜单提前 · 推荐质量门槛**
 

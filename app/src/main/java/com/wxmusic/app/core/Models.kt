@@ -31,7 +31,8 @@ data class Song(
     val localQuality: String = "",
     val fee: Int = -1,                     // -1 未知；0 免费；1 付费/需会员（网易云等）
     val mediaMid: String = "",              // QQ 音乐：用于拼接 vkey 文件名的 media_mid（为空则用 songmid 双写）
-    val queueTag: String = ""              // 队列内标记：auto=智能续播自动追加的推荐；manual=用户手动新加；空=普通
+    val queueTag: String = "",             // 队列内标记：auto=智能续播自动追加的推荐；manual=用户手动新加；空=普通
+    val recSource: String = ""             // 推荐来源标注（v1.4.0）：同歌手 / 同语种歌单 / 同专辑 / 热门 / 相似
 ) {
     val key: String get() = "$source|$id"
     val isLocal: Boolean get() = source == Src.LOCAL

@@ -1,0 +1,37 @@
+# 手写启动基线 Profile（v1.4.0）：覆盖冷启动到首屏最热路径的类（ART 预编译为 AOT，减少解释执行）
+# 若设备不支持/规则不匹配会被忽略，不影响功能。来源：logcat/compose 结构静态梳理，非 macrobenchmark 生成。
+Lcom/wxmusic/app/MainActivity;
+Lcom/wxmusic/app/MainActivity$onCreate$1;
+Lcom/wxmusic/app/MainActivity$onCreate$1$1;
+Lcom/wxmusic/app/MainActivityKt;
+Lcom/wxmusic/app/WxApp;
+Lcom/wxmusic/app/WxApp$onCreate$1;
+Lcom/wxmusic/app/WxApp$onCreate$2;
+Lcom/wxmusic/app/core/Startup;
+Lcom/wxmusic/app/core/ModelsKt;
+Lcom/wxmusic/app/core/Song;
+Lcom/wxmusic/app/core/Sources;
+Lcom/wxmusic/app/core/Src;
+Lcom/wxmusic/app/core/Text;
+Lcom/wxmusic/app/core/UiCadence;
+Lcom/wxmusic/app/data/SettingsStore;
+Lcom/wxmusic/app/data/SettingsStore$load$1;
+Lcom/wxmusic/app/data/AppSettings;
+Lcom/wxmusic/app/data/Http;
+Lcom/wxmusic/app/ui/ThemeKt;
+Lcom/wxmusic/app/ui/Palette;
+Lcom/wxmusic/app/ui/AmbientBackgroundKt;
+Lcom/wxmusic/app/ui/ComponentsKt;
+Lcom/wxmusic/app/ui/SearchPageKt;
+Lcom/wxmusic/app/ui/SearchWidgetsKt;
+Lcom/wxmusic/app/ui/SearchController;
+Lcom/wxmusic/app/ui/MiniPlayerBarKt;
+Lcom/wxmusic/app/ui/PlayerUiKt;
+Lcom/wxmusic/app/player/PlaybackController;
+Lcom/wxmusic/app/player/PlaybackController$player$2$1;
+Lcom/wxmusic/app/player/PlaybackController$init$1;
+Lcom/wxmusic/app/player/PlaybackController$attachTicker$1;
+Lcom/wxmusic/app/data/PlaybackStore;
+Lcom/wxmusic/app/core/PlaybackSnapshot;
+Lcom/wxmusic/app/core/PlaybackRestore;
+Lcom/wxmusic/app/data/HistoryStore;

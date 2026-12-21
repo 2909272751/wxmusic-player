@@ -27,29 +27,34 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
-/** 全局单例容器：手动依赖注入，冷启动不反射、不初始化多余组件，保证秒开。 */
+/**
+ * 全局单例容器：手动依赖注入，冷启动不反射、不初始化多余组件，保证秒开。
+ * v1.4.0：除 settings（极小，决定默认 Key/音质）外全部改为 `by lazy` 懒加载——
+ * OnCreate 只做 SharedPreferences 读取 + 网络回调注册 + 后台扫描本地文件，首屏用不到的不创建。
+ */
 class WxApp : Application() {
-    lateinit var settings: SettingsStore
-        private set
-    lateinit var api: ApiClient
-        private set
-    lateinit var store: LibraryStore
-        private set
-    lateinit var repo: SearchRepository
-        private set
-    lateinit var downloads: DownloadManager
-        private set
+    val settings: SettingsStore by lazy { SettingsStore(this) }
+    val api: ApiClient by lazy { ApiClient().also { it.apiKey = settings.state.value.apiKey } }
+    val store: LibraryStore by lazy { LibraryStore(this) }
+    val repo: SearchRepository by lazy {
+        SearchRepository(api, File(cacheDir, "wx_cache"), ledger, qqClient, qqAccount).also { it.qqAccountRef = qqAccount }
+    }
+    val downloads: DownloadManager by lazy {
+        DownloadManager.get(this).also {
+            it.library = store; it.repo = repo; it.settings = settings
+            it.onNotify = { m, err -> showToast(m, err) }
+            // 某首歌在播放页手动选过音质 → 下载时优先用它（否则用默认下载音质）
+            it.qualityOverride = { song -> songPrefs[song.key] }
+        }
+    }
     /** 官方 QQ 音乐账号音源：直连腾讯接口，不消耗万象积分 */
-    lateinit var qqClient: QqClient
-        private set
-    lateinit var qqAccount: QqAccount
-        private set
+    val qqClient: QqClient by lazy { QqClient() }
+    val qqAccount: QqAccount by lazy { QqAccount(this, qqClient) }
     val ledger = PointLedger()
     /** 相似歌曲 / 智能续播推荐仓库（懒加载，首次用到才创建） */
     val recommender: RecommendRepository by lazy { RecommendRepository(api, ledger, store) }
-    /** 听歌历史（最近 200 首，含完播/跳过；持久化） */
-    lateinit var history: HistoryStore
-        private set
+    /** 听歌历史（最近 200 首，含完播/跳过；持久化；首次用到才读取） */
+    val history: HistoryStore by lazy { HistoryStore(this) }
     /** 发现页（榜单/分类歌单/专辑/歌手）仓库 */
     val discover: com.wxmusic.app.data.DiscoverRepository by lazy { com.wxmusic.app.data.DiscoverRepository(api, ledger) }
     /** 发现/搜索/曲库共用的详情页导航（专辑/歌单/榜单/歌手/本地歌单详情覆盖层） */
@@ -88,27 +93,23 @@ class WxApp : Application() {
     val online: StateFlow<Boolean> = _online.asStateFlow()
 
     override fun onCreate() {
+        com.wxmusic.app.core.Startup.mark("app_onCreate_enter")
         super.onCreate()
-        settings = SettingsStore(this)
-        api = ApiClient().also { it.apiKey = settings.state.value.apiKey }
-        store = LibraryStore(this)
-        qqClient = QqClient()
-        qqAccount = QqAccount(this, qqClient)
-        repo = SearchRepository(api, File(cacheDir, "wx_cache"), ledger, qqClient, qqAccount)
-        repo.qqAccountRef = qqAccount
-        downloads = DownloadManager.get(this).also {
-            it.library = store; it.repo = repo; it.settings = settings
-            it.onNotify = { m, err -> showToast(m, err) }
-            // 某首歌在播放页手动选过音质 → 下载时优先用它（否则用默认下载音质）
-            it.qualityOverride = { song -> songPrefs[song.key] }
-        }
-        history = HistoryStore(this)
-        loadPlaybackPrefs()
-        // 刷新本地已下载文件（后台线程，不阻塞冷启动）
-        appScope.launch { runCatching { store.refreshLocal() } }
-        // QQ 音乐登录态：启动后在后台校验/自动刷新一次（失败则标记为需重新登录，不阻塞界面）
-        if (qqAccount.isLoggedIn) appScope.launch { runCatching { qqAccount.verifyAndEnrich() } }
+        // 只做最轻的事：预创建 settings（首屏要用默认音质/默认源），其余懒加载
+        settings
+        com.wxmusic.app.core.Startup.mark("app_settings_loaded")
+        // 逐曲首选音质：小文件，后台读取（不阻塞主线程）
+        appScope.launch { runCatching { loadPlaybackPrefs() } }
         observeNetwork()
+        com.wxmusic.app.core.Startup.mark("app_network_observer")
+        // 后台线程：刷新本地已下载文件（首次访问 store 时才创建）+ 轻量预热；不阻塞冷启动
+        appScope.launch {
+            runCatching { store.refreshLocal() }
+            com.wxmusic.app.core.Startup.mark("app_local_scan_done(bg)")
+            // QQ 音乐登录态：启动后在后台校验/自动刷新一次（失败则标记为需重新登录，不阻塞界面）
+            runCatching { if (qqAccount.isLoggedIn) qqAccount.verifyAndEnrich() }
+        }
+        com.wxmusic.app.core.Startup.mark("app_onCreate_exit")
     }
 
     private fun observeNetwork() {

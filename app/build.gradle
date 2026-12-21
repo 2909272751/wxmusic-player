@@ -20,8 +20,8 @@ android {
         applicationId "com.wxmusic.app"
         minSdk 26
         targetSdk 35
-        versionCode 131
-        versionName "1.3.1"
+        versionCode 140
+        versionName "1.4.0"
         vectorDrawables.useSupportLibrary = true
     }
 
@@ -72,6 +72,8 @@ android {
         abortOnError false
         checkReleaseBuilds false
     }
+    // v1.4.0：手写启动基线 Profile（app/src/main/baseline-prof.txt）→ 由 AGP 转成 dex 内 baseline.prof（ART 启动预编译）
+    // 不引入 androidx.profileinstaller；设备首次安装后系统在空闲时编译，模拟器不保证生效，仅作启动优化尝试。
     testOptions {
         unitTests.returnDefaultValues = true
     }

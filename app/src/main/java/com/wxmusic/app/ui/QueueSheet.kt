@@ -146,7 +146,7 @@ fun QueueSheet(app: WxApp, visible: Boolean, onDismiss: () -> Unit) {
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.AutoAwesome, null, tint = if (smartOn) Palette.Accent2 else Palette.TextTertiary, modifier = Modifier.size(14.dp))
+                Icon(Icons.Rounded.AutoAwesome, "智能续播", tint = if (smartOn) Palette.Accent2 else Palette.TextTertiary, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(
                     note ?: (if (smartOn) "智能续播：队列快播完时自动追加相似的歌（约 0.5–1 积分）" else "智能续播已关闭"),
@@ -163,7 +163,7 @@ fun QueueSheet(app: WxApp, visible: Boolean, onDismiss: () -> Unit) {
             if (queue.isEmpty()) {
                 Column(Modifier.fillMaxWidth().padding(vertical = 52.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.size(64.dp).clip(CircleShape).background(Color(0x0FFFFFFF)), contentAlignment = Alignment.Center) {
-                        Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = Palette.TextTertiary, modifier = Modifier.size(30.dp))
+                        Icon(Icons.AutoMirrored.Rounded.QueueMusic, "队列为空", tint = Palette.TextTertiary, modifier = Modifier.size(30.dp))
                     }
                     Spacer(Modifier.height(12.dp))
                     Text("播放队列是空的", color = Palette.TextSecondary, style = MaterialTheme.typography.bodyMedium)
@@ -211,7 +211,7 @@ private fun QueueRow(app: WxApp, song: Song, pos: Int, isCurrent: Boolean, onJum
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(song.artist, color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 Spacer(Modifier.width(6.dp))
-                if (song.queueTag == "auto") Tag("推荐", Palette.Accent2)
+                if (song.queueTag == "auto") Tag(if (song.recSource.isNotBlank()) "推荐·${song.recSource}" else "推荐", Palette.Accent2)
                 else if (song.queueTag == "manual") Tag("手动", Palette.TextSecondary)
                 if (song.isLocal) Tag("本地", Palette.Good)
                 else {

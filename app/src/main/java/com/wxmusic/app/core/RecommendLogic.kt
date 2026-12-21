@@ -40,6 +40,38 @@ object RecommendLogic {
         return VARIANT_WORDS.any { t.contains(it) }
     }
 
+    /** 年代特征标签（v1.4.0 推荐约束）：从标题/专辑/简介中识别 70/80/90/00/10 年代与「经典/怀旧/老歌/新歌/热歌/流行」 */
+    fun eraOf(song: Song): String {
+        val t = song.title + " " + song.album + " " + song.artist
+        return when {
+            Regex("(19)?[6-7]0年代|七十年代|70后").containsMatchIn(t) -> "70s"
+            Regex("(19)?80年代|八十年代|80后").containsMatchIn(t) -> "80s"
+            Regex("(19)?90年代|九十年代|90后").containsMatchIn(t) -> "90s"
+            Regex("2000年代|千禧|00年代|2000s").containsMatchIn(t) -> "00s"
+            Regex("2010年代|2010s").containsMatchIn(t) -> "10s"
+            CLASSIC_HINTS.any { t.contains(it) } -> "classic"
+            t.contains("新歌") || t.contains("新曲") || t.contains("首发") -> "new"
+            t.contains("热歌") || t.contains("流行") || t.contains("热门") -> "hot"
+            else -> ""
+        }
+    }
+
+    /**
+     * 年代/风格约束（v1.4.0）：种子有明确年代标签时，其他歌手的候选要么同为该年代、要么没有年代标签（未知不排斥）；
+     * 明确属于其他年代（如 80s 种子 vs 00s/新歌）则不合格；同歌手始终放行。可信语种歌单与热门榜候选不受此限（它们按语种/热度选）。
+     */
+    fun passesEraGate(seed: Song, cand: Song): Boolean {
+        if (sameArtist(seed, cand)) return true
+        val e1 = eraOf(seed); val e2 = eraOf(cand)
+        if (e1.isEmpty() || e2.isEmpty()) return true
+        if (e1 == e2) return true
+        val groups = listOf(setOf("70s", "80s", "90s", "classic"), setOf("00s", "10s", "new", "hot"))
+        val g1 = groups.indexOfFirst { e1 in it }; val g2 = groups.indexOfFirst { e2 in it }
+        // 同属「经典怀旧」组或同属「新近流行」组视为兼容；跨组排斥
+        if (g1 >= 0 && g1 == g2) return true
+        return false
+    }
+
     /** 是否年代/怀旧类（可接 80-90 港台金曲 关键词） */
     fun isClassicEra(song: Song, recentCandidates: List<Song> = emptyList()): Boolean = CLASSIC_HINTS.any { (song.album + song.title + song.artist).contains(it) }
 
@@ -54,6 +86,41 @@ object RecommendLogic {
         const val LOSSLESS = 0.4
         const val VARIANT = -3.5
         const val JITTER = 0.6
+        /** 热门榜兜底候选的基础分（同语种热门曲：低于同歌手/同专辑等强相关，高于无关噪声） */
+        const val HOT_RANK = 1.5
+    }
+
+    /** 推荐来源（v1.4.0 UI 标注）：同歌手 / 同语种歌单 / 同专辑 / 热门 / 相似 */
+    object Source {
+        const val SAME_ARTIST = "同歌手"
+        const val LOCALE_SHEET = "同语种歌单"
+        const val SAME_ALBUM = "同专辑"
+        const val HOT = "热门"
+        const val SIMILAR = "相似"
+    }
+
+    /** 给出候选歌曲的来源标注（供推荐结果 UI 显示，如「同歌手」「同语种歌单」「热门」） */
+    fun sourceOf(seed: Song, cand: Song, trustedKeys: Set<String> = emptySet(), hotKeys: Set<String> = emptySet()): String {
+        if (sameArtist(seed, cand)) return Source.SAME_ARTIST
+        if (cand.key in trustedKeys) return Source.LOCALE_SHEET
+        if (seed.album.isNotBlank() && Text.norm(seed.album) == Text.norm(cand.album)) return Source.SAME_ALBUM
+        if (cand.key in hotKeys) return Source.HOT
+        return Source.SIMILAR
+    }
+
+    /** 生成带来源标注的候选序列：sourceOf → 「标注|key」映射 */
+    fun sourceMap(seed: Song, songs: List<Song>, trustedKeys: Set<String> = emptySet(), hotKeys: Set<String> = emptySet()): Map<String, String> =
+        songs.associate { it.key to sourceOf(seed, it, trustedKeys, hotKeys) }
+
+    /**
+     * 同语种约束收紧（v1.4.0）：其他歌手的候选必须与种子语种一致（种子语种未知时不限制）；
+     * 同歌手不受语种限制（歌手可能跨语种）。用于 eligible 之外的显式校验与单测。
+     */
+    fun passesLocaleGate(seed: Song, cand: Song): Boolean {
+        if (sameArtist(seed, cand)) return true
+        val l1 = localeOf(seed); val l2 = localeOf(cand)
+        if (l1 == "unknown") return true
+        return l1 == l2
     }
 
     /** 是否同一歌手（含合唱拆分后的部分匹配） */
@@ -119,7 +186,7 @@ object RecommendLogic {
      * - 按分数降序；同一歌手最多 [maxPerArtist] 首（默认 2）
      * - 取前 [limit] 首；如果去掉变体/同歌手限制后不够，再从剩余里按分数补足（保持不去重）
      */
-    fun rank(seed: Song, candidates: List<Song>, excludeKeys: Set<String> = emptySet(), recordedKeys: Set<String> = emptySet(), limit: Int = 10, maxPerArtist: Int = 2, jitterSeed: Long = 0L, trustedKeys: Set<String> = emptySet()): List<Song> {
+    fun rank(seed: Song, candidates: List<Song>, excludeKeys: Set<String> = emptySet(), recordedKeys: Set<String> = emptySet(), limit: Int = 10, maxPerArtist: Int = 2, jitterSeed: Long = 0L, trustedKeys: Set<String> = emptySet(), hotKeys: Set<String> = emptySet()): List<Song> {
         val rnd = java.util.Random(jitterSeed)
         val seen = HashSet<String>()
         seen += seed.key
@@ -129,8 +196,20 @@ object RecommendLogic {
             if (c.isLocal) continue
             if (!seen.add(c.key)) continue
             if (isVariant(c.title) && !isVariant(seed.title)) continue
-            if (!eligible(seed, c, recordedKeys, trusted = c.key in trustedKeys)) continue
-            val base = score(seed, c, recordedKeys)
+            // 热门榜兜底（v1.4.0）：来自热歌榜的候选走「同语种门槛」（种子语种未知时放行）+ 少量基础分；
+            // 其他候选必须通过质量门槛 eligible（同歌手 / 同专辑 / 标题相关 / 可信语种歌单 / 已入库同语种）
+            val fromHot = c.key in hotKeys
+            val isTrusted = c.key in trustedKeys
+            if (fromHot) {
+                if (!passesLocaleGate(seed, c)) continue
+            } else {
+                if (!eligible(seed, c, recordedKeys, trusted = isTrusted)) continue
+                // 年代约束收紧：非可信歌单、非同歌手的其他歌手候选须通过年代兼容检查（未知年代放行）
+                // 注：同语种约束已在 eligible 内（其他歌手须同专辑/标题相关/已入库且同语种/可信歌单同语种），
+                //     eh 跨语种的标题相关/同专辑（如国语歌手翻唱粤语名曲）仍保留；同语种门槛用于热门榜兜底候选。
+                if (!isTrusted && !passesEraGate(seed, c)) continue
+            }
+            val base = score(seed, c, recordedKeys) + (if (fromHot && !sameArtist(seed, c)) W.HOT_RANK else 0.0)
             if (base <= 0.0) continue
             scored += c to (base + rnd.nextDouble() * W.JITTER)
         }

@@ -108,6 +108,7 @@ class MainActivity : ComponentActivity() {
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        com.wxmusic.app.core.Startup.mark("activity_onCreate_enter")
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -122,11 +123,29 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra(EXTRA_OPEN_NOW_PLAYING)
         }
         val app = application as WxApp
+        com.wxmusic.app.core.Startup.mark("activity_setContent_enter")
         setContent {
+            // 首帧同步打点：组合首次执行时记录（随后可对比 am start -W TotalTime）
+            androidx.compose.runtime.LaunchedEffect(Unit) { com.wxmusic.app.core.Startup.mark("compose_launched_effect") }
             WxTheme {
                 AppRoot(app, openNowPlaying)
             }
         }
+        window.decorView.viewTreeObserver.addOnDrawListener(object : android.view.ViewTreeObserver.OnDrawListener {
+            private var done = false
+            override fun onDraw() {
+                if (done) return
+                done = true
+                com.wxmusic.app.core.Startup.mark("first_frame_drawn")
+                window.decorView.post { com.wxmusic.app.core.Startup.mark("first_post_draw") }
+            }
+        })
+        com.wxmusic.app.core.Startup.mark("activity_setContent_exit")
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) com.wxmusic.app.core.Startup.mark("window_focus(first)")
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -152,6 +171,16 @@ class MainActivity : ComponentActivity() {
                 notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        (application as WxApp).playback.foregroundResumed = true
+    }
+
+    override fun onPause() {
+        (application as WxApp).playback.foregroundResumed = false
+        super.onPause()
     }
 
     override fun onStop() {
