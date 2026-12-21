@@ -1,5 +1,8 @@
 package com.wxmusic.app.ui
 
+import androidx.compose.ui.draw.scale
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -40,7 +43,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,9 +69,9 @@ import kotlinx.coroutines.launch
 fun QueueSheet(app: WxApp, visible: Boolean, onDismiss: () -> Unit) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val queue by app.playback.queue.collectAsState()
-    val index by app.playback.index.collectAsState()
-    val playMode by app.playback.playMode.collectAsState()
+    val queue by app.playback.queue.collectAsStateWithLifecycle()
+    val index by app.playback.index.collectAsStateWithLifecycle()
+    val playMode by app.playback.playMode.collectAsStateWithLifecycle()
     val progress = remember { Animatable(0f) }
     val heightPx = with(density) { (LocalConfiguration.current.screenHeightDp * 0.72f).dp.toPx() }
 
@@ -118,7 +120,9 @@ fun QueueSheet(app: WxApp, visible: Boolean, onDismiss: () -> Unit) {
                         Eyebrow("UP NEXT", Palette.Accent2)
                         Spacer(Modifier.height(3.dp))
                         Text("播放队列", style = MaterialTheme.typography.headlineMedium, color = Palette.TextPrimary)
-                        Text("共 ${queue.size} 首 · ${playMode.label}", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary)
+                        val autoCount = queue.count { it.queueTag == "auto" }
+                        val smartOn = app.settings.state.collectAsStateWithLifecycle().value.smartContinue
+                        Text("共 ${queue.size} 首 · ${playMode.label}" + (if (autoCount > 0) " · 含 $autoCount 首相似推荐" else "") + (if (smartOn) " · 智能续播开" else " · 智能续播关"), style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         RoundIconButton(size = 38.dp, background = Color(0x0FFFFFFF), border = Palette.LineStrong, onClick = {
@@ -135,7 +139,27 @@ fun QueueSheet(app: WxApp, visible: Boolean, onDismiss: () -> Unit) {
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            // 智能续播提示 / 开关
+            val note by app.playback.continueNote.collectAsStateWithLifecycle()
+            val smartOn = app.settings.state.collectAsStateWithLifecycle().value.smartContinue
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.AutoAwesome, null, tint = if (smartOn) Palette.Accent2 else Palette.TextTertiary, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    note ?: (if (smartOn) "智能续播：队列快播完时自动追加相似的歌（约 0.5–1 积分）" else "智能续播已关闭"),
+                    color = if (note != null) Palette.Accent2 else Palette.TextTertiary, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.width(8.dp))
+                androidx.compose.material3.Switch(
+                    checked = smartOn,
+                    onCheckedChange = { v -> app.settings.update { it.copy(smartContinue = v) }; app.showToast(if (v) "已开启智能续播" else "已关闭智能续播") },
+                    colors = switchColors(), modifier = Modifier.scale(0.8f)
+                )
+            }
+            Spacer(Modifier.height(6.dp))
             if (queue.isEmpty()) {
                 Column(Modifier.fillMaxWidth().padding(vertical = 52.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.size(64.dp).clip(CircleShape).background(Color(0x0FFFFFFF)), contentAlignment = Alignment.Center) {
@@ -166,7 +190,7 @@ fun QueueSheet(app: WxApp, visible: Boolean, onDismiss: () -> Unit) {
 
 @Composable
 private fun QueueRow(app: WxApp, song: Song, pos: Int, isCurrent: Boolean, onJump: () -> Unit) {
-    val running by app.playback.isPlaying.collectAsState()
+    val running by app.playback.isPlaying.collectAsStateWithLifecycle()
     val shape = RoundedCornerShape(18.dp)
     Row(
         modifier = Modifier.fillMaxWidth().pressScale(0.98f, true, onJump).clip(shape)
@@ -187,9 +211,11 @@ private fun QueueRow(app: WxApp, song: Song, pos: Int, isCurrent: Boolean, onJum
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(song.artist, color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 Spacer(Modifier.width(6.dp))
+                if (song.queueTag == "auto") Tag("推荐", Palette.Accent2)
+                else if (song.queueTag == "manual") Tag("手动", Palette.TextSecondary)
                 if (song.isLocal) Tag("本地", Palette.Good)
                 else {
-                    val best = song.qualities.firstOrNull()
+                    val best = Quality.bestDisplay(song)
                     if (best != null) Tag(Quality.badge(best), if (Quality.isLossless(best)) Palette.Good else Palette.Accent2)
                 }
             }

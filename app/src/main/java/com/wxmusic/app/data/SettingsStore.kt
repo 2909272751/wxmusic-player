@@ -14,6 +14,10 @@ data class AppSettings(
     val downloadQuality: String = Quality.FLAC,         // 默认下载到手机的音质
     val preferLocal: Boolean = true,
     val lyricFontScale: Float = 1f,
+    /** 歌词样式：true=沉浸（上一句/当前句/下一句），false=逐行滚动居中 */
+    val refinedLyrics: Boolean = true,
+    /** 智能续播：队列快播完且用户没有新加歌时，自动把与最近听过的相似的歌追加到队尾（消耗少量万象积分） */
+    val smartContinue: Boolean = true,
     val searchHistory: List<String> = emptyList(),
     val starterPicks: List<String> = emptyList(),
     val pointsTipShown: Boolean = false,
@@ -40,6 +44,8 @@ class SettingsStore(app: Context) {
         downloadQuality = prefs.getString("downloadQuality", Quality.FLAC) ?: Quality.FLAC,
         preferLocal = prefs.getBoolean("preferLocal", true),
         lyricFontScale = prefs.getFloat("lyricFontScale", 1f),
+        refinedLyrics = prefs.getBoolean("refinedLyrics", true),
+        smartContinue = prefs.getBoolean("smartContinue", true),
         searchHistory = (prefs.getString("searchHistory", "") ?: "").split("\n").filter { it.isNotBlank() },
         starterPicks = (prefs.getString("starterPicks", "") ?: "").split("\n").filter { it.isNotBlank() },
         pointsTipShown = prefs.getBoolean("pointsTipShown", false),
@@ -56,6 +62,8 @@ class SettingsStore(app: Context) {
             .putString("downloadQuality", next.downloadQuality)
             .putBoolean("preferLocal", next.preferLocal)
             .putFloat("lyricFontScale", next.lyricFontScale)
+            .putBoolean("refinedLyrics", next.refinedLyrics)
+            .putBoolean("smartContinue", next.smartContinue)
             .putString("searchHistory", next.searchHistory.joinToString("\n"))
             .putString("starterPicks", next.starterPicks.joinToString("\n"))
             .putBoolean("pointsTipShown", next.pointsTipShown)

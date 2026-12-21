@@ -1,10 +1,22 @@
-# 聚合音乐（原万象点歌台 · WxMusic）v1.2.1
+# 聚合音乐（原万象点歌台 · WxMusic）v1.3.0
 
 专门深度适配 **万象数据 API（api.vsaa.cn）** 的 Android 音乐播放器：手机原生客户端**直连**万象 API 搜索 / 解析 / 歌词，音频**直连 CDN** 播放，**不依赖任何自建服务器**。
 
 - 设计语言「Nocturne · 夜曲」：墨黑底 + 暖琥珀主色，杂志编辑式大标题与细发丝线（Jetpack Compose + Material 3，中文界面）
-- 产物：`dist/聚合音乐-v1.2.1.apk`（正式签名 v2，14.4 MB，应用名「聚合音乐」，包名 `com.wxmusic.app` 不变，可直接覆盖安装旧版；minSdk 26 / targetSdk 35）
-- v1.2.1 更新：**应用改名「聚合音乐」**（桌面图标/通知/关于页/下载目录 `Music/聚合音乐/`，自动兼容扫描旧目录 `Music/万象点歌台/`）；**音质档位扩为 7 档**（臻品母带 / 全景声 / Hi-Res / FLAC 无损 / OGG 640K / 320K / 128K），设置默认音质、播放页切换、下载音质选择、搜索结果行内「切换」统一可选，不可用档位置灰并说明原因；**搜索结果行内直接点音质标签即可切换本曲首选音质**（无需进播放页）；**界面去冗**（设置/搜索/曲库/播放/弹窗清理长段说明，仅保留短标签与一句话提示）；**歌词重做**（当前行固定居中锚点、可靠自动滚动、手动滚动暂停 3 秒后自动回正+「回到当前句」、点击行跳转、全屏歌词、逐行动画）；修复 QMC 实时解密播放 NPE（之前仅 JVM 层验证，模拟器实测现已出进度）
+- 产物：`dist/聚合音乐-v1.3.0.apk`（正式签名 v2，约 14.6 MB，应用名「聚合音乐」，包名 `com.wxmusic.app` 不变，可直接覆盖安装；minSdk 26 / targetSdk 35）
+- v1.3.0 更新：
+  - **酷狗播放修复**：酷狗声明的 `hires` 是最高真无损 FLAC（约 55 MB），此前被 `effectiveAvailable` 过滤掉导致选「母带」必然降级/播放失败；现 `hires → flac → 320k → 128k` 正确成链，读取响应 `ext` 字段、按大小/魔数校正假档（酷狗 master 实为 320k mp3 已从声明中剔除）；嗅探支持 ID3v2+fLaC、ftyp(m4a)、OggS；播放/下载失败提示带错误码（codeName · HTTP 状态 · 异常类）
+  - **全平台音质修正**（2026-12-22 实测）：网易云 hires 与 flac 同源 → 列表归并显示为 FLAC；咪咕只显示 FLAC/320K/128K 三档真实档位；汽水 320K/128K 实为 m4a 容器（扩展名 .m4a）；B 站只走 320K/128K 视频音轨（探测/播放带 Referer）；列表角标与解析请求一致
+  - **断点续播**：持久化上次播放的歌曲/队列/索引/模式/位置/音质（`playback_state.json`，每 5 秒或暂停/切歌/退后台写入）；冷启动后迷你条与播放页立即显示上次那首歌并停在原进度（「上次播放到 4:14 · 点播放继续」），点播放后重新解析并从该位置继续；上次已播完则从下一首开始；清除队列才清空记录
+  - **最近播放 / 搜索历史持久化**；**听歌历史**（最近 200 首，含播放次数/完播/跳过，`history.json`）
+  - **音质入口优化**：播放页封面下方新增显眼的「音质」胶囊按钮（如「音质 · 无损 FLAC · 26.8 MB ▾」），点击弹出**底部弹层**（spring 滑入 + 遮罩淡入，参考 QQ/Apple Music）；7 档均列出，不可用置灰+原因，当前档打勾，顶部可「跟随默认音质」；选档热切**保持当前进度**；搜索结果行点音质标签同样弹出该底部弹层；设置里默认音质精简为 4 档（最高无损/无损/高品质/标准）并立即生效
+  - **歌词沉浸模式**（默认开，可在播放页歌词左上角切换「沉浸/逐行」或在设置关闭）：上一句（可点重听）/ 当前句大字暖金渐变 + 译文 + 句内进度条 / 下一句（可点跳转），AnimatedContent 上滑切换；保留逐行滚动居中模式
+  - **发现页（新 Tab）**：猜你喜欢（基于听歌历史推荐，无历史时热门冷启动，可「加入后续播放」）+ 14 个分类（粤语金曲/华语经典/怀旧老歌/港台金曲/流行热歌/民谣/摇滚/轻音乐/古风/英文经典/日语/韩语/说唱/ACG）精选歌单横向卡片 + 榜单分组横向卡片（酷我/网易云/咪咕聚合，1h 缓存）→ 详情页（播放全部 / 加入队列 / 加入歌单 / 下载 / 歌手作品分页）
+  - **搜索四分段**：单曲 / 专辑 / 歌单 / 歌手（专辑·歌单·歌手结果卡片 → 专辑页/歌单页/歌手页；结果来自酷我 0.5 分，空时回退网易云）
+  - **本地歌单**：曲库 Tab 新增「歌单」统计与列表（新建/删除/播放全部/移除/一键下载）；任意歌曲行、专辑页、歌单页、榜单页「加入歌单」→ 选歌单或新建并一键添加整张专辑（去重、保序）
+  - **智能续播（相似推荐）**：开启时（默认开，可在设置或队列抽屉关闭），队列剩余 ≤ 2 首且后面没有用户手动新加的歌曲时，自动以最近听过的歌为种子挑选相似歌曲（同歌手 +3 / 同专辑 +2 / 同语种 +2 / 已入库 +1，过滤变体/已在队列，同一歌手最多 2 首）追加到队尾并带「推荐」标记，队列抽屉显示「已为你追加相似推荐 · 基于《xxx》」；种子结果按天缓存，最多 1 次酷我搜索（约 0.5 积分）
+  - **功耗/性能**：所有 UI 状态收集改为 `collectAsStateWithLifecycle`（后台不重组）；进度轮询 100ms/800ms、下载通知 700ms；音质弹层改为共享组件
+
 - v1.1.0 新增：**官方 QQ 音乐账号音源「QQ账号」**（直连腾讯接口、不走万象积分，支持 臻品母带 / 全景声 / Hi-Res / FLAC / OGG640 / 320K / 128K，QQ / 微信扫码登录 + Cookie 粘贴登录，自动降级提示）
 
 ## 功能一览
@@ -118,7 +130,8 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 ## 发布
 
 - GitHub 仓库（private）：<https://github.com/2909272751/wxmusic-player>（分支 `main`，tag `v1.1.0`）
-- Release v1.2.1：<https://github.com/2909272751/wxmusic-player/releases/tag/v1.2.1>，附件 `juhe-music-v1.2.1.apk`（与本目录 `dist/聚合音乐-v1.2.1.apk` 相同，SHA-256 `b311af135e6d1012…`）；历史 v1.2.0 / v1.1.0 同仓库
+- Release v1.3.0：<https://github.com/2909272751/wxmusic-player/releases/tag/v1.3.0>，附件 `juhe-music-v1.3.0.apk`；历史 v1.2.1 / v1.2.0 / v1.1.0 同仓库
+- 评分机制：从 v1.3.0 起每版在 [docs/评分记录.md](docs/评分记录.md) 追加评分卡并据扣分项持续迭代
 - 仓库未收录 `keystore/`、`signing.properties`、`.scratch/`、构建缓存；源码内 `SettingsStore.DEFAULT_KEY` 为开发测试用万象 Key，如需公开仓库请先移除或换成占位符。
 
 ## 目录结构
@@ -134,7 +147,7 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 │  └─ MainActivity.kt  底部导航 + 迷你条 + 全屏播放页 + 队列 + Toast + 引导弹窗
 │  └─ res\         自适应图标、通知小图标、主题
 ├─ app\src\test\   CoreLogicTest.kt（28 用例） + QqCodecTest.kt（8 用例）
-├─ dist\           聚合音乐-v1.2.1.apk（当前版本；历史版本见 GitHub Releases）
+├─ dist\           聚合音乐-v1.3.0.apk（当前版本；历史版本见 GitHub Releases）
 ├─ docs\           设计说明.md、验证记录.md、screenshots\
 ├─ keystore\       wxmusic-release.jks（不进仓库）
 ├─ signing.properties（不进仓库）
@@ -144,20 +157,26 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 
 ## 安装
 
-1. 把 `dist\聚合音乐-v1.2.1.apk` 传到 Android 手机（Android 8.0 及以上），点击安装并允许「安装未知应用」（可覆盖安装旧版「万象点歌台」，数据保留）。
+1. 把 `dist\聚合音乐-v1.3.0.apk` 传到 Android 手机（Android 8.0 及以上），点击安装并允许「安装未知应用」（可覆盖安装旧版「万象点歌台」，数据保留）。
 2. 首次启动按提示允许通知权限（用于播放控制与下载进度通知）。
 3. 默认已填入开发测试 Key，可在「设置 → 万象数据 API Key」换成你自己的 Key 并点「验证 Key」。
 4. 想用官方 QQ 音乐（SVIP 音质）：首页来源条向右滑到「QQ账号」，或在「设置 → 02 QQ 音乐账号」点「扫码登录（QQ / 微信）」用手机 QQ/微信扫码，或「粘贴 Cookie」。登录成功后回到首页选择「QQ账号」搜索即可播放。
 
-## 已知限制
+**v1.3.0 · 酷狗修复 · 断点续播 · 音质弹层 · 歌词沉浸模式 · 发现页 · 歌单 · 智能续播**
 
-- 万象 API 的「QQ音乐」接口处于维护中（errcode 11006），界面标注维护且不可选；官方账号音源请用「QQ账号」。
-- 臻品母带/全景声仅酷我提供且为 QMC 加密：需要酷我旧接口 `nmobi.kuwo.cn` 可达；不可达时自动降级 FLAC。咪咕/网易云不提供母带。
-- v1.2.0 改动文件：core/Models.kt、core/ApiModels.kt、core/ApiCodec.kt、core/QmcCrypto.kt（新）、data/KuwoClient.kt（新）、data/ApiClient.kt、data/SearchRepository.kt、data/MediaHttpFactory.kt、data/DownloadManager.kt、player/PlaybackController.kt、ui/SearchPage.kt、ui/PlayerUi.kt、ui/SettingsPage.kt、WxApp.kt、app/src/test/…（QmcCryptoTest 新 + 既有断言更新）
-- v1.2.1 改动文件：`res/values/strings.xml`（app_name=聚合音乐）、`WxApp.kt`、`MainActivity.kt`、`core/Models.kt`（7 档 + `QualityChooser`）、`core/ApiModels.kt`、`core/QqCodec.kt`、`core/Lrc.kt`（`LyricFollow`）、`data/ApiClient.kt`、`data/SearchRepository.kt`、`data/DownloadManager.kt`（`requestedQuality`/`redownload`/降级标注）、`data/MediaHttpFactory.kt`（修复 QMC 数据源 `transferInitializing`）、`data/LibraryStore.kt`（`ALBUM_DIR=聚合音乐`，兼容旧目录）、`player/PlaybackController.kt`、`ui/Components.kt`（`QualityOptionsList`/`PlaybackQualityDialog`/`DownloadQualityDialog`）、`ui/SearchPage.kt`、`ui/LibraryPage.kt`、`ui/PlayerUi.kt`、`ui/SettingsPage.kt`、`ui/QqLoginDialog.kt`、`app/build.gradle`（1.2.1/121）、测试（CoreLogicTest +3、QqCodecTest 断言更新）。
-- QQ 账号音源的母带（AI00）/全景声（Q000/Q001）/OGG640（O801）实测直链为加密容器且无 ekey：在逐曲/下载音质列表中**置灰并标注「QQ 账号下加密，暂不支持」**；Hi-Res/FLAC/320K/128K 可选并按账号权限自动降级（需 SVIP）。
-- QQ账号音源的**实际播放**需要有效登录态（真实 QQ / 微信扫码或有效 Cookie），开发环境未持有用户账号，扫码确认与 vkey 成功取链只做到协议层验证（二维码拉取、状态轮询、错误码处理均有实测），见 docs/验证记录.md。
-- 网易云部分付费/会员曲目可能解析失败（返回空地址），会自动降级或提示换来源。
-- B 站音轨为视频音轨，可能没有歌词。
-- 下载在公共目录写入失败（极少数 ROM）时会回退到应用私有 `downloads/` 目录并在任务卡片中标明路径。
-- 模拟器软件渲染下截图仅供界面参考，真机动画更流畅。
+| 断点续播（冷启动） | 点播放从上次进度继续 | 播放页音质胶囊 |
+| --- | --- | --- |
+| ![断点](docs/screenshots/28-v1.3-断点续播(冷启动).png) | ![继续](docs/screenshots/29-v1.3-点播放从上次进度继续.png) | ![音质胶囊](docs/screenshots/30-v1.3-播放页音质胶囊.png) |
+
+| 音质底部弹层（7 档） | 歌词沉浸模式 | 发现页（榜单+分类歌单） |
+| --- | --- | --- |
+| ![底部弹层](docs/screenshots/31-v1.3-音质底部弹层.png) | ![沉浸歌词](docs/screenshots/33-v1.3-歌词沉浸模式.png) | ![发现](docs/screenshots/34-v1.3-发现页.png) |
+
+| 歌单详情（粤语金曲 · 481 首） | 加入歌单弹层 | 曲库 · 我的歌单 |
+| --- | --- | --- |
+| ![歌单详情](docs/screenshots/36-v1.3-歌单详情(粤语金曲).png) | ![加入歌单](docs/screenshots/37-v1.3-加入歌单弹层.png) | ![歌单](docs/screenshots/38-v1.3-曲库我的歌单.png) |
+
+| 队列 · 智能续播（含 4 首「推荐」自动追加） | 搜索四分段（单曲/专辑/歌单/歌手） | 酷狗 FLAC 播放（点播放从 4:14 继续） |
+| --- | --- | --- |
+| ![智能续播](docs/screenshots/39-v1.3-队列智能续播.png) | ![分段](docs/screenshots/35-v1.3-搜索专辑分段.png) | ![酷狗](docs/screenshots/29-v1.3-点播放从上次进度继续.png) |
+

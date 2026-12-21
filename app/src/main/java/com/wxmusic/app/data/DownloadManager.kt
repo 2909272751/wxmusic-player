@@ -28,6 +28,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -113,6 +114,7 @@ class DownloadManager private constructor(private val app: Context) {
 
     private val jobs = ConcurrentHashMap<String, Job>()
     private val calls = ConcurrentHashMap<String, Call>()
+    private val currentCallOwner = ConcurrentHashMap<String, Job>()
     private val sinks = ConcurrentHashMap<String, Sink>()
     private val urlRefreshed = ConcurrentHashMap<String, Boolean>()   // 已为某任务刷新过一次过期地址
     private val notifJobLock = Any()
@@ -160,6 +162,12 @@ class DownloadManager private constructor(private val app: Context) {
         upsert(DownloadTask(key, song, DownloadStatus.QUEUED, quality = Quality.badge(prefQ), requestedQuality = prefQ))
         ensureService()
         jobs[key] = scope.launch { runTask(key, song, prefQ, startAt = 0L) }
+    }
+
+    /** 批量下载（专辑/歌单/推荐列表）：跳过本地文件与已存在的任务，逐个入队（并发由调度限制） */
+    fun enqueueAll(songs: List<Song>, preferredQuality: String? = null) {
+        val q = preferredQuality ?: settings.state.value.downloadQuality
+        for (s in songs) if (!s.isLocal) enqueue(s, q)
     }
 
     /** 暂停：取消网络请求，已下载的部分保留（私有目录 .part 可续传；公共目录 MediaStore pending 记录重新打开时从头写） */
@@ -247,7 +255,7 @@ class DownloadManager private constructor(private val app: Context) {
                     while (isActive) {
                         DownloadService.postProgress(app, this@DownloadManager)
                         if (!hasActive()) break
-                        delay(600)
+                        delay(700)
                     }
                 }
             }
@@ -275,11 +283,22 @@ class DownloadManager private constructor(private val app: Context) {
                 r = repo.resolve(song.source, song.id, preferredQuality, force = true)
             }
             val qmc = r.encryption == "qmc" && r.ekey.isNotBlank()
-            // 加密高档位（酷我母带/全景声）下载后解密为明文 FLAC，保存为 .flac
-            val ext = if (qmc) "flac" else r.ext.ifBlank { Text.guessExt(r.url, r.type, r.quality) }
+            // 加密高档位（酷我母带/全景声）下载后解密为明文 FLAC，保存为 .flac；
+            // 其余按解析到的真实格式扩展名（酷狗 hires/flac → .flac（响应 ext=flac），网易云 hires → .flac（魔数），汽水 320k → .m4a）
+            val realExt = r.ext.lowercase()
+            val ext = when {
+                qmc -> "flac"
+                realExt.isNotBlank() && realExt != "mflac" && realExt != "m4s" -> realExt
+                r.url.substringBefore('?').lowercase().let { it.endsWith(".m4s") } -> "m4s"
+                else -> Text.guessExt(r.url, r.type, r.quality)
+            }
             val quality = r.quality.ifBlank { preferredQuality }
             if (song.source == com.wxmusic.app.core.Src.QQ_ACCT) repo.lastQqDowngrade?.let { onNotify?.invoke("《${song.title}》$it", false) }
             else if (r.note.isNotBlank()) onNotify?.invoke("《${song.title}》${r.note}", false)
+            // 实际音质与所选不同 → 明确提示实际下载到的音质
+            if (r.note.isBlank() && quality.lowercase() != preferredQuality.lowercase() && QualityRole.isDowngrade(preferredQuality, quality)) {
+                onNotify?.invoke("《${song.title}》已自动降级为 ${com.wxmusic.app.core.Quality.badge(quality)}（所选 ${com.wxmusic.app.core.Quality.badge(preferredQuality)} 不可用）", false)
+            }
             update(key) { it.copy(status = DownloadStatus.DOWNLOADING, quality = quality, ext = ext, total = r.size) }
             // 实际音质与所选不同 → 在任务上标注「已降级」（界面显示所选 → 实际），并提示
             if (r.note.isNotBlank() && quality.lowercase() != preferredQuality.lowercase()) {
@@ -316,17 +335,25 @@ class DownloadManager private constructor(private val app: Context) {
                 expired && urlRefreshed[key] != true -> {
                     urlRefreshed[key] = true
                     repo.invalidateUrl(song.source, song.id)
-                    runCatching { repo.resolve(song.source, song.id, preferredQuality, force = true) }
+                    // 重新解析并自动继续（携带已下载字节断点续传）；finally 里只清理本协程自己的 job/call，不会误删新任务
+                    val next = runCatching { repo.resolve(song.source, song.id, preferredQuality, force = true) }.getOrNull()
+                    val have = _tasks.value.firstOrNull { it.key == key }?.bytes ?: 0L
+                    if (next != null && have > 0 && jobs[key] === coroutineContext[Job]) {
+                        update(key) { it.copy(status = DownloadStatus.QUEUED, error = "") }
+                        jobs[key] = scope.launch { runTask(key, song, preferredQuality, startAt = have) }
+                        throw CancellationException("refreshed")
+                    }
                     "下载地址已过期，已自动刷新，请点重试继续"
                 }
-                e is IOException -> "网络中断：${e.message ?: "下载失败"}"
-                else -> e.message ?: "下载失败"
+                e is IOException -> "网络错误（${e.javaClass.simpleName}：${e.message ?: "无详情"}）"
+                else -> "${e.javaClass.simpleName}：${e.message ?: "下载失败"}"
             }
             update(key) { it.copy(status = DownloadStatus.FAILED, error = msg, speedBps = 0) }
             onNotify?.invoke("下载失败：${song.title} · $msg", true)
         } finally {
-            jobs.remove(key)
-            calls.remove(key)
+            // 只清理属于本协程的 job/call（自动续传/重试可能已替换成新的 job，不能误删）
+            if (jobs[key] === coroutineContext[Job]) jobs.remove(key)
+            if (calls[key] == null || currentCallOwner[key] === coroutineContext[Job]) calls.remove(key)
             if (!hasActive()) syncNotification()
         }
     }
@@ -502,6 +529,7 @@ class DownloadManager private constructor(private val app: Context) {
             if (resumeFrom > 0) rb.header("Range", "bytes=$resumeFrom-")
             val call = http.newCall(rb.build())
             calls[key] = call
+            coroutineContext[Job]?.let { currentCallOwner[key] = it }
             try {
                 val rs: Response = call.await()
                 rs.use { resp ->
@@ -530,7 +558,7 @@ class DownloadManager private constructor(private val app: Context) {
                     // QMC 加密流（酷我母带/全景声）：边下载边按文件偏移 XOR 解密，落盘即明文 FLAC；续传的 .part 已是解密后的明文，偏移从 written 起
                     val cipher: com.wxmusic.app.core.QmcCipher? = if (r.encryption == "qmc" && r.ekey.isNotBlank()) com.wxmusic.app.core.QmcCrypto.cipherFromEkey(r.ekey) else null
                     update(key) { it.copy(bytes = written, total = total) }
-                    val buf = ByteArray(64 * 1024)
+                    val buf = ByteArray(128 * 1024)
                     val src = body.byteStream()
                     var lastReport = System.currentTimeMillis()
                     var lastBytes = written

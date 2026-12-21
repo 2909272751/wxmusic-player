@@ -18,7 +18,7 @@ import kotlinx.serialization.json.contentOrNull
  */
 object ApiCodec {
     val json = Json { ignoreUnknownKeys = true; isLenient = true; explicitNulls = false }
-    private val QUALITY_KEYS = listOf("master", "hires", "flac", "atmos_plus", "atmos", "dolby", "320k", "192k", "128k", "96k")
+    private val QUALITY_KEYS = listOf("master", "hires", "flac", "flac24bit", "atmos_plus", "atmos", "dolby", "ogg640", "320k", "192k", "128k", "96k")
 
     fun parseObject(body: String): JsonObject {
         val el: JsonElement = try {
@@ -63,17 +63,39 @@ object ApiCodec {
         else -> if (errcode == null) "网络/解析错误" else "错误码 $errcode"
     }
 
-    /** 按文件头魔数判断真实媒体格式：flac / mp3 / m4a / ogg / mp4(视频) / "" 未知/加密 */
+    private fun at(head: ByteArray, i: Int, s: String): Boolean {
+        if (i < 0 || i + s.length > head.size) return false
+        for (k in s.indices) if (head[i + k] != s[k].code.toByte()) return false
+        return true
+    }
+
+    /**
+     * 按文件头魔数判断真实媒体格式：flac / mp3 / m4a / ogg / "" 未知/加密。
+     * 不信任 Content-Type（网易云把 FLAC 标成 audio/mpeg）。容错：
+     * - ID3v2 头（"ID3" + 版本 + flags + synchsafe size）之后若是 fLaC → 识别为 flac（有些 FLAC 会带 ID3 前导）
+     * - 纯 "ID3" 开头且其后不是 fLaC → mp3
+     * - 0xFF Ex/Fx 帧同步 → mp3；"OggS" → ogg；"....ftyp"（M4A/isom/mp4/dash）→ m4a
+     */
     fun sniffFormat(head: ByteArray, len: Int = head.size): String {
-        if (len < 4) return ""
-        if (len >= 4 && head[0] == 'f'.code.toByte() && head[1] == 'L'.code.toByte() && head[2] == 'a'.code.toByte() && head[3] == 'C'.code.toByte()) return "flac"
-        if (len >= 4 && head[0] == 'O'.code.toByte() && head[1] == 'g'.code.toByte() && head[2] == 'g'.code.toByte() && head[3] == 'S'.code.toByte()) return "ogg"
-        if (len >= 3 && head[0] == 0x49.toByte() && head[1] == 0x44.toByte() && head[2] == 0x33.toByte()) return "mp3"
-        if ((head[0].toInt() and 0xFF) == 0xFF && (head[1].toInt() and 0xE0) == 0xE0) return "mp3"
-        if (len >= 12 && String(head, 4, 4, Charsets.ISO_8859_1) == "ftyp") {
-            val brand = String(head, 8, 4, Charsets.ISO_8859_1)
-            return if (brand.startsWith("M4A") || brand == "isom" || brand.startsWith("mp4")) "m4a" else "m4a"
+        val n = minOf(len, head.size)
+        if (n < 4) return ""
+        if (at(head, 0, "fLaC")) return "flac"
+        if (at(head, 0, "OggS")) return "ogg"
+        if (at(head, 0, "ID3")) {
+            // ID3v2：size 为 synchsafe 整数（每字节 7 位）
+            if (n >= 10) {
+                val size = ((head[6].toInt() and 0x7F) shl 21) or ((head[7].toInt() and 0x7F) shl 14) or ((head[8].toInt() and 0x7F) shl 7) or (head[9].toInt() and 0x7F)
+                val after = 10 + size
+                if (after + 4 <= n && at(head, after, "fLaC")) return "flac"
+            }
+            return "mp3"
         }
+        if ((head[0].toInt() and 0xFF) == 0xFF && (head[1].toInt() and 0xE0) == 0xE0) return "mp3"
+        if (n >= 12 && at(head, 4, "ftyp")) return "m4a"
+        // 某些封装器在 fLaC 前留了少量填充字节：前 64 字节内出现 "fLaC" 且不是随机文本
+        val lim = minOf(n - 4, 64)
+        var i = 1
+        while (i <= lim) { if (at(head, i, "fLaC")) return "flac"; i++ }
         return ""
     }
 
@@ -101,10 +123,18 @@ object ApiCodec {
             "mp3" -> return when {
                 c == "128k" || c == "96k" -> c
                 c == "320k" || c == "192k" -> c
+                // 声称无损/母带但实际是 mp3：按大小粗判 128k/320k（网易云/酷狗/咪咕的假高档）
+                c == "flac" || c == "hires" || c == "master" || c == "atmos" || c == "atmos_plus" || c == "ogg640" ->
+                    if (size in 1..2_500_000) "128k" else "320k"
                 size in 1..2_500_000 -> "128k"
                 else -> "320k"
             }
-            "m4a" -> return if (c == "hires") "flac" else "m4a"
+            // m4a：汽水 320k/128k 实际是 m4a 容器 → 保留原档位；只有声称母带/全景声等不存在于该容器的才改回 m4a
+            "m4a" -> return when (c) {
+                "128k", "96k", "320k", "192k" -> c
+                "flac", "hires", "master", "atmos", "atmos_plus", "ogg640" -> "m4a"
+                else -> c.ifBlank { "m4a" }
+            }
             else -> return claimed
         }
     }
@@ -138,7 +168,7 @@ object ApiCodec {
         ).orEmpty()
         // 网易云封面是 http://p3.music.126.net，统一升级 https 避免明文/混合内容加载失败
         if (artwork.startsWith("http://") && artwork.contains("music.126.net")) artwork = "https://" + artwork.removePrefix("http://")
-        val qualities = parseQualities(it["qualities"])
+        val qualities = normalizeDisplayQualities(src, parseQualities(it["qualities"]))
         val platform = it["platform"]?.primitiveStr().orEmpty()
         val fee = it["fee"]?.primitiveInt() ?: -1
         return Song(
@@ -146,6 +176,34 @@ object ApiCodec {
             duration = dur.toInt(), artwork = artwork, qualities = qualities.map { q -> q.key },
             qualityInfo = qualities, platform = platform, fee = fee
         )
+    }
+
+    /**
+     * 列表展示用的音质归一（与解析能力一致，避免「显示母带/Hi-Res 却解析不到」）：
+     * - wangyi / joox：声明的 hires 实为 FLAC 同源（网易云 hires 与 flac 是同一 fLaC 文件）→ 归并为 flac，不显示 Hi-Res 假标
+     * - migu：接口声明的 master/atmos/hires 等是假档（请求即回退 128k mp3）→ 只保留 flac/320k/128k
+     * - kugou：从不声明 master/atmos（请求 master 静默回退 320k mp3）→ 去掉；hires 是最高无损 FLAC，保留
+     * - bili：qualities 为空数组时默认给的是假 FLAC（实际返回 dash m4s，请求 flac 也回 320k）→ 只保留 320k/128k
+     */
+    fun normalizeDisplayQualities(src: String, list: List<QualityInfo>): List<QualityInfo> {
+        return when (src) {
+            Src.WANGYI, Src.JOOX -> {
+                val flacSize = list.filter { it.key == "flac" || it.key == "hires" }.maxOfOrNull { it.size } ?: 0L
+                val flacBr = list.filter { it.key == "flac" || it.key == "hires" }.maxOfOrNull { it.bitrate } ?: 0
+                val flacLevel = list.firstOrNull { it.key == "hires" }?.level?.takeIf { it.isNotBlank() } ?: ""
+                val mapped = list.filter { it.key != "hires" && it.key != "master" && it.key != "atmos" && it.key != "atmos_plus" && it.key != "dolby" && it.key != "flac24bit" && it.key != "ogg640" }.map {
+                    if (it.key == "flac") it.copy(size = flacSize, bitrate = it.bitrate.takeIf { b -> b > 0 } ?: flacBr) else it
+                }.toMutableList()
+                if (mapped.none { it.key == "flac" } && flacSize > 0) mapped.add(QualityInfo("flac", flacSize, flacBr, flacLevel))
+                Quality.sorted(mapped.map { it.key }).map { k -> mapped.first { it.key == k } }
+            }
+            Src.MIGU -> list.filter { it.key == "flac" || it.key == "320k" || it.key == "128k" || it.key == "192k" }
+                .ifEmpty { listOf(QualityInfo("flac"), QualityInfo("320k"), QualityInfo("128k")) }
+            Src.KUGOU -> list.filter { it.key != "master" && it.key != "atmos" && it.key != "atmos_plus" && it.key != "dolby" && it.key != "ogg640" }
+                .ifEmpty { listOf(QualityInfo("flac"), QualityInfo("320k"), QualityInfo("128k")) }
+            Src.BILI -> listOf(QualityInfo("320k"), QualityInfo("128k"))
+            else -> list
+        }
     }
 
     fun artistToStr(el: JsonElement?): String = when (el) {
@@ -209,8 +267,9 @@ object ApiCodec {
         if (size <= 0L) size = obj["filesize"]?.primitiveLong() ?: 0L
         val bitrate = obj["bitrate"]?.primitiveInt() ?: 0
         val filename = obj["filename"]?.primitiveStr().orEmpty()
-        val ext = Text.guessExt(filename.ifBlank { u }, if (type.isNotBlank()) type else rawQual, effQual)
-        return SourceResponse(url = u, qualityRaw = rawQual, quality = effQual, type = type, size = size, bitrate = bitrate, filename = filename, error = err)
+        // 响应自带的扩展名（酷狗 ext:"flac"）；忽略 "None"/"null" 之类的占位
+        val respExt = (obj["ext"]?.primitiveStr().orEmpty()).trim().lowercase().trimStart('.').let { if (it == "none" || it == "null" || !it.matches(Regex("[a-z0-9]{2,5}"))) "" else it }
+        return SourceResponse(url = u, qualityRaw = rawQual, quality = effQual, type = type, size = size, bitrate = bitrate, filename = filename, error = err, ext = respExt)
     }
 
     /**

@@ -1,5 +1,6 @@
 package com.wxmusic.app.ui
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -49,7 +50,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -79,17 +79,22 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun LibraryPage(app: WxApp, bottomContentPadding: PaddingValues, onGoSearch: () -> Unit, modifier: Modifier = Modifier) {
-    val records by app.store.records.collectAsState()
-    val local by app.store.local.collectAsState()
-    val tasks by app.downloads.tasks.collectAsState()
-    val current by app.playback.current.collectAsState()
-    val playbackRunning by app.playback.isPlaying.collectAsState()
+    val records by app.store.records.collectAsStateWithLifecycle()
+    val local by app.store.local.collectAsStateWithLifecycle()
+    val tasks by app.downloads.tasks.collectAsStateWithLifecycle()
+    val current by app.playback.current.collectAsStateWithLifecycle()
+    val playbackRunning by app.playback.isPlaying.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     var tab by remember { mutableIntStateOf(0) }
     var pendingDeleteRecord by remember { mutableStateOf<Song?>(null) }
+    var pendingRecentAll by remember { mutableStateOf(false) }
+    var showAllRecent by remember { mutableStateOf(false) }
     var pendingDeleteLocal by remember { mutableStateOf<Song?>(null) }
     val activeCount = tasks.count { it.active || it.paused }
+    val playlists by app.store.playlists.collectAsStateWithLifecycle()
+    val recentPlays by app.playback.recent.collectAsStateWithLifecycle()
+    val current2 by app.playback.current.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) { runCatching { app.store.refreshLocal() } }
 
@@ -112,11 +117,30 @@ fun LibraryPage(app: WxApp, bottomContentPadding: PaddingValues, onGoSearch: () 
                 Spacer(Modifier.height(6.dp))
                 Text("入库记录与本地文件都可 0 积分播放，离线也能听", style = MaterialTheme.typography.bodyMedium, color = Palette.TextSecondary)
                 Spacer(Modifier.height(18.dp))
-                // 统计三栏
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StatTile("已入库", "${records.size}", "首 · 0 积分", Palette.Good, tab == 0, Modifier.weight(1f)) { tab = 0 }
-                    StatTile("已下载", "${local.size}", Text.fmtSize(local.sumOf { it.localSize }).ifBlank { "0 KB" }, Palette.Accent2, tab == 1, Modifier.weight(1f)) { tab = 1 }
-                    StatTile("下载任务", "$activeCount", if (activeCount > 0) "进行中" else "空闲", Palette.Accent, tab == 2, Modifier.weight(1f)) { tab = 2 }
+                // 统计四栏：入库 / 本地 / 歌单 / 下载任务
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatTile("入库", "${records.size}", "首 · 0 积分", Palette.Good, tab == 0, Modifier.weight(1f)) { tab = 0 }
+                    StatTile("本地", "${local.size}", Text.fmtSize(local.sumOf { it.localSize }).ifBlank { "0 KB" }, Palette.Accent2, tab == 1, Modifier.weight(1f)) { tab = 1 }
+                    StatTile("歌单", "${playlists.size}", "本地歌单", Palette.Gold, tab == 3, Modifier.weight(1f)) { tab = 3 }
+                    StatTile("下载", "$activeCount", if (activeCount > 0) "进行中" else "空闲", Palette.Accent, tab == 2, Modifier.weight(1f)) { tab = 2 }
+                }
+                if (recentPlays.isNotEmpty() && tab != 3) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Eyebrow("最近播放 · ${recentPlays.size}", Palette.TextTertiary, Modifier.weight(1f))
+                        Text("全部", color = Palette.Accent2, style = MaterialTheme.typography.labelSmall, modifier = Modifier.pressScale(0.93f, true) { pendingRecentAll = true }.padding(4.dp))
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for ((i, r) in recentPlays.take(12).withIndex()) {
+                            Column(Modifier.width(84.dp).pressScale(0.95f, true) { app.playback.playFrom(recentPlays, i) }) {
+                                CoverImage(r, Modifier.size(84.dp), RoundedCornerShape(14.dp))
+                                Spacer(Modifier.height(4.dp))
+                                Text(r.title, color = if (current2?.key == r.key) Palette.Accent2 else Palette.TextPrimary, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 11.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(r.artist, color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
             }
@@ -188,6 +212,9 @@ fun LibraryPage(app: WxApp, bottomContentPadding: PaddingValues, onGoSearch: () 
                     }
                 }
             }
+            3 -> {
+                item(key = "playlists") { PlaylistSection(app = app, nav = app.discoverNav) }
+            }
             else -> {
                 val finishedCount = tasks.count { it.status == DownloadStatus.COMPLETED || it.status == DownloadStatus.FAILED }
                 if (tasks.isEmpty()) {
@@ -216,6 +243,10 @@ fun LibraryPage(app: WxApp, bottomContentPadding: PaddingValues, onGoSearch: () 
         }
     }
 
+    if (pendingRecentAll) {
+        pendingRecentAll = false
+        app.playback.playFrom(recentPlays, 0)
+    }
     pendingDeleteRecord?.let { s ->
         ConfirmDialog(
             title = "移除入库记录？",

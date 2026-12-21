@@ -40,12 +40,7 @@ class MediaHttpFactory(
         const val MAX_CACHE_BYTES = 512L * 1024 * 1024
 
         /** 按 CDN 域名决定 Referer；B站/网易云必须，其他返回 null（实测任意 UA 均可直连） */
-        fun refererFor(url: String): String? = when {
-            url.contains("bilivideo.com") || url.contains("bilibili.com") || url.contains("hdslb.com") -> "https://www.bilibili.com/"
-            url.contains("music.126.net") || url.contains("126.net") -> "https://music.163.com/"
-            url.contains("music.qq.com") || url.contains("y.qq.com") || url.contains("qqmusic.qq.com") -> "https://y.qq.com/"
-            else -> null
-        }
+        fun refererFor(url: String): String? = MediaReferer.forUrl(url)
 
         @Volatile private var simpleCache: SimpleCache? = null
 
@@ -259,5 +254,26 @@ class MediaHttpFactory(
             try { delegate?.close() } catch (_: Exception) {}
             delegate = null
         }
+    }
+}
+
+
+/**
+ * MediaItem.mediaId 编码：ExoPlayer/MediaSession 会把 mediaId 拼进 bundle key，
+ * 含 '|' 等字符时部分系统版本/通知栏会出问题；这里做 URL 安全编码，解码后仍是 song.key。
+ */
+object MediaIds {
+    fun encode(key: String): String = com.wxmusic.app.core.UrlCodec.encode(key)
+    fun decode(id: String): String = runCatching { java.net.URLDecoder.decode(id, "UTF-8") }.getOrDefault(id)
+}
+
+
+/** CDN Referer 规则（纯 Kotlin，无 media3 依赖；播放数据源与探测共用） */
+object MediaReferer {
+    fun forUrl(url: String): String? = when {
+        url.contains("bilivideo.com") || url.contains("bilibili.com") || url.contains("hdslb.com") -> "https://www.bilibili.com/"
+        url.contains("music.126.net") || url.contains("126.net") -> "https://music.163.com/"
+        url.contains("music.qq.com") || url.contains("y.qq.com") || url.contains("qqmusic.qq.com") -> "https://y.qq.com/"
+        else -> null
     }
 }

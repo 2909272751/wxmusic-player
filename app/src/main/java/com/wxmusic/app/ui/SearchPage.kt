@@ -1,5 +1,6 @@
 package com.wxmusic.app.ui
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -73,8 +74,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -289,12 +290,12 @@ fun SearchPage(
     onRequestQqLogin: (() -> Unit)? = null
 ) {
     val st = ctrl.state
-    val settings by app.settings.state.collectAsState()
-    val records by app.store.records.collectAsState()
-    val localList by app.store.local.collectAsState()
-    val online by app.online.collectAsState()
-    val currentSong by app.playback.current.collectAsState()
-    val playbackRunning by app.playback.isPlaying.collectAsState()
+    val settings by app.settings.state.collectAsStateWithLifecycle()
+    val records by app.store.records.collectAsStateWithLifecycle()
+    val localList by app.store.local.collectAsStateWithLifecycle()
+    val online by app.online.collectAsStateWithLifecycle()
+    val currentSong by app.playback.current.collectAsStateWithLifecycle()
+    val playbackRunning by app.playback.isPlaying.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -303,6 +304,7 @@ fun SearchPage(
     // 来源选择：初始为设置里的默认音源；切换后立即按新来源重搜（若有查询词）
     var source by remember { mutableStateOf(ctrl.selectedSource) }
     var showAllHot by remember { mutableStateOf(false) }
+    var searchType by remember { mutableIntStateOf(0) }   // 0 单曲 / 1 专辑 / 2 歌单 / 3 歌手
     val searching = st.searching
     val display = st.results
 
@@ -480,8 +482,19 @@ fun SearchPage(
             }
         }
 
+        // ============ 搜索类型分段：单曲 / 专辑 / 歌单 / 歌手 ============
+        item(key = "typeSeg") {
+            SearchTypeTabs(current = searchType) { nt -> searchType = nt }
+        }
+        if (searchType != 0) {
+            // 专辑 / 歌单 / 歌手 结果（由 DiscoverSection 负责请求与渲染）
+            item(key = "discoverResults") {
+                DiscoverResults(app = app, type = searchType, query = st.query.ifBlank { settings.searchHistory.firstOrNull().orEmpty() }, source = source)
+            }
+        }
+
         // ============ 结果头部 ============
-        item(key = "resultHead") {
+        if (searchType == 0) item(key = "resultHead") {
             Column(Modifier.padding(horizontal = 20.dp)) {
                 when {
                     st.fromRecords -> RecordsHitBanner(
@@ -498,7 +511,7 @@ fun SearchPage(
         }
 
         // 鉴权错误 → 引导去设置
-        if (st.authError && st.errorMessage != null && display.isEmpty()) {
+        if (searchType == 0 && st.authError && st.errorMessage != null && display.isEmpty()) {
             item(key = "authError") {
                 StateMessage(
                     title = "API Key 无效或未填写",
@@ -509,15 +522,15 @@ fun SearchPage(
                     accent = Palette.Warn, modifier = Modifier.padding(horizontal = 8.dp)
                 )
             }
-        } else if (st.errorMessage != null && display.isEmpty() && !searching) {
+        } else if (searchType == 0 && st.errorMessage != null && display.isEmpty() && !searching) {
             item(key = "error") {
                 ErrorState(title = "搜索失败", message = st.errorMessage, onRetry = { ctrl.retry(source) }, offline = !online, modifier = Modifier.padding(horizontal = 8.dp))
             }
-        } else if (searching && display.isEmpty()) {
+        } else if (searchType == 0 && searching && display.isEmpty()) {
             item(key = "skeleton") {
                 ListSkeleton(count = 7, modifier = Modifier.animateItem())
             }
-        } else if (!searching && st.query.isNotBlank() && display.isEmpty() && !st.authError) {
+        } else if (searchType == 0 && !searching && st.query.isNotBlank() && display.isEmpty() && !st.authError) {
             item(key = "empty") {
                 StateMessage(
                     title = "没有找到「${st.query}」",
@@ -526,14 +539,14 @@ fun SearchPage(
                     actionText = "重试", onAction = { ctrl.retry(source) }, accent = Palette.Accent2, modifier = Modifier.padding(horizontal = 8.dp)
                 )
             }
-        } else if (st.query.isBlank() && display.isEmpty()) {
+        } else if (searchType == 0 && st.query.isBlank() && display.isEmpty()) {
             item(key = "idle") {
                 IdleHome(records, localList, onNavigateLibrary)
             }
         }
 
-        // ============ 结果列表 ============
-        itemsIndexed(display, key = { _, s -> s.key + "|" + s.recordedAt + "|" + s.title + "|" + s.artist }) { idx, song ->
+        // ============ 结果列表（单曲） ============
+        if (searchType == 0) itemsIndexed(display, key = { _, s -> s.key + "|" + s.recordedAt + "|" + s.title + "|" + s.artist }) { idx, song ->
             val localMatch = localByNorm[Text.norm(song.title) + "|" + Text.norm(song.artist)]
                 ?: localList.firstOrNull { Text.norm(it.title) == Text.norm(song.title) && Text.norm(song.artist).isNotEmpty() && Text.norm(it.artist).contains(Text.norm(song.artist)) }
             SongRow(
@@ -561,7 +574,7 @@ fun SearchPage(
         }
 
         // 渐进加载中的底部提示
-        if (searching && display.isNotEmpty()) {
+        if (searchType == 0 && searching && display.isNotEmpty()) {
             item(key = "loadingMore") {
                 Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                     BouncingDots()
@@ -572,7 +585,7 @@ fun SearchPage(
         }
 
         // QQ 账号音源：加载更多（翻页）
-        if (!searching && st.qqSource && display.isNotEmpty() && st.qqNextPage >= 2) {
+        if (searchType == 0 && !searching && st.qqSource && display.isNotEmpty() && st.qqNextPage >= 2) {
             item(key = "qqMore") {
                 Box(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp), contentAlignment = Alignment.Center) {
                     if (st.loadingMore) {
@@ -589,7 +602,7 @@ fun SearchPage(
         }
 
         // 部分来源失败信息
-        if (!searching && st.errors.isNotEmpty() && display.isNotEmpty() && !st.fromRecords) {
+        if (searchType == 0 && !searching && st.errors.isNotEmpty() && display.isNotEmpty() && !st.fromRecords) {
             item(key = "partialErrors") {
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     for ((_, msg) in st.errors) {
@@ -610,10 +623,10 @@ fun SearchPage(
 /** 积分消耗估算胶囊（点击看明细） */
 @Composable
 private fun PointsPill(app: WxApp) {
-    val total by app.ledger.total.collectAsState()
-    val saved by app.ledger.savedPoints.collectAsState()
+    val total by app.ledger.total.collectAsStateWithLifecycle()
+    val saved by app.ledger.savedPoints.collectAsStateWithLifecycle()
     var open by remember { mutableStateOf(false) }
-    val history by app.ledger.history.collectAsState()
+    val history by app.ledger.history.collectAsStateWithLifecycle()
     Box {
         Row(
             modifier = Modifier.clip(CircleShape).background(Color(0x0FFFFFFF)).border(1.dp, Palette.Line, CircleShape)
@@ -944,13 +957,14 @@ fun SongRow(
     onDownload: (() -> Unit)? = null,
     onQueueNext: (() -> Unit)? = { app.playback.playNext(song); app.showToast("已设为下一首播放：${song.title}") },
     onRemove: (() -> Unit)? = null,
-    onDeleteLocal: (() -> Unit)? = null
+    onDeleteLocal: (() -> Unit)? = null,
+    onAddToPlaylist: (() -> Unit)? = { app.openPlaylistPicker(listOf(song)) }
 ) {
     var expandQualities by remember(song.key) { mutableStateOf(false) }
     var qualityDialog by remember(song.key) { mutableStateOf(false) }
     var pickerOpen by remember(song.key) { mutableStateOf(false) }
     val songPref = app.songPrefs[song.key]
-    val dlTask = app.downloads.tasks.collectAsState().value.firstOrNull { it.key == song.key && it.status != DownloadStatus.CANCELLED }
+    val dlTask = app.downloads.tasks.collectAsStateWithLifecycle().value.firstOrNull { it.key == song.key && it.status != DownloadStatus.CANCELLED }
     val shape = RoundedCornerShape(20.dp)
     val bg by animateColorAsState(if (playing) Palette.Accent.copy(alpha = 0.09f) else Color.Transparent, tween(240), label = "rowBg")
     val lineColor by animateColorAsState(if (playing) Palette.Accent.copy(alpha = 0.55f) else Color.Transparent, tween(240), label = "rowLine")
@@ -1001,7 +1015,11 @@ fun SongRow(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            if (song.qualityInfo.isNotEmpty()) QualityTags(infos = song.qualityInfo, max = if (expandQualities) 10 else 3)
+                            val displayInfos = remember(song.qualityInfo, song.source) {
+                                val dispKeys = com.wxmusic.app.core.ApiCodec.normalizeDisplayQualities(song.source, song.qualityInfo).map { it.key }.toSet()
+                                song.qualityInfo.filter { it.key in dispKeys }
+                            }
+                            if (displayInfos.isNotEmpty()) QualityTags(infos = displayInfos, max = if (expandQualities) 10 else 3)
                             else Tag("选音质", Palette.Accent2)
                             val defQ = app.settings.state.value.defaultQuality
                             val shown = songPref ?: defQ
@@ -1040,6 +1058,12 @@ fun SongRow(
                             border = if (recorded) Palette.Good.copy(alpha = 0.5f) else Palette.LineStrong,
                             onClick = onToggleRecord
                         ) { Icon(Icons.Rounded.Star, if (recorded) "已入库（点击移除）" else "入库（0 积分）", tint = if (recorded) Palette.Good else Palette.TextSecondary, modifier = Modifier.size(17.dp)) }
+                    }
+                    if (onAddToPlaylist != null) {
+                        Spacer(Modifier.width(4.dp))
+                        RoundIconButton(size = 34.dp, background = Color.Transparent, border = Palette.LineStrong, onClick = onAddToPlaylist) {
+                            Icon(Icons.Rounded.PlaylistAdd, "加入歌单", tint = Palette.TextSecondary, modifier = Modifier.size(17.dp))
+                        }
                     }
                     if (onDownload != null) {
                         Spacer(Modifier.width(4.dp))
@@ -1143,7 +1167,7 @@ fun qualityBrief(song: Song): String {
 /** 展开后的逐档音质明细：每档 名称 · 等级 · 码率 · 文件大小 · 是否默认解析目标 */
 @Composable
 private fun SongQualityDetail(app: WxApp, song: Song, fromRecords: Boolean, modifier: Modifier = Modifier) {
-    val pref = app.settings.state.collectAsState().value.defaultQuality
+    val pref = app.settings.state.collectAsStateWithLifecycle().value.defaultQuality
     val userPick = app.songPrefs[song.key]
     // 实际生效的音质：该曲单独选择 > 默认音质
     val effective = userPick ?: pref

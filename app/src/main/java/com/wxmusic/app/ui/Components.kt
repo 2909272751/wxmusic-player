@@ -1,5 +1,15 @@
 package com.wxmusic.app.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -49,7 +59,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -463,9 +472,10 @@ fun QualityOptionsList(
     qqLoggedIn: Boolean,
     onPick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    kuwoRestricted: String? = null,
     disabledReasonOverride: (String) -> String? = { null }
 ) {
-    val options = remember(song.key, song.qualities, song.source, qqLoggedIn) { com.wxmusic.app.core.QualityChooser.optionsFor(song, qqLoggedIn) }
+    val options = remember(song.key, song.qualities, song.source, qqLoggedIn, kuwoRestricted) { com.wxmusic.app.core.QualityChooser.optionsFor(song, qqLoggedIn, kuwoRestricted) }
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (q in options) {
             val selected = current == q.key
@@ -531,79 +541,101 @@ fun QualityOptionsList(
 
 
 /**
- * 下载音质选择弹层：7 档按当前音源/歌曲实际支持情况列出（不可用置灰 + 原因）。
- * - 点选一档：记住为本曲下载音质（app.songPrefs）→ 回调 onPick(key)：未下载则立即开始下载；已有任务（暂停/失败/已完成/进行中）则按新音质重新下载。
+ * 底部选择弹层（参考 QQ 音乐 / Apple Music 的 ModalBottomSheet）：
+ * - 遮罩淡入 + 弹层从底部 spring 滑入；点遮罩 / 下拉 / 返回键关闭；圆角顶 + 拖拽把手
+ * - 用全屏宽 Dialog 自绘，不依赖 Experimental Material3 API
  */
 @Composable
-fun DownloadQualityDialog(app: WxApp, song: Song, currentTask: com.wxmusic.app.data.DownloadTask?, onDismiss: () -> Unit) {
-    val settings by app.settings.state.collectAsState()
-    val qqLoggedIn = app.qqAccount.isLoggedIn
-    val effective = app.songPrefs[song.key] ?: settings.downloadQuality
-    val hasTask = currentTask != null && currentTask.status != com.wxmusic.app.data.DownloadStatus.CANCELLED
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
-        Column(
-            Modifier.fillMaxWidth().fillMaxHeight(0.86f).clip(RoundedCornerShape(28.dp)).background(Palette.SurfaceHigh).border(1.dp, Palette.LineStrong, RoundedCornerShape(28.dp)).padding(horizontal = 18.dp, vertical = 16.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Eyebrow("DOWNLOAD QUALITY", Palette.Accent2)
-                    Spacer(Modifier.height(3.dp))
-                    Text("下载《${song.title}》", style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${Sources.label(song.source)} 来源 · 保存到 Music/${com.wxmusic.app.data.LibraryStore.ALBUM_DIR}/", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary)
-                }
-                RoundIconButton(size = 32.dp, background = Color(0x0FFFFFFF), onClick = onDismiss) { Icon(Icons.Rounded.Close, null, tint = Palette.TextSecondary, modifier = Modifier.size(17.dp)) }
+private fun BottomSheetHost(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val progress = remember { Animatable(0f) }
+    var closing by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { progress.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 380f, visibilityThreshold = 0.001f)) }
+    val close: () -> Unit = {
+        if (!closing) {
+            closing = true
+            scope.launch {
+                progress.animateTo(0f, tween(180, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                onDismiss()
             }
-            Spacer(Modifier.height(12.dp))
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                QualityOptionsList(song = song, current = if (hasTask) effective else effective, qqLoggedIn = qqLoggedIn, onPick = { key ->
-                    app.setSongPref(song.key, key)
-                    if (hasTask) {
-                        app.downloads.redownload(song.key, key)
-                        app.showToast("按 ${Quality.badge(key)} 重新下载：${song.title}")
-                    } else {
-                        app.downloads.enqueue(song, key, key)
-                        app.showToast("开始下载（${Quality.badge(key)}）：${song.title}")
+        }
+    }
+    androidx.compose.ui.window.Dialog(onDismissRequest = close, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize()) {
+            Box(
+                Modifier.fillMaxSize().graphicsLayer { alpha = progress.value }
+                    .background(Color.Black.copy(alpha = 0.62f))
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { close() }
+            )
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .graphicsLayer { translationY = (1f - progress.value) * 900f }
+                    .clip(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
+                    .background(Brush.verticalGradient(listOf(Color(0xFF1C1915), Color(0xFF0E0D11))))
+                    .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
+                    .navigationBarsPadding()
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures(
+                            onVerticalDrag = { change, drag ->
+                                change.consume()
+                                scope.launch { progress.snapTo((progress.value - drag / 900f).coerceIn(0f, 1f)) }
+                            },
+                            onDragEnd = {
+                                if (progress.value < 0.72f) close() else scope.launch { progress.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = 380f)) }
+                            },
+                            onDragCancel = { scope.launch { progress.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 380f)) } }
+                        )
                     }
-                    onDismiss()
-                })
-                Spacer(Modifier.height(8.dp))
-                Text("无权限或来源不支持所选档位时会自动降级，并在任务卡片与通知中标注实际音质。", style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp), color = Palette.TextTertiary)
+            ) {
+                Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.width(40.dp).height(4.dp).clip(CircleShape).background(Color(0x59FFFFFF)))
+                }
+                content()
             }
         }
     }
 }
 
 /**
- * 播放/首选音质弹层（播放页「切换音质」与搜索结果行音质标签共用）：
- * 7 档全列出（臻品母带 / 全景声 / Hi-Res / FLAC / OGG640 / 320K / 128K），按当前音源与歌曲实际支持情况判断可选，
- * 不可用置灰并说明原因；点选一档 → 记为本曲首选音质（app.songPrefs），若正在播放当前曲则立即按新音质重新解析播放，下载也沿用。
+ * 播放/首选音质底部弹层：播放页「音质胶囊」与搜索结果行音质标签共用。
+ * 7 档全列出（臻品母带 / 全景声 / Hi-Res / FLAC / OGG640 / 320K / 128K），不可用置灰并说明原因；
+ * 点选一档 → 记为本曲首选音质（app.songPrefs），正在播放当前曲则立即按新音质重新解析并「保持当前进度」热切；下载也沿用。
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun PlaybackQualityDialog(app: WxApp, song: Song, onDismiss: () -> Unit) {
-    val settings by app.settings.state.collectAsState()
+    val settings by app.settings.state.collectAsStateWithLifecycle()
     val qqLoggedIn = app.qqAccount.isLoggedIn
+    val cur by app.playback.current.collectAsStateWithLifecycle()
+    val resolved by app.playback.resolvedInfo.collectAsStateWithLifecycle()
+    val kuwoRestricted = remember { app.repo.kuwoRestriction() }
     val current = app.songPrefs[song.key] ?: settings.defaultQuality
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
-        Column(
-            Modifier.fillMaxWidth().fillMaxHeight(0.86f).clip(RoundedCornerShape(28.dp)).background(Palette.SurfaceHigh).border(1.dp, Palette.LineStrong, RoundedCornerShape(28.dp)).padding(horizontal = 18.dp, vertical = 16.dp)
-        ) {
+    val actual = resolved?.quality?.takeIf { cur?.key == song.key && it.isNotBlank() && it != "local" }
+    BottomSheetHost(onDismiss = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Eyebrow("PLAYBACK QUALITY", Palette.Accent2)
                     Spacer(Modifier.height(3.dp))
-                    Text("《${song.title}》", style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${Sources.label(song.source)} 来源 · 点选即切换", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary)
+                    Text("播放音质 · 《${song.title}》", style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        buildString {
+                            append(Sources.label(song.source)).append(" 来源")
+                            if (actual != null) append(" · 正在播放 ").append(Quality.badge(actual!!))
+                        },
+                        style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary
+                    )
                 }
                 RoundIconButton(size = 32.dp, background = Color(0x0FFFFFFF), onClick = onDismiss) { Icon(Icons.Rounded.Close, null, tint = Palette.TextSecondary, modifier = Modifier.size(17.dp)) }
             }
             Spacer(Modifier.height(12.dp))
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                QualityOptionsList(song = song, current = current, qqLoggedIn = qqLoggedIn, onPick = { key ->
-                    app.setSongPref(song.key, key)
+            Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
+                QualityOptionsList(song = song, current = current, qqLoggedIn = qqLoggedIn, kuwoRestricted = kuwoRestricted, onPick = { key ->
                     val playing = app.playback.current.value?.key == song.key
-                    if (playing) app.playback.setSongQuality(key)
-                    val extra = if (key == Quality.MASTER && song.source == Src.KUWO) " · 实时解密" else ""
-                    app.showToast("《${song.title}》首选音质：${Quality.levelText(key).ifBlank { Quality.badge(key) }}$extra" + if (playing) "" else "（播放/下载时生效）")
+                    app.setSongPref(song.key, key)
+                    if (playing) app.playback.setSongQuality(key)   // 保持当前进度热切
+                    val extra = if (key == Quality.MASTER && song.source == Src.KUWO) "（实时解密）" else ""
+                    app.showToast("已切换：${Quality.levelText(key).ifBlank { Quality.badge(key) }}$extra" + if (playing) "" else " · 播放时生效")
                     onDismiss()
                 })
                 Spacer(Modifier.height(8.dp))
@@ -622,6 +654,48 @@ fun PlaybackQualityDialog(app: WxApp, song: Song, onDismiss: () -> Unit) {
                     Spacer(Modifier.width(10.dp))
                     Text("跟随默认音质（${Quality.badge(app.settings.state.value.defaultQuality)}）", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
                 }
+            }
+        }
+    }
+}
+
+/**
+ * 下载音质选择底部弹层：7 档按当前音源/歌曲实际支持情况列出（不可用置灰 + 原因）。
+ * - 点选一档：记住为本曲首选（app.songPrefs）→ 未下载立即开始；已有任务（暂停/失败/已完成/进行中）按新音质重新下载
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun DownloadQualityDialog(app: WxApp, song: Song, currentTask: com.wxmusic.app.data.DownloadTask?, onDismiss: () -> Unit) {
+    val settings by app.settings.state.collectAsStateWithLifecycle()
+    val qqLoggedIn = app.qqAccount.isLoggedIn
+    val effective = app.songPrefs[song.key] ?: settings.downloadQuality
+    val hasTask = currentTask != null && currentTask.status != com.wxmusic.app.data.DownloadStatus.CANCELLED
+    BottomSheetHost(onDismiss = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Eyebrow("DOWNLOAD QUALITY", Palette.Accent2)
+                    Spacer(Modifier.height(3.dp))
+                    Text((if (hasTask) "重新下载 · " else "下载 · ") + "《${song.title}》", style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${Sources.label(song.source)} 来源 · 保存到 Music/${com.wxmusic.app.data.LibraryStore.ALBUM_DIR}/", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary)
+                }
+                RoundIconButton(size = 32.dp, background = Color(0x0FFFFFFF), onClick = onDismiss) { Icon(Icons.Rounded.Close, null, tint = Palette.TextSecondary, modifier = Modifier.size(17.dp)) }
+            }
+            Spacer(Modifier.height(12.dp))
+            Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
+                QualityOptionsList(song = song, current = effective, qqLoggedIn = qqLoggedIn, onPick = { key ->
+                    app.setSongPref(song.key, key)
+                    if (hasTask) {
+                        app.downloads.redownload(song.key, key)
+                        app.showToast("按 ${Quality.badge(key)} 重新下载：${song.title}")
+                    } else {
+                        app.downloads.enqueue(song, key, key)
+                        app.showToast("开始下载（${Quality.badge(key)}）：${song.title}")
+                    }
+                    onDismiss()
+                })
+                Spacer(Modifier.height(8.dp))
+                Text("无权限或来源不支持所选档位时会自动降级，并在任务卡片与通知中标注实际音质。", style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp), color = Palette.TextTertiary)
             }
         }
     }

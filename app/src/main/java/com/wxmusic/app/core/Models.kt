@@ -30,7 +30,8 @@ data class Song(
     val localSize: Long = 0L,
     val localQuality: String = "",
     val fee: Int = -1,                     // -1 未知；0 免费；1 付费/需会员（网易云等）
-    val mediaMid: String = ""              // QQ 音乐：用于拼接 vkey 文件名的 media_mid（为空则用 songmid 双写）
+    val mediaMid: String = "",              // QQ 音乐：用于拼接 vkey 文件名的 media_mid（为空则用 songmid 双写）
+    val queueTag: String = ""              // 队列内标记：auto=智能续播自动追加的推荐；manual=用户手动新加；空=普通
 ) {
     val key: String get() = "$source|$id"
     val isLocal: Boolean get() = source == Src.LOCAL
@@ -126,13 +127,16 @@ object Quality {
     }
 
     /**
-     * 万象 API 来源（酷我/网易云/咪咕…）的偏好 → 尝试顺序：
-     * master → master, flac, 320k, 128k；atmos → atmos, flac, 320k, 128k；
-     * hires / ogg640 / flac → flac, 320k, 128k；320k → 320k, 128k；128k → 128k。
+     * 万象 API 来源（酷我/网易云/咪咕/酷狗…）的偏好 → 尝试顺序（降级链）：
+     * master → master, hires, flac, 320k, 128k（hires 只有酷狗声明，QualityPlan 会按可用档位过滤）
+     * atmos → atmos, hires, flac, 320k, 128k
+     * hires → hires, flac, 320k, 128k（酷狗 Hi-Res 真 FLAC 优先；无 hires 声明的来源被过滤为 flac 起）
+     * ogg640 / flac → flac, 320k, 128k；320k → 320k, 128k；128k → 128k。
      */
     fun wxOrder(preferred: String): List<String> = when (preferred.lowercase()) {
-        MASTER -> listOf(MASTER, FLAC, K320, K128)
-        ATMOS -> listOf(ATMOS, FLAC, K320, K128)
+        MASTER -> listOf(MASTER, HIRES, FLAC, K320, K128)
+        ATMOS -> listOf(ATMOS, HIRES, FLAC, K320, K128)
+        HIRES -> listOf(HIRES, FLAC, K320, K128)
         K320 -> listOf(K320, K128)
         K128 -> listOf(K128)
         else -> listOf(FLAC, K320, K128)
@@ -182,11 +186,19 @@ object Quality {
         else -> ""
     }
 
+    /** 列表角标用的「真实最高可用档位」（按来源过滤假档：网易云 hires→flac、咪咕只 flac、酷狗 master 去掉、B站只 320k） */
+    fun bestDisplay(song: Song): String? {
+        if (song.isLocal) return null
+        val avail = QualityPlan.effectiveAvailable(song.source, song.qualities)
+        val sorted = sorted(avail)
+        return sorted.firstOrNull() ?: song.qualities.firstOrNull()
+    }
+
     /** 档位一句短说明（设置页用，保持简洁） */
     fun shortDesc(q: String): String = when (q.lowercase()) {
-        MASTER -> "约 180–200 MB · 酷我 / QQ"
-        ATMOS -> "空间音频 · 酷我 / QQ"
-        HIRES -> "高解析无损 · QQ"
+        MASTER -> "约 180–200 MB · 酷我（需国内网络）"
+        ATMOS -> "空间音频 · 酷我（需国内网络）"
+        HIRES -> "最高无损 FLAC · 酷狗 / QQ"
         FLAC -> "无损 · 约 20–55 MB"
         OGG640 -> "无损 640K · QQ"
         K320 -> "高品质 320K"
@@ -194,8 +206,13 @@ object Quality {
         else -> ""
     }
 
-    /** 设置页默认音质选项（全档位；实际可用性由 QualityPlan / QualityChooser 决定） */
-    val CHOICES: List<Triple<String, String, String>> = ALL_KEYS.map { k -> Triple(k, levelText(k), shortDesc(k)) }
+    /** 设置页默认音质选项（4 档，映射到 7 个 key；实际可用性由 QualityPlan / QualityChooser 决定） */
+    val CHOICES: List<Triple<String, String, String>> = listOf(
+        Triple(MASTER, "最高无损 · 臻品母带", "酷我母带 / 酷狗 Hi-Res / QQ Hi-Res，按来源自动取最高无损"),
+        Triple(FLAC, "无损 · FLAC", "约 20–55 MB/首，无损首选"),
+        Triple(K320, "高品质 · 320K", "更省流量、解析更快"),
+        Triple(K128, "标准 · 128K", "最省流量与存储")
+    )
 }
 
 /** 某首歌在具体音源下各档位是否可选 + 不可选原因（逐曲音质选择、下载音质选择共用） */
@@ -204,9 +221,9 @@ data class QualityOption(val key: String, val label: String, val available: Bool
 object QualityChooser {
     /**
      * 按音源/歌曲实际支持情况给出 7 档的可选状态。不可用时 available=false 并给出简短原因（置灰显示）。
-     * qqLoggedIn 仅用于 QQ 账号音源的高档位说明（未登录仍可选择，解析时会提示登录）。
+     * kuwoRestricted：酷我旧接口被地区限制/熔断时的原因（母带/全景声置灰并显示）；qqLoggedIn：QQ 账号音源是否已登录。
      */
-    fun optionsFor(song: Song, qqLoggedIn: Boolean = true): List<QualityOption> {
+    fun optionsFor(song: Song, qqLoggedIn: Boolean = true, kuwoRestricted: String? = null): List<QualityOption> {
         val src = song.source
         val declared = song.qualities.map { it.lowercase() }.toSet()
         val empty = declared.isEmpty()
@@ -218,26 +235,50 @@ object QualityChooser {
             val (ok, reason) = when (src) {
                 Src.QQ_ACCT -> when (key) {
                     // QQ 账号的母带/全景声/OGG640 直链为加密容器且不含 ekey（实测），明确置灰并说明
-                    Quality.MASTER -> if (has("master")) false to "QQ 账号下加密，暂不支持" else false to "该曲无母带资源"
-                    Quality.ATMOS -> if (has("atmos")) false to "QQ 账号下加密，暂不支持" else false to "该曲无全景声资源"
-                    Quality.HIRES -> if (has("flac", "hires")) true to "需 SVIP 权限" else false to "该曲无无损资源"
-                    Quality.FLAC -> if (has("flac", "hires")) true to "" else false to "该曲无无损资源"
-                    Quality.OGG640 -> if (has("ogg640")) false to "QQ 账号下加密，暂不支持" else false to "该曲无 640K 资源"
-                    Quality.K320 -> if (has("320k")) true to "" else false to "该曲无 320K 资源"
+                    Quality.MASTER -> false to (if (has("master")) "QQ 账号下加密，暂不支持" else "该曲无母带资源")
+                    Quality.ATMOS -> false to (if (has("atmos")) "QQ 账号下加密，暂不支持" else "该曲无全景声资源")
+                    Quality.HIRES -> if (has("hires")) true to "需 SVIP 权限" else if (has("flac")) true to "该曲无 Hi-Res，取 FLAC" else false to "该曲无无损资源"
+                    Quality.FLAC -> if (has("flac", "hires")) (true to (if (qqLoggedIn) "" else "需登录 QQ")) else false to "该曲无无损资源"
+                    Quality.OGG640 -> false to (if (has("ogg640")) "QQ 账号下加密，暂不支持" else "该曲无 640K 资源")
+                    Quality.K320 -> if (has("320k")) (true to (if (qqLoggedIn) "" else "需登录 QQ")) else false to "该曲无 320K 资源"
                     else -> if (has("128k")) true to "" else false to "该曲无 128K 资源"
                 }
                 Src.KUWO -> when (key) {
-                    Quality.MASTER -> has("master") to (if (has("master")) "加密流 · 实时解密" else "该曲无母带资源")
-                    Quality.ATMOS -> has("atmos", "atmos_plus") to (if (has("atmos", "atmos_plus")) "加密流 · 实时解密" else "该曲无全景声资源")
-                    Quality.HIRES, Quality.OGG640 -> false to "仅 QQ账号 音源提供"
+                    Quality.MASTER -> when {
+                        !has("master") -> false to "该曲无母带资源"
+                        kuwoRestricted != null -> false to kuwoRestricted
+                        else -> true to "加密流 · 实时解密"
+                    }
+                    Quality.ATMOS -> when {
+                        !has("atmos", "atmos_plus") -> false to "该曲无全景声资源"
+                        kuwoRestricted != null -> false to kuwoRestricted
+                        else -> true to "加密流 · 实时解密"
+                    }
+                    Quality.HIRES, Quality.OGG640 -> false to "仅酷狗 / QQ账号 音源提供"
                     Quality.FLAC -> has("flac", "hires") to (if (has("flac", "hires")) "" else "该曲无无损资源")
                     Quality.K320 -> has("320k") to (if (has("320k")) "" else "该曲无 320K 资源")
                     else -> has("128k") to (if (has("128k")) "" else "该曲无 128K 资源")
                 }
+                Src.KUGOU -> when (key) {
+                    // 酷狗从不声明 master/atmos（请求 master 会静默回退 320k mp3）；hires 是其最高无损 FLAC（约 55MB）
+                    Quality.MASTER -> false to "酷狗无母带 · 选 Hi-Res 即最高无损"
+                    Quality.ATMOS -> false to "该来源不提供全景声"
+                    Quality.HIRES -> has("hires") to (if (has("hires")) "最高无损 FLAC（约 55 MB）" else "该曲无 Hi-Res 资源")
+                    Quality.FLAC -> has("flac", "hires") to (if (has("flac", "hires")) "约 27 MB FLAC" else "该曲无无损资源")
+                    Quality.OGG640 -> false to "仅 QQ账号 音源提供"
+                    Quality.K320 -> has("320k") to (if (has("320k")) "" else "该曲无 320K 资源")
+                    else -> has("128k") to (if (has("128k")) "" else "该曲无 128K 资源")
+                }
+                Src.BILI -> when (key) {
+                    Quality.K320 -> true to "视频音轨"
+                    Quality.K128 -> true to ""
+                    else -> false to "B站仅 320K/128K 视频音轨"
+                }
                 else -> when (key) {
                     Quality.MASTER -> false to "仅酷我 / QQ账号 提供"
                     Quality.ATMOS -> false to "仅酷我 / QQ账号 提供"
-                    Quality.HIRES, Quality.OGG640 -> false to "仅 QQ账号 音源提供"
+                    Quality.HIRES -> false to (if (src == Src.WANGYI) "网易云 Hi-Res 实为 FLAC" else "仅酷狗 / QQ账号 音源提供")
+                    Quality.OGG640 -> false to "仅 QQ账号 音源提供"
                     Quality.FLAC -> has("flac", "hires") to (if (has("flac", "hires")) "" else "该曲无无损资源")
                     Quality.K320 -> has("320k") to (if (has("320k")) "" else "该曲无 320K 资源")
                     else -> has("128k") to (if (has("128k")) "" else "该曲无 128K 资源")
@@ -246,6 +287,18 @@ object QualityChooser {
             QualityOption(key, Quality.levelText(key).ifBlank { Quality.badge(key) }, ok, reason, qi?.size ?: 0L, qi?.bitrate ?: 0)
         }
     }
+}
+
+/** 本地歌单（存完整 Song：任意来源均可加入） */
+@Serializable
+data class LocalPlaylist(
+    val id: String,
+    val name: String,
+    val songs: List<Song> = emptyList(),
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L
+) {
+    val cover: String get() = songs.firstOrNull { it.artwork.isNotBlank() }?.artwork ?: ""
 }
 
 /** 播放模式 */

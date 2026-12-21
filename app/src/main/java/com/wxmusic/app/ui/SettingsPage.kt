@@ -1,5 +1,6 @@
 package com.wxmusic.app.ui
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -56,7 +57,6 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -98,9 +98,9 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modifier = Modifier) {
-    val s by app.settings.state.collectAsState()
-    val ledger by app.ledger.total.collectAsState()
-    val saved by app.ledger.savedPoints.collectAsState()
+    val s by app.settings.state.collectAsStateWithLifecycle()
+    val ledger by app.ledger.total.collectAsStateWithLifecycle()
+    val saved by app.ledger.savedPoints.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
@@ -238,8 +238,8 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
 
         // ============ QQ 音乐账号（官方账号音源） ============
         item(key = "qqAccount") {
-            val qqCred by app.qqAccount.credential.collectAsState()
-            val qqStatus by app.qqAccount.status.collectAsState()
+            val qqCred by app.qqAccount.credential.collectAsStateWithLifecycle()
+            val qqStatus by app.qqAccount.status.collectAsStateWithLifecycle()
             var showQr by remember { mutableStateOf(false) }
             var showCookie by remember { mutableStateOf(false) }
             var checking by remember { mutableStateOf(false) }
@@ -358,6 +358,9 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                 QualityChoices(selected = s.defaultQuality) { key ->
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     app.settings.update { it.copy(defaultQuality = key) }
+                    // 正在播放且该曲未单独指定音质 → 立即按新默认音质热切（保持当前进度）
+                    val cur = app.playback.current.value
+                    if (cur != null && !cur.isLocal && app.songPrefs[cur.key] == null) app.playback.setSongQuality(key)
                     app.showToast("默认播放音质：${Quality.badge(key)}")
                 }
                 Spacer(Modifier.height(14.dp))
@@ -376,7 +379,7 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
 
         // ============ 默认下载音质 ============
         item(key = "dlQual") {
-            val local by app.store.local.collectAsState()
+            val local by app.store.local.collectAsStateWithLifecycle()
             val dlFallback = remember(local) {
                 // 统计本地文件里实际降级下载的比例提示（有 320K/128K 本地文件时提示）
                 local.count { it.localQuality.isNotBlank() && !Quality.isLossless(it.localQuality) }
@@ -412,7 +415,7 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
 
         // ============ 播放与歌词 ============
         item(key = "play") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "07", title = "歌词字号", subtitle = null) {
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "07", title = "播放 · 歌词", subtitle = null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Lyrics, null, tint = Palette.Accent2, modifier = Modifier.size(19.dp))
                     Spacer(Modifier.width(10.dp))
@@ -427,6 +430,24 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                     Row(
                         Modifier.clip(CircleShape).background(Palette.BrandGradient).pressScale(0.92f, true) { app.settings.update { it.copy(lyricFontScale = (it.lyricFontScale + 0.1f).coerceIn(0.8f, 1.4f)) } }.padding(horizontal = 14.dp, vertical = 8.dp)
                     ) { Text("A+", color = Palette.Ink, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)) }
+                }
+                Spacer(Modifier.height(14.dp))
+                Hairline()
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("沉浸式歌词", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
+                        Text("上一句 / 当前句大字 / 下一句·句内进度；关闭为逐行长列表", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                    }
+                    androidx.compose.material3.Switch(checked = s.refinedLyrics, onCheckedChange = { v -> app.settings.update { it.copy(refinedLyrics = v) } }, colors = switchColors())
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("智能续播", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
+                        Text("队列快播完时自动追加相似的歌（约 0.5–1 积分）", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                    }
+                    androidx.compose.material3.Switch(checked = s.smartContinue, onCheckedChange = { v -> app.settings.update { it.copy(smartContinue = v) }; app.showToast(if (v) "已开启智能续播" else "已关闭智能续播") }, colors = switchColors())
                 }
             }
         }
@@ -513,7 +534,7 @@ private fun QualityChoices(selected: String, onSelect: (String) -> Unit) {
     // 7 档全部列出；每档右侧小字标注哪些来源提供（万象源没有的档位会自动降级到 FLAC/320K/128K）
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for ((key, title, desc) in Quality.CHOICES) {
-            val isSel = selected == key
+            val isSel = selected == key || (key == Quality.MASTER && selected in setOf(Quality.MASTER, Quality.ATMOS, Quality.HIRES))
             val color = if (Quality.isLossless(key)) Palette.Good else if (key == Quality.K320) Palette.Accent2 else Palette.TextSecondary
             val shape = RoundedCornerShape(16.dp)
             Row(

@@ -34,10 +34,10 @@ class ApiClient(private val baseUrl: String = DEFAULT_BASE) {
     @Volatile var apiKey: String = ""
 
     private val http = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(16, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
         .writeTimeout(10, TimeUnit.SECONDS)
-        .callTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(14, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
@@ -97,46 +97,38 @@ class ApiClient(private val baseUrl: String = DEFAULT_BASE) {
     // ---------------------------------------------------------------- resolve
 
     /**
-     * 解析播放地址（万象 API）：
-     * - 按「偏好音质 → 降级链」依次请求；只对声明存在该音质的歌尝试高档位（可用音质为空时按全链）
-     * - 酷我 臻品母带(master)：万象返回的是加密 .mflac（无 ekey）；改由酷我旧接口拿 url + ekey（不走万象、不耗积分），
-     *   两者都有才返回 encryption=qmc；拿不到 ekey 则降级到 FLAC（明文）。
-     * - 回应里的 quality 不可信：拿首个 URL 的字节（Range 0-2047）按文件魔数嗅探真实格式，并据此校正实际音质
-     *   （例如咪咕/网易云声称 hires/master 实为 mp3/flac，自动纠正，不误导用户）。
-     * - 结果附带 requestedQuality / note，供 UI 在发生降级时提示。
+     * 解析播放地址（万象 API 来源；不含 QQ 账号音源）：
+     * - 请求链 = QualityPlan.plan(偏好, 该歌声明可用音质, 来源)：只对真实可用档位按降级链请求，不白花积分
+     *   （酷狗声明的 hires 是其最高真无损 FLAC，选「母带 / FLAC」都会先请求 hires；酷我母带/全景声走酷我旧接口；B 站只走 320k/128k）
+     * - 酷我 臻品母带/全景声：旧接口 nmobi.kuwo.cn 返回加密 url + ekey（免费、不耗万象积分）；海外出口 407 地区限制 / 无密钥时
+     *   给出明确原因并熔断 10–30 分钟，直接降级明文 FLAC（继续走万象，不阻塞）
+     * - 回应里的 quality 不可信：拿首个 URL 的前 2KB（Range 0-2047，只对未带 ext/size 的来源探测）按魔数判断真实格式，
+     *   并据此校正实际音质（咪咕声称 SQ 的假档、网易云 hires=flac、酷狗 master 回退 mp3、汽水 m4a 等）；探测失败时不改写声称的音质
+     * - 结果附带 requestedQuality / note（降级原因提示）
      */
     suspend fun resolve(source: String, id: String, preferredQuality: String, availableQualities: List<String> = emptyList(), kuwoLinks: KuwoLinkCache? = null): ResolvedUrl = withContext(Dispatchers.IO) {
         var lastErr: ApiException? = null
         val requested = preferredQuality.lowercase()
         val chain = planChain(source, preferredQuality, availableQualities)
         var encryptFallbackNote: String? = null
+        val isKuwo = source == com.wxmusic.app.core.Src.KUWO
         for (q in chain) {
             try {
-                if (source == com.wxmusic.app.core.Src.KUWO && q == Quality.MASTER) {
-                    // 酷我 臻品母带：旧接口（免费、直连）返回加密 url + ekey
-                    val link = kuwoLinks?.get(id, Quality.MASTER)
+                if (isKuwo && (q == Quality.MASTER || q == "atmos" || q == "atmos_plus")) {
+                    // 酷我 臻品母带 / 全景声：旧接口（免费、直连）返回加密 url + ekey；CDN 必须用旧接口返回的地址
+                    val res = kuwoLinks?.request(id, q)
+                    val link = res?.link
                     if (link != null) {
                         val size = probeSize(link.url)
-                        return@withContext ResolvedUrl(
-                            url = link.url, quality = Quality.MASTER, type = "mflac", size = size, ext = "mflac",
-                            encryption = "qmc", ekey = link.ekey, requestedQuality = requested, realFormat = "qmc-flac",
-                            note = "臻品母带（QMC 加密，已实时解密为 FLAC 播放）"
-                        )
-                    }
-                    encryptFallbackNote = "未取到母带解密密钥（酷我接口暂时不可用），已自动降级"
-                    // 降级继续走 flac
-                }
-                // 部分音质需要额外参数（万象 API 中 kuwo atmos/atmos_plus 也只能返回加密文件）
-                if (source == com.wxmusic.app.core.Src.KUWO && (q == "atmos" || q == "atmos_plus")) {
-                    val link = kuwoLinks?.get(id, q)
-                    if (link != null) {
-                        val size = probeSize(link.url)
+                        val label = if (q == Quality.MASTER) "臻品母带" else "全景声"
                         return@withContext ResolvedUrl(
                             url = link.url, quality = q, type = "mflac", size = size, ext = "mflac",
                             encryption = "qmc", ekey = link.ekey, requestedQuality = requested, realFormat = "qmc-flac",
-                            note = "全景声（QMC 加密，已实时解密为 FLAC 播放）"
+                            note = "$label（QMC 加密，已实时解密为 FLAC 播放）"
                         )
                     }
+                    // 失败：记录明确原因（地区限制 / 未取到密钥），降级继续走明文 FLAC
+                    encryptFallbackNote = res?.reason?.takeIf { it.isNotBlank() } ?: "未取到${if (q == Quality.MASTER) "母带" else "全景声"}解密密钥，已降级为 FLAC"
                     continue
                 }
                 val obj = getJson(source, listOf("action" to "musicSource", "id" to id, "quality" to q))
@@ -145,40 +137,50 @@ class ApiClient(private val baseUrl: String = DEFAULT_BASE) {
                     lastErr = ApiException(null, sr.error.ifBlank { "该音质暂无可用地址" })
                     continue
                 }
-                // 嗅探真实格式
-                val head = probeHead(sr.url)
-                var realFmt = if (head != null) ApiCodec.sniffFormat(head) else ""
                 var quality = sr.quality.ifBlank { q }
                 var errType = sr.type.ifBlank { sr.qualityRaw }
-                var ext = Text.guessExt(sr.filename.ifBlank { sr.url }, if (errType.isNotBlank()) errType else sr.qualityRaw, quality)
-                // 万象 API 的 kuwo master 兜底（没有 ekey 时无法解密，直接跳过不返回 .mflac 给播放器）
-                val looksQmc = head != null && realFmt == "" && (ext == "mflac" || ext == "mgg" || sr.url.substringBefore('?').endsWith(".mflac", true) || sr.url.substringBefore('?').endsWith(".mgg", true) || quality == Quality.MASTER)
-                if (looksQmc) {
+                // 扩展名初判：响应自带 ext（酷狗）> 文件名/URL 后缀 > type/quality 推断
+                var ext = when {
+                    sr.ext.isNotBlank() && sr.ext != "mflac" && sr.ext != "mgg" -> sr.ext
+                    else -> Text.guessExt(sr.filename.ifBlank { sr.url }, if (errType.isNotBlank()) errType else sr.qualityRaw, quality)
+                }
+                // 万象 API 的 kuwo 加密档兜底（没有 ekey 时绝不把 .mflac 交给播放器；只对酷我母带/全景声判定，酷狗 master 实为 mp3）
+                val urlPath = sr.url.substringBefore('?').lowercase()
+                val declaresEncrypted = urlPath.endsWith(".mflac") || urlPath.endsWith(".mgg") || sr.ext == "mflac" || sr.ext == "mgg"
+                if (declaresEncrypted || (isKuwo && (q == Quality.MASTER || q == "atmos") && sr.ext.isBlank())) {
                     lastErr = ApiException(null, "该音质为加密格式且缺少解密密钥")
                     continue
                 }
+                // 真实格式嗅探：只对「响应没给 ext 且没给 size」的来源做（咪咕/网易云/汽水/酷我/B站），减少首播延迟；
+                // 酷狗响应已带 ext/size（hires→flac 55MB），直接信任 ext，不再多一次 Range 请求
+                val needSniff = sr.size <= 0L && sr.ext.isBlank() && sr.type.isBlank()
+                val head = if (needSniff) probeHead(sr.url) else null
+                val realFmt = if (head != null) ApiCodec.sniffFormat(head) else ""
                 if (realFmt.isNotBlank()) {
                     val corrected = ApiCodec.correctQuality(quality, realFmt, sr.size)
                     val ext2 = ApiCodec.extOfFormat(realFmt)
-                    // 声称 hi-res/master 实为 flac：显示 FLAC（除非确为 master 容器）
                     if (quality != corrected) {
                         quality = corrected
                         if (ext2.isNotBlank()) ext = ext2
                         errType = realFmt
-                    } else if (ext2.isNotBlank() && quality != Quality.MASTER) {
-                        // 扩展名与实际一致化（例如 wangyi hires 返回 .flac）
+                    } else if (ext2.isNotBlank() && (ext.isBlank() || ext == "mp3" || ext == "mflac")) {
+                        // 扩展名与实际一致化（例如网易云 hires 实为 FLAC、汽水 320k 实为 m4a）
                         ext = ext2
                     }
+                } else if (ext == "m4s" || ext == "mp4") {
+                    ext = "m4a"
+                }
+                // 实际格式明显低于请求档位（如携带 size 的响应里 flac 请求回了 mp3 容器）→ 按大小再校正一次
+                if (realFmt.isBlank() && sr.size in 1..2_500_000 && (ext == "mp3" || sr.ext == "mp3") && Quality.isLossless(quality) && q != "master" && q != "atmos") {
+                    quality = "128k"
                 }
                 val note = when {
                     encryptFallbackNote != null -> encryptFallbackNote
                     quality != requested && QualityRole.isDowngrade(requested, quality) -> "当前来源不提供 ${Quality.badge(requested)}（或需会员），已自动降级为 ${Quality.badge(quality)}"
                     else -> ""
                 }
-                var size = sr.size
-                if (size <= 0L && quality == Quality.MASTER) size = 0L
                 return@withContext ResolvedUrl(
-                    url = sr.url, quality = quality, type = errType, size = size, bitrate = sr.bitrate, ext = ext,
+                    url = sr.url, quality = quality, type = errType, size = sr.size, bitrate = sr.bitrate, ext = ext,
                     requestedQuality = requested, realFormat = realFmt.ifBlank { quality }, note = note
                 )
             } catch (e: ApiException) {
@@ -193,30 +195,16 @@ class ApiClient(private val baseUrl: String = DEFAULT_BASE) {
         throw lastErr ?: ApiException(null, "无法获取播放地址")
     }
 
-    /** 实际请求顺序：偏好音质对应的降级链 ∩ 该歌声明的可用音质（避免白花积分）；声明为空时按偏好链 */
-    private fun planChain(source: String, preferred: String, available: List<String>): List<String> {
-        val order = Quality.wxOrder(preferred)
-        if (available.isEmpty()) return order
-        val eff = com.wxmusic.app.core.QualityPlan.effectiveAvailable(source, available)
-        if (eff.isEmpty()) return order.filter { it != Quality.MASTER }.ifEmpty { order }
-        val avail = eff.toSet()
-        val filtered = order.filter { q ->
-            when (q) {
-                Quality.MASTER -> "master" in avail
-                Quality.ATMOS -> avail.any { it == "atmos" || it == "atmos_plus" }
-                Quality.FLAC -> avail.any { it == "flac" || it == "hires" }
-                Quality.K320 -> "320k" in avail || "192k" in avail
-                Quality.K128 -> "128k" in avail || "96k" in avail
-                else -> q in avail
-            }
-        }
-        return filtered.ifEmpty { order.filter { it != Quality.MASTER && it != Quality.ATMOS } }
-    }
+    /** 实际请求顺序：QualityPlan.plan（偏好音质对应的降级链 ∩ 该歌声明的真实可用音质；声明为空时按偏好链） */
+    internal fun planChain(source: String, preferred: String, available: List<String>): List<String> =
+        com.wxmusic.app.core.QualityPlan.plan(preferred, available, source)
 
-    /** 读取文件前 2048 字节用于魔数判断（只花极小流量）；失败返回 null */
+    /** 读取文件前 2048 字节用于魔数判断（只花极小流量，复用连接池）；失败返回 null（失败时不改写音质） */
     private fun probeHead(url: String): ByteArray? {
         try {
-            val req = Request.Builder().url(url).header("User-Agent", UA).header("Range", "bytes=0-2047").build()
+            val req = Request.Builder().url(url).header("User-Agent", UA).header("Range", "bytes=0-2047")
+                .apply { refererFor(url)?.let { header("Referer", it) } }
+                .build()
             http.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return null
                 val body = r.body ?: return null
@@ -228,12 +216,14 @@ class ApiClient(private val baseUrl: String = DEFAULT_BASE) {
                     if (k < 0) break
                     n += k
                 }
-                return if (n > 0) buf.copyOf(n) else null
+                return if (n >= 12) buf.copyOf(n) else null
             }
         } catch (e: Exception) {
             return null
         }
     }
+
+    private fun refererFor(url: String): String? = MediaReferer.forUrl(url)
 
     private fun probeSize(url: String): Long {
         try {
@@ -249,6 +239,60 @@ class ApiClient(private val baseUrl: String = DEFAULT_BASE) {
         } catch (e: Exception) {
             return 0L
         }
+    }
+
+    // ------------------------------------------------------------------ discover（专辑 / 歌单 / 歌手 / 榜单）
+
+    suspend fun searchCollections(source: String, keyword: String, type: String, page: Int = 1): List<com.wxmusic.app.core.CollectionCard> = withContext(Dispatchers.IO) {
+        val obj = getJson(source, listOf("action" to "search", "keyword" to keyword, "type" to type, "page" to page.toString()))
+        com.wxmusic.app.core.DiscoverCodec.parseCollectionSearch(source, obj, type)
+    }
+
+    suspend fun searchArtists(source: String, keyword: String, page: Int = 1): List<com.wxmusic.app.core.ArtistCard> = withContext(Dispatchers.IO) {
+        val obj = getJson(source, listOf("action" to "search", "keyword" to keyword, "type" to "artist", "page" to page.toString()))
+        com.wxmusic.app.core.DiscoverCodec.parseArtistSearch(source, obj)
+    }
+
+    suspend fun collectionDetail(source: String, kind: com.wxmusic.app.core.DetailKind, id: String, fallback: com.wxmusic.app.core.CollectionCard, page: Int = 1): com.wxmusic.app.core.CollectionDetail = withContext(Dispatchers.IO) {
+        val params = ArrayList<Pair<String, String>>()
+        params += "action" to kind.action
+        params += "id" to id
+        if (kind == com.wxmusic.app.core.DetailKind.ARTIST) params += "page" to page.toString()
+        val obj = getJson(source, params)
+        if (kind == com.wxmusic.app.core.DetailKind.ARTIST) com.wxmusic.app.core.DiscoverCodec.parseArtistWorks(source, obj, com.wxmusic.app.core.ArtistCard(id = fallback.id, name = fallback.title, avatar = fallback.artwork, worksNum = fallback.worksNum, source = source), page)
+        else com.wxmusic.app.core.DiscoverCodec.parseDetail(source, kind, obj, fallback)
+    }
+
+    suspend fun topLists(source: String): List<com.wxmusic.app.core.TopListGroup> = withContext(Dispatchers.IO) {
+        com.wxmusic.app.core.DiscoverCodec.parseTopLists(source, getRawElement(source, listOf("action" to "topLists")))
+    }
+
+    /** topLists 顶层可能是数组（不是 JSON 对象）：单独取原始 JSON 元素 */
+    private fun getRawElement(ep: String, params: List<Pair<String, String>>): kotlinx.serialization.json.JsonElement {
+        if (apiKey.isBlank()) throw ApiException(11002, "尚未填写万象数据 API Key，请到「设置」中填写", isAuth = true, retryable = false)
+        val req = Request.Builder().url(url(ep, params)).header("User-Agent", UA).header("Accept", "application/json").get().build()
+        val body: String
+        try {
+            http.newCall(req).execute().use { r ->
+                body = r.body?.string() ?: ""
+                if (!r.isSuccessful) throw ApiException(r.code, "服务器返回 HTTP ${r.code}", isAuth = r.code == 401 || r.code == 403)
+            }
+        } catch (e: ApiException) {
+            throw e
+        } catch (e: Exception) {
+            throw friendlyIO(e)
+        }
+        val el = runCatching { ApiCodec.json.parseToJsonElement(body) }.getOrNull() ?: throw ApiException(null, "上游返回异常：${body.take(60)}")
+        return when (el) {
+            is kotlinx.serialization.json.JsonArray -> el
+            is JsonObject -> ApiCodec.checkError(el)
+            else -> throw ApiException(null, "上游返回异常：不是 JSON")
+        }
+    }
+
+    suspend fun topListDetail(source: String, id: String, fallback: com.wxmusic.app.core.CollectionCard): com.wxmusic.app.core.CollectionDetail = withContext(Dispatchers.IO) {
+        val obj = getJson(source, listOf("action" to "topListDetail", "id" to id))
+        com.wxmusic.app.core.DiscoverCodec.parseTopDetail(source, obj, fallback)
     }
 
     // ------------------------------------------------------------------ lyric

@@ -48,11 +48,21 @@ class LibraryStore(private val app: Context) {
     private val _local = MutableStateFlow<List<Song>>(emptyList())
     val local: StateFlow<List<Song>> = _local.asStateFlow()
 
+    /** 本地歌单（可含任意来源 Song，存完整字段；持久化在 SharedPreferences） */
+    private val _playlists = MutableStateFlow<List<com.wxmusic.app.core.LocalPlaylist>>(emptyList())
+    val playlists: StateFlow<List<com.wxmusic.app.core.LocalPlaylist>> = _playlists.asStateFlow()
+    private val _recent = MutableStateFlow<List<Song>>(emptyList())
+    /** 最近播放（点击过的歌：来自播放记录，跨重启保留） */
+    val recent: StateFlow<List<Song>> = _recent.asStateFlow()
+    private val _searchHistory = MutableStateFlow<List<String>>(emptyList())
+    val searchHistory: StateFlow<List<String>> = _searchHistory.asStateFlow()
+
     private val localMeta = HashMap<String, Song>()   // 文件名(不含扩展名) -> 元数据
 
     init {
         loadRecords()
         loadLocalMeta()
+        loadPlaylists()
     }
 
     // ------------------------------------------------------------- records
@@ -94,6 +104,77 @@ class LibraryStore(private val app: Context) {
     fun isRecorded(source: String, id: String): Boolean = _records.value.any { it.source == source && it.id == id }
 
     fun findRecord(source: String, id: String): Song? = _records.value.firstOrNull { it.source == source && it.id == id }
+
+    // ------------------------------------------------------------- playlists / recent / search history
+
+    private fun loadPlaylists() {
+        val raw = prefs.getString("playlists_json", null) ?: return
+        runCatching { _playlists.value = json.decodeFromString(ListSerializer(com.wxmusic.app.core.LocalPlaylist.serializer()), raw) }
+            .onFailure { Log.w(TAG, "playlists decode failed", it) }
+    }
+
+    private fun savePlaylists() {
+        prefs.edit().putString("playlists_json", json.encodeToString(ListSerializer(com.wxmusic.app.core.LocalPlaylist.serializer()), _playlists.value)).apply()
+    }
+
+    /** 新建歌单 */
+    @Synchronized
+    fun createPlaylist(name: String): com.wxmusic.app.core.LocalPlaylist {
+        val n = name.trim().ifBlank { "我的歌单" }.take(30)
+        val pl = com.wxmusic.app.core.LocalPlaylist(id = "pl_" + System.currentTimeMillis().toString(36), name = n, createdAt = System.currentTimeMillis())
+        _playlists.value = _playlists.value + pl
+        savePlaylists()
+        return pl
+    }
+
+    @Synchronized
+    fun renamePlaylist(id: String, name: String) {
+        val n = name.trim().take(30).ifBlank { return }
+        _playlists.value = _playlists.value.map { if (it.id == id) it.copy(name = n) else it }
+        savePlaylists()
+    }
+
+    @Synchronized
+    fun deletePlaylist(id: String) {
+        _playlists.value = _playlists.value.filter { it.id != id }
+        savePlaylists()
+    }
+
+    /** 添加歌曲到歌单（去重、保留顺序）；返回实际新增数量 */
+    @Synchronized
+    fun addToPlaylist(id: String, songs: List<Song>): Int {
+        val clean = songs.filter { !it.isLocal || it.localUri.isNotBlank() }.map { it.copy(queueTag = "") }
+        if (clean.isEmpty()) return 0
+        var added = 0
+        _playlists.value = _playlists.value.map { pl ->
+            if (pl.id != id) pl else {
+                val keys = pl.songs.map { it.key }.toHashSet()
+                val fresh = clean.filter { keys.add(it.key) }
+                added = fresh.size
+                if (fresh.isEmpty()) pl else pl.copy(songs = pl.songs + fresh, updatedAt = System.currentTimeMillis())
+            }
+        }
+        if (added > 0) savePlaylists()
+        return added
+    }
+
+    @Synchronized
+    fun removeFromPlaylist(id: String, songKey: String) {
+        _playlists.value = _playlists.value.map { pl -> if (pl.id == id) pl.copy(songs = pl.songs.filter { it.key != songKey }, updatedAt = System.currentTimeMillis()) else pl }
+        savePlaylists()
+    }
+
+    fun playlist(id: String): com.wxmusic.app.core.LocalPlaylist? = _playlists.value.firstOrNull { it.id == id }
+
+    /** 记录搜索历史（去重置顶，最多 30 条，持久化） */
+    @Synchronized
+    fun pushSearch(q: String) {
+        val s = q.trim()
+        if (s.isEmpty()) return
+        val next = (listOf(s) + _searchHistory.value.filter { it != s }).take(30)
+        _searchHistory.value = next
+        prefs.edit().putString("search_history", next.joinToString("\n")).apply()
+    }
 
     // ------------------------------------------------------------- local meta
 

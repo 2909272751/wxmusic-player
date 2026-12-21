@@ -8,10 +8,12 @@ import android.net.NetworkCapabilities
 import com.wxmusic.app.core.Song
 import com.wxmusic.app.data.ApiClient
 import com.wxmusic.app.data.DownloadManager
+import com.wxmusic.app.data.HistoryStore
 import com.wxmusic.app.data.LibraryStore
 import com.wxmusic.app.data.PointLedger
 import com.wxmusic.app.data.QqAccount
 import com.wxmusic.app.data.QqClient
+import com.wxmusic.app.data.RecommendRepository
 import com.wxmusic.app.data.SearchRepository
 import com.wxmusic.app.data.SettingsStore
 import com.wxmusic.app.player.PlaybackController
@@ -21,6 +23,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -42,6 +45,15 @@ class WxApp : Application() {
     lateinit var qqAccount: QqAccount
         private set
     val ledger = PointLedger()
+    /** 相似歌曲 / 智能续播推荐仓库（懒加载，首次用到才创建） */
+    val recommender: RecommendRepository by lazy { RecommendRepository(api, ledger, store) }
+    /** 听歌历史（最近 200 首，含完播/跳过；持久化） */
+    lateinit var history: HistoryStore
+        private set
+    /** 发现页（榜单/分类歌单/专辑/歌手）仓库 */
+    val discover: com.wxmusic.app.data.DiscoverRepository by lazy { com.wxmusic.app.data.DiscoverRepository(api, ledger) }
+    /** 发现/搜索/曲库共用的详情页导航（专辑/歌单/榜单/歌手/本地歌单详情覆盖层） */
+    val discoverNav = com.wxmusic.app.ui.DiscoverNav()
     /** 逐曲首选音质（song.key → quality）：播放页「切换音质」或下载时选定后写入，在线播放与下载都优先使用；持久化到本机 */
     val songPrefs = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val songPrefsFile by lazy { java.io.File(filesDir, "song_quality_prefs.json") }
@@ -90,6 +102,7 @@ class WxApp : Application() {
             // 某首歌在播放页手动选过音质 → 下载时优先用它（否则用默认下载音质）
             it.qualityOverride = { song -> songPrefs[song.key] }
         }
+        history = HistoryStore(this)
         loadPlaybackPrefs()
         // 刷新本地已下载文件（后台线程，不阻塞冷启动）
         appScope.launch { runCatching { store.refreshLocal() } }
@@ -118,6 +131,12 @@ class WxApp : Application() {
     fun showToast(text: String, isError: Boolean = false) {
         _toast.value = UiMessage(++msgSeq, text, isError)
     }
+
+    /** 「加入歌单」选中的待加入歌曲（非空时弹出本地歌单选择弹层；由 MainActivity 渲染并清空） */
+    private val _playlistPicker = MutableStateFlow<List<Song>>(emptyList())
+    val playlistPicker: StateFlow<List<Song>> = _playlistPicker.asStateFlow()
+    fun openPlaylistPicker(songs: List<Song>) { _playlistPicker.value = songs }
+    fun closePlaylistPicker() { _playlistPicker.value = emptyList() }
 
     fun clearToast(id: Long) {
         if (_toast.value?.id == id) _toast.value = null

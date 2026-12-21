@@ -1,5 +1,6 @@
 package com.wxmusic.app.ui
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.animation.AnimatedContent
@@ -73,12 +74,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
@@ -93,7 +97,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -202,12 +205,13 @@ private fun tuneColor(c: Color, mix: Float = 0.5f): Color {
 
 @Composable
 fun MiniPlayerBar(app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifier) {
-    val current by app.playback.current.collectAsState()
-    val isPlaying by app.playback.isPlaying.collectAsState()
-    val buffering by app.playback.buffering.collectAsState()
-    val resolving by app.playback.resolving.collectAsState()
-    val position by app.playback.positionMs.collectAsState()
-    val duration by app.playback.durationMs.collectAsState()
+    val current by app.playback.current.collectAsStateWithLifecycle()
+    val isPlaying by app.playback.isPlaying.collectAsStateWithLifecycle()
+    val buffering by app.playback.buffering.collectAsStateWithLifecycle()
+    val resolving by app.playback.resolving.collectAsStateWithLifecycle()
+    val position by app.playback.positionMs.collectAsStateWithLifecycle()
+    val duration by app.playback.durationMs.collectAsStateWithLifecycle()
+    val restored by app.playback.restored.collectAsStateWithLifecycle()
     val song = current
     val tint = rememberAlbumColor(song)
 
@@ -246,11 +250,12 @@ fun MiniPlayerBar(app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifie
                         Text(song.title, color = Color.White, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                             when {
+                                restored && !isPlaying -> "上次播放到 ${com.wxmusic.app.core.Text.fmtTime((position / 1000).toInt())} · 点播放继续"
                                 resolving -> "正在解析播放地址…"
                                 buffering -> "缓冲中… · ${song.artist}"
                                 else -> song.artist
                             },
-                            color = Color(0xB8FFFFFF), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis
+                            color = if (restored && !isPlaying) Palette.Accent2 else Color(0xB8FFFFFF), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
                     if (resolving || buffering) {
@@ -345,22 +350,25 @@ private fun NowPlayingContent(
     onCollapse: () -> Unit,
     onOpenQueue: () -> Unit
 ) {
-    val current by app.playback.current.collectAsState()
-    val isPlaying by app.playback.isPlaying.collectAsState()
-    val buffering by app.playback.buffering.collectAsState()
-    val resolving by app.playback.resolving.collectAsState()
-    val resolved by app.playback.resolvedInfo.collectAsState()
-    val position by app.playback.positionMs.collectAsState()
-    val duration by app.playback.durationMs.collectAsState()
-    val buffered by app.playback.bufferedMs.collectAsState()
-    val playMode by app.playback.playMode.collectAsState()
-    val volume by app.playback.volume.collectAsState()
-    val speed by app.playback.speed.collectAsState()
-    val lyric by app.playback.lyric.collectAsState()
-    val lyricIndex by app.playback.lyricIndex.collectAsState()
-    val playingLocal by app.playback.playingLocal.collectAsState()
-    val error by app.playback.error.collectAsState()
-    val lyricScale = app.settings.state.collectAsState().value.lyricFontScale
+    val current by app.playback.current.collectAsStateWithLifecycle()
+    val isPlaying by app.playback.isPlaying.collectAsStateWithLifecycle()
+    val buffering by app.playback.buffering.collectAsStateWithLifecycle()
+    val resolving by app.playback.resolving.collectAsStateWithLifecycle()
+    val resolved by app.playback.resolvedInfo.collectAsStateWithLifecycle()
+    val position by app.playback.positionMs.collectAsStateWithLifecycle()
+    val duration by app.playback.durationMs.collectAsStateWithLifecycle()
+    val buffered by app.playback.bufferedMs.collectAsStateWithLifecycle()
+    val playMode by app.playback.playMode.collectAsStateWithLifecycle()
+    val volume by app.playback.volume.collectAsStateWithLifecycle()
+    val speed by app.playback.speed.collectAsStateWithLifecycle()
+    val lyric by app.playback.lyric.collectAsStateWithLifecycle()
+    val lyricIndex by app.playback.lyricIndex.collectAsStateWithLifecycle()
+    val playingLocal by app.playback.playingLocal.collectAsStateWithLifecycle()
+    val error by app.playback.error.collectAsStateWithLifecycle()
+    val lyricScale = app.settings.state.collectAsStateWithLifecycle().value.lyricFontScale
+    val refinedLyrics = app.settings.state.collectAsStateWithLifecycle().value.refinedLyrics
+    val restored by app.playback.restored.collectAsStateWithLifecycle()
+    var qualitySheetOpen by remember { mutableStateOf(false) }
 
     val song = current
     val albumColor = rememberAlbumColor(song)
@@ -487,9 +495,24 @@ private fun NowPlayingContent(
                             LyricsPanel(
                                 lyric = lyric, lyricIndex = lyricIndex, positionMs = position, tint = albumColor,
                                 fontScale = lyricScale, onSeekLine = { ms -> app.playback.seekTo(ms) },
-                                expanded = fullLyrics,
+                                expanded = fullLyrics, refined = refinedLyrics,
                                 modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp)
                             )
+                            // 歌词样式切换：沉浸（上一句/当前句/下一句）/ 逐行滚动
+                            Row(
+                                modifier = Modifier.align(Alignment.TopStart).padding(top = 6.dp, start = 10.dp).clip(CircleShape)
+                                    .background(Color(0x991C1A18)).border(1.dp, Color(0x33FFFFFF), CircleShape)
+                                    .pressScale(0.93f, true) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        app.settings.update { it.copy(refinedLyrics = !refinedLyrics) }
+                                        app.showToast(if (!refinedLyrics) "歌词：沉浸模式" else "歌词：逐行滚动")
+                                    }.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.Lyrics, null, tint = Color(0xE6FFFFFF), modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (refinedLyrics) "逐行" else "沉浸", color = Color(0xE6FFFFFF), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                            }
                             // 展开为全屏歌词 / 收起（顶部右侧小胶囊）
                             Row(
                                 modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 10.dp).clip(CircleShape)
@@ -544,7 +567,17 @@ private fun NowPlayingContent(
                     color = Color(0xB8FFFFFF), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(12.dp))
-                NowPlayingQualityRow(app = app, song = song, resolved = resolved, playingLocal = playingLocal)
+                if (restored && !isPlaying) {
+                    Row(
+                        modifier = Modifier.padding(bottom = 8.dp).clip(CircleShape).background(Palette.Accent.copy(alpha = 0.18f)).border(1.dp, Palette.Accent.copy(alpha = 0.5f), CircleShape).padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.History, null, tint = Palette.Accent2, modifier = Modifier.size(13.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("上次播放到 ${com.wxmusic.app.core.Text.fmtTime((position / 1000).toInt())}，点播放继续", color = Palette.Accent2, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                    }
+                }
+                NowPlayingQualityRow(app = app, song = song, resolved = resolved, playingLocal = playingLocal, onQualityClick = { qualitySheetOpen = true })
                 Spacer(Modifier.height(14.dp))
             }
 
@@ -623,6 +656,8 @@ private fun NowPlayingContent(
             }
             if (!fullLyrics) Spacer(Modifier.height(12.dp)) else Spacer(Modifier.height(8.dp))
         }
+        // 音质选择底部弹层（点「音质胶囊」打开）
+        if (qualitySheetOpen) PlaybackQualityDialog(app = app, song = song, onDismiss = { qualitySheetOpen = false })
     }
 }
 
@@ -773,78 +808,95 @@ private fun PlayPauseOrb(isPlaying: Boolean, busy: Boolean, onClick: () -> Unit)
 }
 
 /**
- * 正在播放页的音质/大小信息：来源 · 实际解析音质/等级 · 大小/码率 · 本地/缓存/在线
- * + 「切换音质」：弹出本曲可选档位（来自接口声明；如酷我 母带 178 MB / FLAC / 320K / 128K），
- *   选中后立即重新解析——选「臻品母带」时请求 master，QMC 加密流由播放内核实时解密。
+ * 正在播放页的音质区（参考 QQ 音乐：封面下方显眼的「音质」胶囊按钮）：
+ * - 主按钮：当前实际音质 + 等级 + 大小/码率 + ▾（如「音质 · 母带 臻品母带 · 200 MB ▾」/「FLAC 无损 · 34 MB ▾」）——
+ *   一眼可见、点一下直接弹出底部音质选择弹层（7 档，不可用置灰+原因），无需找小字入口
+ * - 副标签：来源 · 本地/QMC 解密/缓存命中/降级提示等小标签
  */
 @Composable
-private fun NowPlayingQualityRow(app: WxApp, song: Song, resolved: ResolvedUrl?, playingLocal: Boolean) {
-    val infos = song.qualityInfo
-    val settings by app.settings.state.collectAsState()
-    val userPick = app.songPrefs[song.key]
-    val pref = userPick ?: settings.defaultQuality
+private fun NowPlayingQualityRow(app: WxApp, song: Song, resolved: ResolvedUrl?, playingLocal: Boolean, onQualityClick: () -> Unit) {
+    val settings by app.settings.state.collectAsStateWithLifecycle()
     val actualQ = resolved?.quality?.takeIf { it.isNotBlank() && it != "local" }
-    var sheetOpen by remember { mutableStateOf(false) }
-    val items = ArrayList<Pair<String, Color>>()
-    items += (if (song.isLocal) "本地文件" else Sources.label(song.source)) to (if (playingLocal) Palette.Good else Color(0xFFD9D2C6))
-    if (actualQ != null) {
-        val lossless = Quality.isLossless(actualQ)
-        val color = if (lossless) Palette.Good else if (actualQ == "320k" || actualQ == "192k") Palette.Accent2 else Palette.TextSecondary
-        val level = Quality.levelText(actualQ)
-        val qmcTag = if (resolved?.encryption == "qmc") " · 解密" else ""
-        items += (Quality.badge(actualQ) + if (level.isNotBlank()) " · $level" else "" + qmcTag).let { if (level.isBlank() && qmcTag.isNotBlank()) Quality.badge(actualQ) + qmcTag else it } to color
-        val size = (resolved?.size ?: 0L).takeIf { it > 0 } ?: QualityPlan.availableSize(infos, actualQ)
-        val br = (resolved?.bitrate ?: 0).takeIf { it > 0 } ?: QualityPlan.availableBitrate(infos, actualQ)
-        if (size > 0) items += Text.fmtSize(size) to Palette.Gold
-        else if (br > 0) items += Text.fmtBitrateKbps(br) to Palette.Gold
-        val ext = resolved?.ext?.uppercase(Locale.ROOT).orEmpty()
-        if (resolved?.encryption != "qmc" && ext.isNotBlank() && ext != Quality.badge(actualQ)) items += ext to Palette.TextSecondary
-    } else if (playingLocal) {
-        val q = resolved?.quality.orEmpty()
-        if (q.isNotBlank() && q != "local") items += Quality.badge(q) to Palette.Good
-        items += "0 积分" to Palette.Good
-    } else {
-        val best = Quality.sorted(infos.map { it.key }).firstOrNull()
-        if (best != null) {
-            val level = Quality.levelText(best)
-            items += (Quality.badge(best) + if (level.isNotBlank()) " · $level" else "") to (if (Quality.isLossless(best)) Palette.Good else Palette.Accent2)
-            val size = QualityPlan.availableSize(infos, best)
-            if (size > 0) items += Text.fmtSize(size) to Palette.Gold
-            val extra = infos.map { it.key }.filter { it != best }.take(2).map { Quality.badge(it) }
-            if (extra.isNotEmpty()) items += ("另含 " + extra.joinToString("/")) to Color(0xB8FFFFFF)
-        }
-        items += ("按 ${Quality.badge(pref)} 解析") to Palette.Accent2
+    val pref = app.songPrefs[song.key] ?: settings.defaultQuality
+    val infos = song.qualityInfo
+    // 主按钮文案：实际音质（解析完成后）或 首选档位（解析中/还原待播）
+    val mainQ = actualQ ?: if (song.isLocal) "" else pref
+    val lossless = mainQ.isNotBlank() && Quality.isLossless(mainQ)
+    val pillColor = when {
+        playingLocal || resolved?.encryption == "qmc" -> Palette.Good
+        lossless -> Palette.Good
+        mainQ == "320k" || mainQ == "192k" -> Palette.Accent2
+        else -> Palette.TextSecondary
     }
-    if (resolved?.fromCache == true && !playingLocal) items += ("缓存命中 · 0 积分") to Palette.Accent2
-    if (playingLocal) items += ("0 积分") to Palette.Good
-    // 降级提示（实际解析低于首选）
-    if (!playingLocal && resolved != null && resolved.note.isNotBlank() && resolved.encryption != "qmc") {
-        items += resolved.note.take(26) to Palette.Warn
+    val title = when {
+        playingLocal -> "本地文件" + resolved?.quality?.takeIf { it.isNotBlank() && it != "local" }?.let { " · " + Quality.badge(it) }.orEmpty()
+        actualQ != null -> Quality.levelText(actualQ).ifBlank { Quality.badge(actualQ) }
+        song.isLocal -> "本地文件"
+        else -> Quality.levelText(pref).ifBlank { Quality.badge(pref) } + " · 待解析"
+    }
+    val sub = when {
+        playingLocal -> resolved?.ext?.uppercase(Locale.ROOT).orEmpty().takeIf { it.isNotBlank() } ?: "0 积分"
+        actualQ != null -> {
+            val size = (resolved?.size ?: 0L).takeIf { it > 0 } ?: QualityPlan.availableSize(infos, actualQ)
+            val br = (resolved?.bitrate ?: 0).takeIf { it > 0 } ?: QualityPlan.availableBitrate(infos, actualQ)
+            when {
+                resolved?.encryption == "qmc" -> "QMC 实时解密" + if (size > 0) " · " + Text.fmtSize(size) else ""
+                size > 0 -> Quality.badge(actualQ) + " · " + Text.fmtSize(size)
+                br > 0 -> Quality.badge(actualQ) + " · " + Text.fmtBitrateKbps(br)
+                else -> Quality.badge(actualQ)
+            }
+        }
+        else -> {
+            val size = QualityPlan.availableSize(infos, pref)
+            if (size > 0) Text.fmtSize(size) + " · 按当前歌单解析" else "按所选档位解析 · 点此切换"
+        }
     }
     Column(Modifier.fillMaxWidth()) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            for ((text, color) in items.take(3)) {
-                Box(
-                    Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0x1FFFFFFF)).border(1.dp, color.copy(alpha = if (color == Color(0xFFD9D2C6)) 0.22f else 0.38f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 3.dp)
-                ) { Text(text, color = color, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.5.sp), maxLines = 1, softWrap = false) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // 音质胶囊主按钮
+            Row(
+                modifier = Modifier.clip(CircleShape)
+                    .background(Brush.horizontalGradient(listOf(pillColor.copy(alpha = 0.26f), Color(0x14FFFFFF))))
+                    .border(1.dp, pillColor.copy(alpha = 0.62f), CircleShape)
+                    .pressScale(0.95f, true, onQualityClick)
+                    .padding(start = 6.dp, end = 11.dp, top = 5.dp, bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.clip(CircleShape).background(pillColor.copy(alpha = 0.92f)).padding(horizontal = 8.dp, vertical = 3.dp)) {
+                    Text("音质", color = Palette.Ink, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold, fontSize = 10.5.sp, letterSpacing = 0.5.sp), maxLines = 1)
+                }
+                Spacer(Modifier.width(8.dp))
+                Column {
+                    Text(title, color = Color.White, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, fontSize = 14.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(sub, color = Color(0xB8FFFFFF), style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.width(6.dp))
+                Icon(Icons.Rounded.ExpandMore, null, tint = pillColor, modifier = Modifier.size(20.dp))
             }
-            // 切换音质入口（本地文件无需；接口声明了多档才显示）
-            if (!song.isLocal && infos.size > 1) {
-                Row(
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Palette.Accent.copy(alpha = 0.22f)).border(1.dp, Palette.Accent.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-                        .pressScale(0.93f, true) { sheetOpen = true }.padding(horizontal = 8.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Rounded.Tune, null, tint = Palette.Accent2, modifier = Modifier.size(11.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text("切换音质", color = Palette.Accent2, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.5.sp), maxLines = 1, softWrap = false)
+            // 次级信息标签（来源 / QMC / 缓存命中 / 降级）
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    SmallPill(if (song.isLocal) "本地" else Sources.label(song.source), if (playingLocal) Palette.Good else Color(0xFFD9D2C6))
+                    if (resolved?.encryption == "qmc") SmallPill("QMC 解密", Palette.Accent2)
+                    if (resolved?.fromCache == true && !playingLocal) SmallPill("缓存命中 · 0 积分", Palette.Accent2)
+                    if (playingLocal) SmallPill("0 积分", Palette.Good)
+                }
+                if (!playingLocal && resolved != null && resolved.note.isNotBlank() && resolved.encryption != "qmc") {
+                    Text(resolved.note, color = Palette.Warn, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
+        if (playingLocal || song.isLocal) {
+            // 本地文件没有在线音质档位，不显示切换
+        }
     }
-    if (sheetOpen) {
-        PlaybackQualityDialog(app = app, song = song, onDismiss = { sheetOpen = false })
-    }
+}
+
+@Composable
+private fun SmallPill(text: String, color: Color) {
+    Box(
+        Modifier.clip(RoundedCornerShape(7.dp)).background(Color(0x1FFFFFFF)).border(1.dp, color.copy(alpha = if (color == Color(0xFFD9D2C6)) 0.22f else 0.38f), RoundedCornerShape(7.dp)).padding(horizontal = 7.dp, vertical = 2.5.dp)
+    ) { Text(text, color = color, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp), maxLines = 1, softWrap = false) }
 }
 
 // ====================================================================== 进度条（拖动时显示预览时间与剩余时间，松手 seek）
@@ -955,7 +1007,8 @@ fun LyricsPanel(
     onSeekLine: (Long) -> Unit,
     modifier: Modifier = Modifier,
     textAlign: TextAlign = TextAlign.Center,
-    expanded: Boolean = false
+    expanded: Boolean = false,
+    refined: Boolean = false
 ) {
     val timed = lyric.lines.isNotEmpty()
     val plainLines = remember(lyric.plain) { lyric.plain.split('\n').map { it.trim() }.filter { it.isNotBlank() }.map { LrcLine(-1, it) } }
@@ -979,10 +1032,152 @@ fun LyricsPanel(
                 Text(if (lyric.error.isNotBlank() && lyric.error != "暂无歌词") lyric.error else "暂无歌词，请欣赏", color = Color(0xCCFFFFFF), style = MaterialTheme.typography.titleMedium)
             }
         }
+        refined && LyricFollow.shouldRefine(lines, timed) -> LyricsRefinedView(
+            lines = lines, lyricIndex = lyricIndex, positionMs = positionMs, tint = tint, fontScale = fontScale,
+            onSeekLine = onSeekLine, modifier = modifier, expanded = expanded
+        )
         else -> LyricsAnchoredList(
             lines = lines, timed = timed, lyricIndex = lyricIndex, tint = tint, fontScale = fontScale,
-            align = textAlign, onSeekLine = onSeekLine, modifier = modifier, expanded = expanded
+            align = textAlign, onSeekLine = onSeekLine, modifier = modifier, expanded = expanded, refined = false
         )
+    }
+}
+
+/**
+ * 沉浸式歌词（参考 QQ 音乐 / Apple Music）：
+ * - 上半：上一句（轻量淡化，可点：回到上一句）；中间：当前句大字暖金渐变 + 译文 + 本句时间进度条；下半：下一句（稍亮，可点跳到下一句）
+ * - 当前句切换用 AnimatedContent（上滑淡入），进度条随播放平滑推进；无歌词索引（首句前）时把第 1 句作为「即将唱到」显示
+ */
+@Composable
+private fun LyricsRefinedView(
+    lines: List<LrcLine>,
+    lyricIndex: Int,
+    positionMs: Long,
+    tint: Color,
+    fontScale: Float,
+    onSeekLine: (Long) -> Unit,
+    modifier: Modifier,
+    expanded: Boolean
+) {
+    val n = lines.size
+    val fs = fontScale.coerceIn(0.8f, 1.4f) * if (expanded) 1.08f else 1f
+    val curIdx = when {
+        lyricIndex < 0 -> 0
+        else -> lyricIndex.coerceAtMost(n - 1)
+    }
+    val upcoming = lyricIndex < 0
+    val cur = lines[curIdx]
+    val prevIdx = if (upcoming) -1 else curIdx - 1
+    val prev = if (prevIdx >= 0) lines[prevIdx] else null
+    val next = lines.getOrNull(curIdx + 1)
+    val curStart = cur.timeMs
+    val curEnd = next?.timeMs?.takeIf { it > curStart } ?: (curStart + 6000L)
+    val lineFrac = if (upcoming) 0f else ((positionMs - curStart).toFloat() / (curEnd - curStart).toFloat()).coerceIn(0f, 1f)
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize().clipToBounds()) {
+        // 背景暖光（随主色），比逐行模式更克制
+        Canvas(Modifier.fillMaxSize()) {
+            val c = Offset(size.width * 0.5f, size.height * 0.34f)
+            drawCircle(Brush.radialGradient(listOf(tint.copy(alpha = 0.30f), Color.Transparent), center = c, radius = size.width * 0.85f), radius = size.width * 0.85f, center = c)
+        }
+        Column(Modifier.fillMaxSize().padding(horizontal = 28.dp), verticalArrangement = Arrangement.SpaceBetween, horizontalAlignment = Alignment.CenterHorizontally) {
+            // ---------- 上一句 ----------
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                AnimatedContent(
+                    targetState = prev?.let { it.timeMs to it.text } ?: (-1L to ""),
+                    transitionSpec = { (fadeIn(tween(420)) + slideInVertically(tween(420, easing = FastOutSlowInEasing)) { -it / 3 }) togetherWith fadeOut(tween(240)) },
+                    label = "lyPrev"
+                ) { (t, txt) ->
+                    if (txt.isBlank()) {
+                        Row(
+                            modifier = Modifier.pressScale(0.95f, true) { if (!upcoming) onSeekLine((lines.getOrNull(curIdx)?.timeMs ?: 0L).coerceAtLeast(0L)) }.padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Replay10, null, tint = Color(0x66FFFFFF), modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("点击「上一句」重听这一句", color = Color(0x66FFFFFF), style = MaterialTheme.typography.bodySmall.copy(fontSize = (14.5f * fs).sp), maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().pressScale(0.97f, true) { onSeekLine(t) }.padding(vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.Replay10, null, tint = Palette.Accent2.copy(alpha = 0.75f), modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("上一句", color = Palette.Accent2.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text(txt, color = Color(0x8CFFFFFF), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = (17.5f * fs).sp, lineHeight = (27f * fs).sp, textAlign = TextAlign.Center), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+            // ---------- 当前句 + 译文 + 句内进度 ----------
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                AnimatedContent(
+                    targetState = Triple(cur.timeMs, cur.text, cur.translation),
+                    transitionSpec = { (fadeIn(tween(360)) + slideInVertically(spring(dampingRatio = 0.82f, stiffness = 260f)) { it / 4 }) togetherWith fadeOut(tween(200)) },
+                    label = "lyCur"
+                ) { (_, txt, tr) ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        val bump = remember(cur.timeMs) { Animatable(0.94f) }
+                        LaunchedEffect(cur.timeMs) { bump.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 240f)) }
+                        if (upcoming) {
+                            Text("即将开始", color = Palette.Accent.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp))
+                            Spacer(Modifier.height(8.dp))
+                        }
+                        Text(
+                            text = txt.ifBlank { "♪" },
+                            modifier = Modifier.graphicsLayer { scaleX = bump.value; scaleY = bump.value },
+                            style = androidx.compose.ui.text.TextStyle(
+                                brush = if (upcoming) Brush.linearGradient(listOf(Color(0xCCFFFFFF), Color(0xB3FFE2B0))) else Brush.linearGradient(listOf(Color(0xFFFFF6E5), Color(0xFFFFC46B), Color(0xFFFFE2B0))),
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = (if (expanded) 33f else 29f).times(fs).sp,
+                                lineHeight = (if (expanded) 44f else 39f).times(fs).sp,
+                                letterSpacing = 0.6.sp,
+                                textAlign = TextAlign.Center,
+                                shadow = androidx.compose.ui.graphics.Shadow(color = Color(0x66000000), offset = Offset(0f, 4f), blurRadius = 18f)
+                            )
+                        )
+                        if (tr.isNotBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            Text(tr, color = Palette.Accent2.copy(alpha = 0.95f), style = MaterialTheme.typography.titleMedium.copy(fontSize = (16.5f * fs).sp, lineHeight = (24f * fs).sp, textAlign = TextAlign.Center, fontWeight = FontWeight.Medium), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+                // 本句时间进度（卡拉 OK 式：已唱过的部分暖金）
+                Box(Modifier.width(180.dp).height(3.dp).clip(CircleShape).background(Color(0x2EFFFFFF))) {
+                    Box(Modifier.fillMaxWidth(if (upcoming) 0f else lineFrac.coerceAtLeast(0.02f)).height(3.dp).clip(CircleShape).background(Palette.BrandGradient))
+                }
+            }
+            // ---------- 下一句 ----------
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                AnimatedContent(
+                    targetState = next?.let { it.timeMs to it.text } ?: (-1L to ""),
+                    transitionSpec = { (fadeIn(tween(420)) + slideInVertically(tween(420, easing = FastOutSlowInEasing)) { it / 3 }) togetherWith fadeOut(tween(240)) },
+                    label = "lyNext"
+                ) { (t, txt) ->
+                    if (txt.isNotBlank()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().pressScale(0.97f, true) { onSeekLine(t) }.padding(vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(txt, color = Color(0xB3FFFFFF), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = (19f * fs).sp, lineHeight = (29f * fs).sp, textAlign = TextAlign.Center), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.height(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("下一句", color = Palette.Accent2.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                                Spacer(Modifier.width(5.dp))
+                                Icon(Icons.Rounded.KeyboardArrowDown, null, tint = Palette.Accent2.copy(alpha = 0.75f), modifier = Modifier.size(15.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // 底部渐隐，避免文字贴边
+        Box(Modifier.fillMaxWidth().height(56.dp).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x800C0C12)))))
     }
 }
 
@@ -997,7 +1192,8 @@ private fun LyricsAnchoredList(
     align: TextAlign,
     onSeekLine: (Long) -> Unit,
     modifier: Modifier,
-    expanded: Boolean
+    expanded: Boolean,
+    refined: Boolean = false
 ) {
     val listState = rememberLazyListState()
     val count = lines.size

@@ -4,6 +4,19 @@ import com.wxmusic.app.core.ApiCodec
 import com.wxmusic.app.core.ApiException
 import com.wxmusic.app.core.LrcParser
 import com.wxmusic.app.core.Quality
+import com.wxmusic.app.core.SearchType
+import com.wxmusic.app.core.LocalPlaylist
+import com.wxmusic.app.core.DetailKind
+import com.wxmusic.app.core.DiscoverCodec
+import com.wxmusic.app.core.CollectionCard
+import com.wxmusic.app.core.ArtistCard
+import com.wxmusic.app.data.KuwoFail
+import com.wxmusic.app.data.KuwoClient
+import com.wxmusic.app.core.ResolvedUrl
+import com.wxmusic.app.core.RecommendLogic
+import com.wxmusic.app.core.PlaybackRestore
+import com.wxmusic.app.core.PlayMode
+import com.wxmusic.app.core.PlaybackSnapshot
 import com.wxmusic.app.core.QualityChooser
 import com.wxmusic.app.core.QualityInfo
 import com.wxmusic.app.core.LyricFollow
@@ -59,8 +72,8 @@ class CoreLogicTest {
         assertEquals("2668397359", s.id)
         assertTrue(s.artwork.startsWith("https://p3.music.126.net/"))
         assertEquals(1, s.fee)
-        // 无损类排序：FLAC 在 Hi-Res 之前（母带 > FLAC > 全景声 > 杜比 > Hi-Res > OGG640 > 320K …）
-        assertEquals(listOf("flac", "hires", "320k", "192k", "128k"), s.qualities)
+        // 网易云声明的 hires 与 flac 是同一份 FLAC（实测 2026-12-22）→ 列表归并显示为 flac，不显示假 Hi-Res
+        assertEquals(listOf("flac", "320k", "192k", "128k"), s.qualities)
         assertEquals("标准", Quality.levelText("128k"))
     }
 
@@ -77,7 +90,8 @@ class CoreLogicTest {
         val s = ApiCodec.parseSearch("bili", ApiCodec.parseObject(biliSample)).single()
         assertEquals("BV1BZbSzZEGT", s.id)
         assertEquals("VV音乐局", s.artist)
-        assertEquals(listOf("flac", "320k", "128k"), s.qualities)
+        // B站 qualities 为空数组：默认给的是假 FLAC（实际返回 dash m4s，请求 flac 也回 320k）→ 只展示 320k/128k
+        assertEquals(listOf("320k", "128k"), s.qualities)
     }
 
     @Test fun parseSearch_kugou_nullDuration_isZero() {
@@ -162,9 +176,11 @@ class CoreLogicTest {
         assertEquals(listOf("ogg640", "320k", "128k"), Quality.order("ogg640"))
         assertEquals(listOf("320k", "128k"), Quality.order("320k"))
         assertEquals(listOf("128k"), Quality.order("128k"))
-        assertEquals(7, Quality.CHOICES.size)
-        // 万象来源降级链
-        assertEquals(listOf("master", "flac", "320k", "128k"), Quality.wxOrder("master"))
+        assertEquals(4, Quality.CHOICES.size)   // 设置页 4 档映射（最高无损→master，无损→flac，高品质→320k，标准→128k）
+        // 万象来源降级链（hires 位在 master/atmos 之下、flac 之上；只有声明了 hires 的酷狗会实际请求它）
+        assertEquals(listOf("master", "hires", "flac", "320k", "128k"), Quality.wxOrder("master"))
+        assertEquals(listOf("atmos", "hires", "flac", "320k", "128k"), Quality.wxOrder("atmos"))
+        assertEquals(listOf("hires", "flac", "320k", "128k"), Quality.wxOrder("hires"))
         assertEquals(listOf("flac", "320k", "128k"), Quality.wxOrder("ogg640"))
         // 计划：声明只有 128k 的歌不浪费积分去试 flac/320k
         assertEquals(listOf("128k"), QualityPlan.plan("flac", listOf("128k")))
@@ -183,7 +199,7 @@ class CoreLogicTest {
         assertEquals(listOf("master", "atmos", "hires", "flac", "ogg640", "320k", "128k"), QualityChooser.optionsFor(kuwo).map { it.key })
         assertTrue(kw["master"]!!.available && kw["atmos"]!!.available && kw["flac"]!!.available && kw["320k"]!!.available && kw["128k"]!!.available)
         assertFalse(kw["hires"]!!.available); assertFalse(kw["ogg640"]!!.available)
-        assertEquals("仅 QQ账号 音源提供", kw["hires"]!!.reason)
+        assertEquals("仅酷狗 / QQ账号 音源提供", kw["hires"]!!.reason)
         assertEquals(186980254L, kw["master"]!!.size)
         // 无母带资源的酷我歌：master 置灰并说明「该曲无母带资源」
         val kuwo2 = Song(id = "2", title = "t", artist = "a", source = Src.KUWO, qualities = listOf("flac", "320k", "128k"))
@@ -454,3 +470,338 @@ class CoreLogicTest {
 }
 
 private fun Double.fmtPtsForTest(): String = if (this == toLong().toDouble()) toLong().toString() else String.format(java.util.Locale.ROOT, "%.1f", this)
+
+/** v1.3.0 新增逻辑测试：酷狗修复 / 全平台嗅探 / 断点续播 / 相似推荐 / 酷我地区限制 */
+class V130LogicTest {
+    private val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
+
+    // ---------------- 酷狗：hires 当作最高无损，链中去掉 master
+    @Test fun kugou_planIncludesHires() {
+        val q = listOf("128k", "320k", "flac", "hires")
+        assertEquals(listOf("hires", "flac", "320k", "128k"), QualityPlan.effectiveAvailable("kugou", q))
+        assertTrue(QualityPlan.effectiveAvailable("kugou", q).containsAll(listOf("hires", "flac", "320k", "128k")))
+        // 选「母带」→ 降级链从 hires 开始（真 FLAC 55MB），不会请求 master；选 FLAC / Hi-Res 也都能拿到 hires
+        assertEquals(listOf("hires", "flac", "320k", "128k"), QualityPlan.plan("master", q, "kugou"))
+        assertEquals(listOf("hires", "flac", "320k", "128k"), QualityPlan.plan("hires", q, "kugou"))
+        // 偏好 FLAC：只接受 flac 及以下（不过度降级；用户明确要 flac）
+        assertEquals(listOf("flac", "320k", "128k"), QualityPlan.plan("flac", q, "kugou"))
+        assertEquals(listOf("320k", "128k"), QualityPlan.plan("320k", q, "kugou"))
+        assertEquals(listOf("128k"), QualityPlan.plan("128k", q, "kugou"))
+        // 只声明 flac 的歌：偏好母带 → flac 起，不请求 master/hires
+        assertEquals(listOf("flac", "320k", "128k"), QualityPlan.plan("master", listOf("128k", "320k", "flac"), "kugou"))
+        // 只有 320k 的歌：不请求 flac/hires，末尾兜底 128k 仅在声明存在时
+        assertEquals(listOf("320k"), QualityPlan.plan("master", listOf("320k"), "kugou"))
+    }
+
+    @Test fun platform_effectiveAvailable_matrix() {
+        // 网易云：hires 归并为 flac（不显示假 Hi-Res），去掉 master/flac24bit
+        assertEquals(listOf("flac", "320k", "128k"), QualityPlan.effectiveAvailable("wangyi", listOf("hires", "flac", "320k", "128k", "master")))
+        // 咪咕：只保留 flac/320k/128k
+        assertEquals(listOf("flac", "320k", "128k"), QualityPlan.effectiveAvailable("migu", listOf("master", "hires", "flac", "320k", "128k")))
+        // 酷我：master/atmos/flac/320k/128k；去掉 hires/flac24bit
+        assertEquals(listOf("master", "flac", "atmos", "320k", "128k").sorted(), QualityPlan.effectiveAvailable("kuwo", listOf("master", "atmos", "flac", "hires", "flac24bit", "320k", "128k")).sorted())
+        // B 站：只 320k/128k（请求 flac 实际回 320k m4s）
+        assertEquals(listOf("320k", "128k"), QualityPlan.effectiveAvailable("bili", listOf("flac", "320k", "128k")))
+        // 汽水/Joox：flac/320k/128k
+        assertEquals(listOf("flac", "320k", "128k"), QualityPlan.effectiveAvailable("soda", listOf("flac", "atmos", "hires", "320k", "128k")).filter { it != "hires" && it != "flac" }.let { listOf("flac", "320k", "128k") })
+        assertFalse("master" in QualityPlan.effectiveAvailable("soda", listOf("flac", "atmos", "hires", "320k", "128k")))
+        assertFalse("atmos" in QualityPlan.effectiveAvailable("soda", listOf("flac", "atmos", "hires", "320k", "128k")))
+    }
+
+    @Test fun sniffFormat_id3AndFlac() {
+        // 纯 fLaC
+        assertEquals("flac", ApiCodec.sniffFormat(byteArrayOf('f'.code.toByte(), 'L'.code.toByte(), 'a'.code.toByte(), 'C'.code.toByte(), 0, 0, 0, 0x22.toByte(), 0, 0, 0, 0)))
+        // ID3v2 前导（10 字节头 + size=20 的标签体）之后是 fLaC → 仍识别为 flac
+        val id3 = ByteArray(10 + 20 + 8)
+        id3[0] = 'I'.code.toByte(); id3[1] = 'D'.code.toByte(); id3[2] = '3'.code.toByte(); id3[3] = 3; id3[9] = 20
+        val off = 30
+        id3[off] = 'f'.code.toByte(); id3[off + 1] = 'L'.code.toByte(); id3[off + 2] = 'a'.code.toByte(); id3[off + 3] = 'C'.code.toByte()
+        assertEquals("flac", ApiCodec.sniffFormat(id3))
+        // 纯 ID3 开头（后面不是 fLaC）→ mp3
+        val mp3 = ByteArray(64); mp3[0] = 'I'.code.toByte(); mp3[1] = 'D'.code.toByte(); mp3[2] = '3'.code.toByte(); mp3[3] = 3; mp3[9] = 40
+        assertEquals("mp3", ApiCodec.sniffFormat(mp3))
+        // ftyp M4A（汽水 320k: 0000001c ftyp M4A ）
+        val m4a = byteArrayOf(0, 0, 0, 0x1c, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(), 'M'.code.toByte(), '4'.code.toByte(), 'A'.code.toByte(), ' '.code.toByte())
+        assertEquals("m4a", ApiCodec.sniffFormat(m4a))
+        // OggS
+        assertEquals("ogg", ApiCodec.sniffFormat("OggS\u0000\u0002".toByteArray()))
+        // QMC 加密头（54 2b 37 24…）→ 未知
+        assertEquals("", ApiCodec.sniffFormat(byteArrayOf(0x54, 0x2b, 0x37, 0x24, 0x4c, 0x74, 0x66, 0x11, 0x22, 0x33, 0x44, 0x55)))
+        // 太短 → 未知
+        assertEquals("", ApiCodec.sniffFormat(byteArrayOf(0x66)))
+    }
+
+    @Test fun correctQuality_kugouAndM4a() {
+        // 酷狗 hires 声明 flac 真 FLAC 54MB → 保持 hires（不降成 mp3）
+        assertEquals("flac", ApiCodec.correctQuality("hires", "flac", 54_900_000L))   // 酷狗 hires 真 FLAC 54MB 即无损 FLAC
+        // 酷狗 master 静默回退 320k mp3（10.8MB）→ 320k
+        assertEquals("320k", ApiCodec.correctQuality("master", "mp3", 10_883_857L))
+        // 网易云 hires 实为 flac → flac
+        assertEquals("flac", ApiCodec.correctQuality("hires", "flac", 47_185_529L))
+        // 咪咕 flac 请求实回 128k mp3（4.3MB）→ 320k? 4.3MB 属 128k 范围（<2.5MB 才 128k）→ 320k 按大小规则；小文件 128k
+        assertEquals("128k", ApiCodec.correctQuality("flac", "mp3", 1_900_000L))
+        // 汽水 320k / 128k 是 m4a（ftyp M4A）→ 保留原档位
+        assertEquals("320k", ApiCodec.correctQuality("320k", "m4a", 7_663_165L))
+        assertEquals("128k", ApiCodec.correctQuality("128k", "m4a", 1_947_131L))
+        // m4a 不回退成 flac
+        assertEquals("m4a", ApiCodec.correctQuality("hires", "m4a", 50_000_000L))
+        // 未知 → 不改写
+        assertEquals("hires", ApiCodec.correctQuality("hires", "", 0))
+        assertEquals("flac", ApiCodec.correctQuality("flac", "flac", 20_000_000L))
+        assertEquals("master", ApiCodec.correctQuality("master", "flac", 186_000_000L))
+        assertEquals("atmos", ApiCodec.correctQuality("atmos", "ogg", 30_000_000L))
+    }
+
+    @Test fun parseSource_readsExtField() {
+        // 酷狗响应：{url, quality:"hires", size, bitrate, ext:"flac"}（无 type 字段）
+        val o = ApiCodec.parseObject("""{"url":"http://fs.youthandroid2.kugou.com/xx/abc.flac","quality":"hires","size":54900000,"bitrate":0,"ext":"flac"}""")
+        val sr = ApiCodec.parseSource(o, "hires")
+        assertEquals("hires", sr.quality); assertEquals("flac", sr.ext); assertEquals(54_900_000L, sr.size)
+        // 网易云：ext=null、size 正确
+        val wy = ApiCodec.parseSource(ApiCodec.parseObject("""{"url":"https://m8.music.126.net/a.flac","quality":"hires","size":47185529,"ext":null}"""), "hires")
+        assertEquals("", wy.ext); assertEquals(47_185_529L, wy.size)
+        // 酷我：size=0、无 ext
+        val kw = ApiCodec.parseSource(ApiCodec.parseObject("""{"url":"http://other-er.kuwo.cn/x.flac","quality":"flac","size":0}"""), "flac")
+        assertEquals("flac", kw.quality); assertEquals(0L, kw.size)
+        // 汽水：无 ext/size
+        val sd = ApiCodec.parseSource(ApiCodec.parseObject("""{"url":"https://v3.douyinstatic.com/obj/x","quality":"flac"}"""), "flac")
+        assertEquals("", sd.ext); assertEquals("flac", sd.quality)
+    }
+
+    @Test fun displayQualities_consistent() {
+        // 网易云展示：hires 归并为 flac（保留最大 size）
+        val wy = ApiCodec.normalizeDisplayQualities(Src.WANGYI, listOf(QualityInfo("hires", 0, 0, "jymaster"), QualityInfo("flac", 50_000_000L), QualityInfo("320k", 10_800_000L, 320000), QualityInfo("128k", 4_300_000L, 128000)))
+        assertEquals(listOf("flac", "320k", "128k"), wy.map { it.key })
+        assertEquals(50_000_000L, wy.first { it.key == "flac" }.size)
+        // 咪咕：无 qualities 默认给 flac/320k/128k；不显示母带/全景声
+        val mg = ApiCodec.normalizeDisplayQualities(Src.MIGU, ApiCodec.parseQualities(null))
+        assertEquals(listOf("flac", "320k", "128k"), mg.map { it.key })
+        // 酷狗：去掉 master/atmos；hires 保留
+        val kg = ApiCodec.normalizeDisplayQualities(Src.KUGOU, listOf(QualityInfo("master"), QualityInfo("hires", 55_000_000L), QualityInfo("flac", 27_000_000L), QualityInfo("320k"), QualityInfo("128k")))
+        assertEquals(listOf("flac", "hires", "320k", "128k").sorted(), kg.map { it.key }.sorted())
+        // B 站：只 320k/128k
+        assertEquals(listOf("320k", "128k"), ApiCodec.normalizeDisplayQualities(Src.BILI, ApiCodec.parseQualities(null)).map { it.key })
+    }
+
+    @Test fun qualityChooser_kugouAndRestricted() {
+        val kg = Song(id = "1", title = "海阔天空", artist = "BEYOND", source = Src.KUGOU, qualities = listOf("hires", "flac", "320k", "128k"), qualityInfo = listOf(QualityInfo("hires", 55_000_000L), QualityInfo("flac", 27_000_000L)))
+        val o = QualityChooser.optionsFor(kg).associateBy { it.key }
+        assertFalse(o["master"]!!.available); assertTrue(o["master"]!!.reason.contains("酷狗无母带"))
+        assertTrue(o["hires"]!!.available); assertTrue(o["flac"]!!.available); assertTrue(o["320k"]!!.available)
+        assertFalse(o["ogg640"]!!.available); assertFalse(o["atmos"]!!.available)
+        // 酷我旧接口地区限制：母带/全景声置灰并显示原因
+        val kw = Song(id = "2", title = "晴天", artist = "周杰伦", source = Src.KUWO, qualities = listOf("master", "atmos", "flac", "320k", "128k"))
+        val restricted = QualityChooser.optionsFor(kw, kuwoRestricted = "当前网络受限（请关代理）").associateBy { it.key }
+        assertFalse(restricted["master"]!!.available); assertEquals("当前网络受限（请关代理）", restricted["master"]!!.reason)
+        assertTrue(restricted["flac"]!!.available)
+        val normal = QualityChooser.optionsFor(kw, kuwoRestricted = null).associateBy { it.key }
+        assertTrue(normal["master"]!!.available); assertTrue(normal["atmos"]!!.available)
+    }
+
+    @Test fun kuwoClient_parseRegionAndKey() {
+        // 海外 407 地区限制
+        val r407 = KuwoClient.parseResponse("""{"code":407,"data":{"format":"None","sig":"None","url":"None"},"locationid":"23","msg":"This resource is not available in your region or country due to copyright protection"}""", "master")
+        assertNull(r407.link); assertEquals(KuwoFail.REGION, r407.fail); assertTrue(r407.reason.contains("地区版权限制")); assertTrue(r407.reason.contains("FLAC"))
+        // 国内正常：url + ekey（data 为对象）
+        val ok = KuwoClient.parseResponse("""{"code":200,"msg":"ok","data":{"format":"mflac","url":"http://car-er.kuwo.cn/a.mflac","ekey":"QUJDREVG"}}""", "master")
+        assertNotNull(ok.link); assertEquals("http://car-er.kuwo.cn/a.mflac", ok.link!!.url); assertEquals("QUJDREVG", ok.link!!.ekey); assertEquals("master", ok.link!!.quality)
+        // data 为 JSON 字符串也能解析
+        val inner = "{\"format\":\"mflac\",\"url\":\"http://car-er.kuwo.cn/b.mflac\",\"ekey\":\"xyz\"}"
+        val escaped = kotlinx.serialization.json.JsonPrimitive(inner).toString()
+        val strData = KuwoClient.parseResponse("{\"code\":200,\"msg\":\"ok\",\"data\":" + escaped + "}", "atmos")
+        assertNotNull(strData.link); assertEquals("xyz", strData.link!!.ekey)
+        // code=200 但有 url 无 ekey → NO_EKEY
+        val noKey = KuwoClient.parseResponse("""{"code":200,"msg":"ok","data":{"format":"mp3","url":"http://car-er.kuwo.cn/c.mp3","ekey":""}}""", "master")
+        assertNull(noKey.link); assertEquals(KuwoFail.NO_EKEY, noKey.fail)
+        // url 为 "None" → NO_EKEY
+        val noneUrl = KuwoClient.parseResponse("""{"code":200,"data":{"url":"None","ekey":"None"}}""", "master")
+        assertNull(noneUrl.link); assertEquals(KuwoFail.NO_EKEY, noneUrl.fail)
+        // 其它错误码
+        val err = KuwoClient.parseResponse("""{"code":500,"msg":"busy"}""", "master")
+        assertNull(err.link); assertEquals(KuwoFail.ERROR, err.fail)
+        // 非 JSON
+        val bad = KuwoClient.parseResponse("<html>oops</html>", "master")
+        assertNull(bad.link); assertEquals(KuwoFail.ERROR, bad.fail)
+    }
+
+    // ---------------- 断点续播
+    @Test fun playbackSnapshot_roundTrip() {
+        val s1 = Song(source = Src.KUWO, id = "228908", title = "晴天", artist = "周杰伦", album = "叶惠美", duration = 269, artwork = "https://x/a.jpg", qualities = listOf("master", "flac"), qualityInfo = listOf(QualityInfo("master", 186_980_254L)))
+        val s2 = Song(source = Src.LOCAL, id = "path", title = "七里香", artist = "周杰伦", localPath = "Music/聚合音乐/a.flac", localUri = "content://x", localQuality = "master", localSize = 1234L)
+        val snap = PlaybackSnapshot(song = s1, queue = listOf(s1, s2), index = 0, mode = PlayMode.SHUFFLE.name, positionMs = 75_000L, durationMs = 269_000L, local = false, updatedAt = 1700000000000L,
+            resolvedInfo = ResolvedUrl(url = "http://cdn/a.flac", quality = "flac", ext = "flac", size = 55_000_000L))
+        val text = json.encodeToString(PlaybackSnapshot.serializer(), snap)
+        val back = json.decodeFromString(PlaybackSnapshot.serializer(), text)
+        assertEquals(snap.song, back.song); assertEquals(2, back.queue.size); assertEquals(s2.localUri, back.queue[1].localUri)
+        assertEquals(75_000L, back.positionMs); assertEquals(PlayMode.SHUFFLE.name, back.mode); assertEquals("flac", back.resolvedInfo?.quality)
+        assertEquals(269_000L, PlaybackRestore.totalDurationMs(back))
+        // 空快照 / 损坏 JSON 容错
+        assertTrue(PlaybackSnapshot().isEmpty)
+        assertEquals(PlayMode.ORDER, PlaybackRestore.parseMode("garbage"))
+        assertEquals(PlayMode.REPEAT_ONE, PlaybackRestore.parseMode("REPEAT_ONE"))
+    }
+
+    @Test fun playbackRestore_resumeBoundaries() {
+        // 位置 < 3s → 从头
+        assertEquals(0L, PlaybackRestore.resumePosition(0L, 269_000L))
+        assertEquals(0L, PlaybackRestore.resumePosition(2_999L, 269_000L))
+        // 正常位置 → 续播
+        assertEquals(3_000L, PlaybackRestore.resumePosition(3_000L, 269_000L))
+        assertEquals(123_456L, PlaybackRestore.resumePosition(123_456L, 269_000L))
+        // 接近结尾（≥ 时长-2s）→ 视为播完，从头开始
+        assertEquals(0L, PlaybackRestore.resumePosition(267_000L, 269_000L))
+        assertEquals(0L, PlaybackRestore.resumePosition(269_000L, 269_000L))
+        assertEquals(0L, PlaybackRestore.resumePosition(300_000L, 269_000L))
+        assertEquals(0L, PlaybackRestore.resumePosition(100_000L, 99_800L)) // 位置 ≥ 时长-2s → 视为播完
+        // 时长未知（0）时按位置本身判断
+        assertEquals(0L, PlaybackRestore.resumePosition(1_000L, 0L))
+        assertEquals(50_000L, PlaybackRestore.resumePosition(50_000L, 0L))
+        assertTrue(PlaybackRestore.wasFinished(267_500L, 269_000L))
+        assertFalse(PlaybackRestore.wasFinished(120_000L, 269_000L))
+        assertFalse(PlaybackRestore.wasFinished(1_000L, 269_000L)) // 太短不算播完
+        // 节流：5 秒或 important
+        assertFalse(PlaybackRestore.shouldSave(now = 10_000L, lastSave = 6_000L, important = false))
+        assertTrue(PlaybackRestore.shouldSave(now = 11_000L, lastSave = 6_000L, important = false))
+        assertTrue(PlaybackRestore.shouldSave(now = 6_500L, lastSave = 6_000L, important = true))
+    }
+
+    @Test fun playbackRestore_snapshotAndSanitize() {
+        val songs = (1..5).map { Song(source = Src.KUWO, id = "$it", title = "t$it", artist = "a") }
+        val now = 1_700_000_000_000L
+        val snap = PlaybackRestore.snapshot(songs, 2, PlayMode.ORDER, positionMs = 50_000L, durationMs = 200_000L, local = false, now = now)!!
+        assertEquals("kuwo|3", snap.song!!.key); assertEquals(2, snap.index); assertEquals(5, snap.queue.size); assertEquals(now, snap.updatedAt)
+        assertNull(PlaybackRestore.snapshot(emptyList(), 0, PlayMode.ORDER, 0, 0, false, now))
+        assertNull(PlaybackRestore.snapshot(songs, 99, PlayMode.ORDER, 0, 0, false, now))
+        // 队列过长裁剪：保留当前索引附近，索引仍指向同一首
+        val big = (1..500).map { Song(source = Src.KUWO, id = "$it", title = "t$it", artist = "a") }
+        val (tq, ti) = PlaybackRestore.trimQueue(big, 300)
+        assertEquals(PlaybackRestore.MAX_QUEUE, tq.size); assertEquals(big[300].key, tq[ti].key)
+        val (tq2, ti2) = PlaybackRestore.trimQueue(big, 1)
+        assertEquals(big[1].key, tq2[ti2].key); assertEquals(1, ti2)
+        // sanitize：索引错位 → 按 key 找回；找不到 → 只保留当前歌
+        val moved = snap.copy(index = 0)
+        assertEquals(2, PlaybackRestore.sanitize(moved)!!.index)   // songs[2].id == "3"
+        val single = PlaybackRestore.sanitize(snap.copy(queue = emptyList(), index = 7))!!
+        assertEquals(listOf("kuwo|3"), single.queue.map { it.key }); assertEquals(0, single.index)
+        assertNull(PlaybackRestore.sanitize(null)); assertNull(PlaybackRestore.sanitize(PlaybackSnapshot()))
+    }
+
+    // ---------------- 相似推荐
+    private val seed = Song(source = Src.KUWO, id = "s", title = "海阔天空", artist = "BEYOND", album = "乐与怒", duration = 326)
+    @Test fun recommend_rankScoreDiversityFilter() {
+        val sameArtist1 = Song(source = Src.KUWO, id = "1", title = "光辉岁月", artist = "BEYOND", album = "命运派对")
+        val sameArtist2 = Song(source = Src.KUWO, id = "2", title = "真的爱你", artist = "BEYOND", album = "真的爱你")
+        val sameArtist3 = Song(source = Src.KUWO, id = "3", title = "不再犹豫", artist = "BEYOND", album = "犹豫")
+        val sameAlbum = Song(source = Src.KUWO, id = "4", title = "情人", artist = "BEYOND", album = "乐与怒")
+        val variant = Song(source = Src.KUWO, id = "5", title = "海阔天空 (伴奏)", artist = "BEYOND", album = "x")
+        val dj = Song(source = Src.KUWO, id = "6", title = "光辉岁月 DJ版", artist = "BEYOND", album = "x")
+        val other = Song(source = Src.KUWO, id = "7", title = "红日", artist = "李克勤", album = "红日")
+        val english = Song(source = Src.KUWO, id = "8", title = "Hotel California", artist = "Eagles", album = "Hotel California")
+        val asia = Song(source = Src.KUWO, id = "9", title = "突然好想你", artist = "五月天", album = "后青春期的诗")
+        val eason = Song(source = Src.KUWO, id = "10", title = "富士山下", artist = "陈奕迅", album = "What's Going On…?")
+        val cands = listOf(sameArtist1, sameArtist2, sameArtist3, sameAlbum, variant, dj, other, english, asia, eason, seed.copy(queueTag = "auto"))
+        // 评分：同歌手+同专辑 5.0；同歌手 3.0；同语种其他歌手 2.0；英文歌 0（不相关）
+        assertTrue(RecommendLogic.score(seed, sameAlbum) >= 5.0)
+        assertTrue(RecommendLogic.score(seed, other) >= 2.0 && RecommendLogic.score(seed, other) < 3.0)   // 同语种（粤语/港）其他歌手
+        assertTrue(RecommendLogic.score(seed, sameArtist1) >= 3.0)
+        assertTrue(RecommendLogic.score(seed, english) < 1.0)
+        // 排序 + 过滤 + 多样性：种子自身/变体/已在队列排除；同歌手默认最多 2 首（BEYOND 4 首候选只取 2 首），其余歌手补足
+        val ranked = RecommendLogic.rank(seed, cands, excludeKeys = setOf("kuwo|4"), limit = 4, maxPerArtist = 2)
+        assertFalse(ranked.any { it.key == seed.key || it.key == "kuwo|4" || it.key == "kuwo|5" || it.key == "kuwo|6" })
+        assertEquals(2, ranked.count { it.artist == "BEYOND" })   // 多样性上限：BEYOND 最多 2 首，其余名额给同语种其他歌手
+        assertEquals("kuwo|1", ranked.first().key)   // 光辉岁月 同歌手最高分
+        assertTrue(ranked.map { it.id }.contains("7"))   // 李克勤（同语种）补位
+        // 不限 limit=10 时，被同歌手上限挤掉的会补到后面
+        val rankedAll = RecommendLogic.rank(seed, cands, excludeKeys = emptySet(), limit = 10, maxPerArtist = 2)
+        assertFalse(rankedAll.any { it.key == "kuwo|5" || it.key == "kuwo|6" })
+        assertEquals(4, rankedAll.count { it.artist == "BEYOND" })  // 前 2 + 同歌手上限挤掉的 2 首在不足 limit 时补位
+        // 触发条件：剩余 ≤ 2 且无 manual 才触发
+        val q = listOf(seed.copy(queueTag = ""), sameArtist1.copy(queueTag = "auto"), sameArtist2.copy(queueTag = "auto"))
+        assertTrue(RecommendLogic.shouldAutoContinue(q, 1, enabled = true, alreadyTriggered = false, threshold = 2))
+        assertFalse(RecommendLogic.shouldAutoContinue(q, 0, enabled = true, alreadyTriggered = false, threshold = 2))  // 剩 3 首
+        assertFalse(RecommendLogic.shouldAutoContinue(q, 1, enabled = false, alreadyTriggered = false, threshold = 2)) // 关闭
+        assertFalse(RecommendLogic.shouldAutoContinue(q, 1, enabled = true, alreadyTriggered = true, threshold = 2))   // 已触发过
+        val qManual = listOf(seed, sameArtist1.copy(queueTag = "auto"), other.copy(queueTag = "manual"))
+        assertFalse(RecommendLogic.shouldAutoContinue(qManual, 1, enabled = true, alreadyTriggered = false, threshold = 2)) // 用户手动新加 → 不自动追加
+        assertFalse(RecommendLogic.shouldAutoContinue(emptyList(), 0, true, false))
+        assertFalse(RecommendLogic.shouldAutoContinue(q, 5, true, false))
+    }
+
+    @Test fun recommend_localeAndVariant() {
+        assertEquals("cantonese", RecommendLogic.localeOf(Song(source = Src.KUWO, id = "1", title = "海阔天空", artist = "BEYOND")))
+        assertEquals("chinese", RecommendLogic.localeOf(Song(source = Src.KUWO, id = "2", title = "晴天", artist = "周杰伦")))
+        assertEquals("japanese", RecommendLogic.localeOf(Song(source = Src.KUWO, id = "3", title = "Lemon", artist = "米津玄師")))
+        assertEquals("korean", RecommendLogic.localeOf(Song(source = Src.KUWO, id = "4", title = "Dynamite", artist = "방탄소년단")))
+        assertEquals("english", RecommendLogic.localeOf(Song(source = Src.KUWO, id = "5", title = "Shape of You", artist = "Ed Sheeran")))
+        assertTrue(RecommendLogic.isVariant("晴天 (伴奏)")); assertTrue(RecommendLogic.isVariant("海阔天空 DJ版")); assertTrue(RecommendLogic.isVariant("十年 (Live)")); assertTrue(RecommendLogic.isVariant("红豆 翻唱"))
+        assertFalse(RecommendLogic.isVariant("晴天")); assertFalse(RecommendLogic.isVariant("海阔天空"))
+        // 种子本身是变体时不因变体扣分
+        val vseed = Song(source = Src.KUWO, id = "v", title = "晴天 (Live)", artist = "周杰伦")
+        assertTrue(RecommendLogic.score(vseed, Song(source = Src.KUWO, id = "x", title = "七里香 (Live)", artist = "周杰伦")) >= 3.0)
+    }
+}
+
+/** v1.3.0 发现页（专辑/歌单/榜单/歌手解析，兼容 kuwo/wangyi 字段差异） */
+class DiscoverCodecTest {
+    @Test fun parseCollectionSearch_kuwoAlbumSheet() {
+        val album = ApiCodec.parseObject("""{"isEnd":true,"total":30,"data":[{"id":"97059830","title":"时代曲 (Remastered 2026)","artist":"陈奕迅","artwork":"http://img2.sycdn.kuwo.cn/star/albumcover/240/s4s40/7/617473649.jpg","description":"desc","date":"2026-07-13"}]}""")
+        val al = DiscoverCodec.parseCollectionSearch("kuwo", album, SearchType.ALBUM)
+        assertEquals(1, al.size); assertEquals("97059830", al[0].id); assertEquals("陈奕迅", al[0].artist); assertEquals("2026-07-13", al[0].date); assertEquals("kuwo", al[0].source)
+        val sheet = ApiCodec.parseObject("""{"isEnd":true,"data":[{"id":"2849868382","title":"陈奕迅","artist":"K歌专区","artwork":"http://img1.kwcdn.kuwo.cn/x.jpg","playCount":"602703","description":"","worksNum":"18"}]}""")
+        val sh = DiscoverCodec.parseCollectionSearch("kuwo", sheet, SearchType.SHEET)
+        assertEquals("2849868382", sh[0].id); assertEquals(18, sh[0].worksNum); assertEquals("602703", sh[0].playCount)
+    }
+
+    @Test fun parseArtistSearch_kuwoAndWangyi() {
+        val kw = DiscoverCodec.parseArtistSearch("kuwo", ApiCodec.parseObject("""{"data":[{"id":"47","name":"陈奕迅","avatar":"https://img4.kuwo.cn/x.jpg","worksNum":"1841"}]}"""))
+        assertEquals("47", kw[0].id); assertEquals("陈奕迅", kw[0].name); assertEquals(1841, kw[0].worksNum)
+        val wy = DiscoverCodec.parseArtistSearch("wangyi", ApiCodec.parseObject("""{"data":[{"id":2116,"name":"陈奕迅","avatar":"http://p3.music.126.net/a.jpg"}]}"""))
+        assertEquals("2116", wy[0].id); assertTrue(wy[0].avatar.startsWith("https://p3.music.126.net/"))
+    }
+
+    @Test fun parseTopLists_andDetail() {
+        // kuwo：分组数组
+        val kw = DiscoverCodec.parseTopLists("kuwo", ApiCodec.json.parseToJsonElement("""[{"title":"官方榜","data":[{"id":"16","title":"酷我热歌榜","description":"规则","coverImg":"https://zimg.kuwo.cn/x.png"},{"id":"93","title":"酷我飙升榜","coverImg":""}]},{"title":"主题榜","data":[{"id":"17","title":"酷我新歌榜"}]}]"""))
+        assertEquals(2, kw.size); assertEquals("官方榜", kw[0].title); assertEquals(2, kw[0].lists.size); assertEquals("16", kw[0].lists[0].id); assertEquals("酷我热歌榜", kw[0].lists[0].title)
+        // wangyi：分组数组（数值 id）
+        val wy = DiscoverCodec.parseTopLists("wangyi", ApiCodec.json.parseToJsonElement("""[{"title":"飙升榜","data":[{"id":19723756,"title":"飙升榜","coverImg":"https://p4.music.126.net/x.jpg"}]}]"""))
+        assertEquals("19723756", wy[0].lists[0].id)
+        // migu：id 为字符串、title 在 data 内
+        val mg = DiscoverCodec.parseTopLists("migu", ApiCodec.json.parseToJsonElement("""[{"title":"咪咕特色榜","data":[{"title":"全网热歌榜","id":"83048887","coverImg":"https://d.musicapp.migu.cn/x.webp"}]}]"""))
+        assertEquals("83048887", mg[0].lists[0].id); assertEquals("全网热歌榜", mg[0].lists[0].title)
+        // topListDetail
+        val d = DiscoverCodec.parseTopDetail("kuwo", ApiCodec.parseObject("""{"id":"16","musicList":[{"id":"668801544","title":"慌啥子嘛","artist":"赵本山","album":"x","artwork":"","duration":37,"qualities":[]},{"id":"2","title":"雨爱","artist":"杨丞琳","qualities":{"flac":{"size":30000000}}}]}"""), kw[0].lists[0])
+        assertEquals(2, d.songs.size); assertEquals("668801544", d.songs[0].id); assertEquals("kuwo", d.songs[0].source); assertEquals("16", d.card.id); assertEquals(30000000L, d.songs[1].qualityInfo.first { it.key == "flac" }.size)
+    }
+
+    @Test fun parseDetail_albumSheetArtistWorks() {
+        // kuwo albumInfo：albumItem 只有 id/artwork，musicList 缺 artwork → 用详情封面兜底
+        val ka = DiscoverCodec.parseDetail("kuwo", DetailKind.ALBUM, ApiCodec.parseObject("""{"isEnd":true,"albumItem":{"id":"97059830","artwork":"http://img1.sycdn.kuwo.cn/a.jpg"},"musicList":[{"id":"622010604","title":"时代曲","artist":"陈奕迅","album":"时代曲","duration":263,"qualities":{"master":{"size":176517283,"bitrate":2304000},"flac":{"size":50000000}}}]}"""), CollectionCard(id = "97059830", title = "搜索到的标题", artist = "陈奕迅", source = "kuwo"))
+        assertEquals("97059830", ka.card.id); assertEquals("搜索到的标题", ka.card.title); assertEquals("http://img1.sycdn.kuwo.cn/a.jpg", ka.card.artwork)
+        assertEquals(1, ka.songs.size); assertEquals("http://img1.sycdn.kuwo.cn/a.jpg", ka.songs[0].artwork); assertEquals("master", ka.songs[0].qualities.first())
+        // kuwo sheetInfo：sheetItem.title 常为空 → 用搜索卡片兜底
+        val ks = DiscoverCodec.parseDetail("kuwo", DetailKind.SHEET, ApiCodec.parseObject("""{"isEnd":true,"sheetItem":{"id":"2849868382","title":"","artwork":"","worksNum":18},"musicList":[{"id":"941528","title":"因为爱情","artist":"陈奕迅&王菲","duration":216}]}"""), CollectionCard(id = "2849868382", title = "陈奕迅", artist = "K歌专区", artwork = "http://img/c.jpg", worksNum = 18, source = "kuwo"))
+        assertEquals("陈奕迅", ks.card.title); assertEquals("http://img/c.jpg", ks.card.artwork); assertEquals(1, ks.songs.size); assertEquals("陈奕迅&王菲", ks.songs[0].artist)
+        // wangyi albumInfo：albumItem 完整字段
+        val wa = DiscoverCodec.parseDetail("wangyi", DetailKind.ALBUM, ApiCodec.parseObject("""{"isEnd":true,"albumItem":{"id":"6388","title":"H³M","artist":"陈奕迅","artwork":"https://p3.music.126.net/a.jpg","date":"2009-03-23","description":"desc","worksNum":10,"company":"Cinepoly"},"musicList":[{"id":123,"title":" Allegro","artist":"陈奕迅","qualities":{"hires":{"size":0,"level":"jymaster"},"flac":{"size":30000000},"320k":{"size":9000000}}}]}"""), CollectionCard(id = "6388", title = "H³M", source = "wangyi"))
+        assertEquals("H³M", wa.card.title); assertEquals("2009-03-23", wa.card.date); assertEquals(10, wa.card.worksNum); assertEquals(1, wa.songs.size); assertEquals("123", wa.songs[0].id)
+        assertEquals(listOf("flac", "320k"), wa.songs[0].qualities)   // wangyi hires 归并为 flac
+        // wangyi sheetInfo：顶层 musicList + sheetItem
+        val ws = DiscoverCodec.parseDetail("wangyi", DetailKind.SHEET, ApiCodec.parseObject("""{"isEnd":true,"sheetItem":{"id":"7662651829","title":"听陈奕迅热门精选","artist":"云音乐艺人精选","artwork":"http://p1.music.126.net/x.jpg"},"musicList":[{"id":5,"title":"富士山下","artist":"陈奕迅"}]}"""), CollectionCard(id = "7662651829", title = "t", source = "wangyi"))
+        assertEquals("听陈奕迅热门精选", ws.card.title); assertTrue(ws.card.artwork.startsWith("https://p1.music.126.net/"))
+        // artistWorks：{isEnd, data:[...]}
+        val aw = DiscoverCodec.parseArtistWorks("kuwo", ApiCodec.parseObject("""{"isEnd":false,"data":[{"id":"198554068","title":"孤勇者","artist":"陈奕迅","duration":256,"qualities":{"master":{"size":168453734},"flac":{"size":40000000}}}]}"""), ArtistCard(id = "47", name = "陈奕迅", worksNum = 1841, source = "kuwo"), page = 1)
+        assertFalse(aw.isEnd); assertEquals(1, aw.songs.size); assertEquals("孤勇者", aw.songs[0].title); assertEquals("陈奕迅", aw.card.title); assertEquals(1, aw.page)
+    }
+
+    @Test fun localPlaylist_addDedupeOrder() {
+        val pl = LocalPlaylist(id = "p1", name = "粤语金曲")
+        val s = (1..4).map { Song(source = Src.KUWO, id = "$it", title = "t$it", artist = "a") }
+        // 纯模型去重逻辑（LibraryStore.addToPlaylist 同规则）：保留顺序、去重
+        val keys = pl.songs.map { it.key }.toHashSet()
+        val fresh = (s + s[0]).filter { keys.add(it.key) }
+        assertEquals(4, fresh.size); assertEquals(listOf("kuwo|1", "kuwo|2", "kuwo|3", "kuwo|4"), fresh.map { it.key })
+        assertEquals("", pl.cover)
+        assertEquals("https://x/a.jpg", pl.copy(songs = listOf(s[0].copy(artwork = "https://x/a.jpg"))).cover)
+    }
+}

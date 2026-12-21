@@ -98,6 +98,14 @@ object QqQuality {
         else -> FULL
     }
 
+    /** 仅明文档位探测链（Hi-Res → FLAC → 320K → 128K）：母带/全景声/OGG640 在 QQ 返回加密容器且无 ekey，实际解析用这条 */
+    fun plainChain(preferred: String): List<QqProbe> = when (preferred.lowercase()) {
+        K128 -> listOf(K128_P)
+        K320 -> listOf(K320_P, K128_P)
+        FLAC -> listOf(FLAC_P, K320_P, K128_P)
+        else -> listOf(HIRES_P, FLAC_P, K320_P, K128_P)
+    }
+
     fun label(key: String): String = when (key.lowercase()) {
         MASTER -> "臻品母带"
         ATMOS -> "全景声"

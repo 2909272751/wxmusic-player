@@ -124,9 +124,9 @@ object LyricFollow {
      * [viewportStartOffset] 是 layoutInfo.viewportStartOffset（顶部有 contentPadding 时为负数），
      * 因此行顶边距容器顶部的真实距离 = offset - viewportStartOffset。
      */
-    fun centerDelta(offset: Int, itemSize: Int, viewportH: Int, viewportStartOffset: Int = 0): Float {
+    fun centerDelta(offset: Int, itemSize: Int, viewportH: Int, viewportStartOffset: Int = 0, anchorFraction: Float = 0.5f): Float {
         val topInContainer = offset - viewportStartOffset
-        return (topInContainer + itemSize / 2f) - viewportH / 2f
+        return (topInContainer + itemSize / 2f) - viewportH * anchorFraction
     }
 
     /** 居中滚动动画时长（ms）：相邻行切换轻快，大跨度（拖动进度/点击远处行）稍长 */
@@ -141,4 +141,10 @@ object LyricFollow {
 
     /** 手动滚动后暂停自动跟随的时长（毫秒） */
     const val MANUAL_HOLD_MS: Long = 3000L
+    /** 歌词区域被「上一句」按钮收窄后，当前行的锚点位置（视口高度的比例）：上方 1/3 处，给正在唱/下一句留出更多空间 */
+    const val ANCHOR_FRACTION_DEFAULT = 0.5f
+    const val ANCHOR_FRACTION_REFINED = 0.34f
+
+    /** 是否应该显示「丰富歌词视图」（上一句 + 当前句 + 下一句 + 逐字/进度） */
+    fun shouldRefine(lines: List<com.wxmusic.app.core.LrcLine>, timed: Boolean): Boolean = timed && lines.size >= 3
 }

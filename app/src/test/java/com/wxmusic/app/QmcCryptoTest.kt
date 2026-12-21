@@ -99,10 +99,10 @@ class QmcCryptoTest {
     @Test fun qualityMasterAndPlan() {
         assertTrue(Quality.isLossless("master")); assertEquals("母带", Quality.badge("master")); assertEquals("臻品母带", Quality.levelText("master"))
         // 万象来源的降级链（wxOrder）：偏好母带 master → flac → 320k → 128k；偏好全景声 atmos → flac → 320k → 128k ……
-        assertEquals(listOf("master", "flac", "320k", "128k"), Quality.wxOrder("master"))
-        assertEquals(listOf("atmos", "flac", "320k", "128k"), Quality.wxOrder("atmos"))
+        assertEquals(listOf("master", "hires", "flac", "320k", "128k"), Quality.wxOrder("master"))
+        assertEquals(listOf("atmos", "hires", "flac", "320k", "128k"), Quality.wxOrder("atmos"))
         assertEquals(listOf("flac", "320k", "128k"), Quality.wxOrder("flac"))
-        assertEquals(listOf("flac", "320k", "128k"), Quality.wxOrder("hires"))
+        assertEquals(listOf("hires", "flac", "320k", "128k"), Quality.wxOrder("hires"))
         assertEquals(listOf("flac", "320k", "128k"), Quality.wxOrder("ogg640"))
         assertEquals(listOf("320k", "128k"), Quality.wxOrder("320k"))
         assertEquals(listOf("128k"), Quality.wxOrder("128k"))

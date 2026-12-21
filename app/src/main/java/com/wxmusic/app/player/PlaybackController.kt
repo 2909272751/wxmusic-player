@@ -17,11 +17,16 @@ import com.wxmusic.app.core.ApiException
 import com.wxmusic.app.core.LrcLine
 import com.wxmusic.app.core.LrcParser
 import com.wxmusic.app.core.PlayMode
+import com.wxmusic.app.core.PlaybackRestore
+import com.wxmusic.app.core.PlaybackSnapshot
 import com.wxmusic.app.core.Quality
 import com.wxmusic.app.core.ResolvedUrl
 import com.wxmusic.app.core.Song
 import com.wxmusic.app.data.ApiClient
 import com.wxmusic.app.data.MediaHttpFactory
+import com.wxmusic.app.data.MediaIds
+import com.wxmusic.app.data.PlaybackStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -118,6 +123,21 @@ class PlaybackController(private val app: WxApp) {
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
+    /** 断点续播：冷启动恢复后为 true，表示当前歌只是「还原上次进度」，尚未真正 prepare / 解析（点播放才从 lastPos 继续） */
+    private val _restored = MutableStateFlow(false)
+    val restored: StateFlow<Boolean> = _restored.asStateFlow()
+    private var pendingResumeMs: Long = 0L      // 恢复后待续播的位置（0 = 从头）
+    private var pendingNextIndex: Int = -1      // 上次已播完 → 恢复后点播放从队列下一首开始
+    /** 最近播放（最多 200 首，含历史时间；持久化到 recent_plays.json） */
+    private val _recent = MutableStateFlow<List<Song>>(emptyList())
+    val recent: StateFlow<List<Song>> = _recent.asStateFlow()
+
+    private val store: PlaybackStore = PlaybackStore(app)
+    @Volatile private var lastSavedAt = 0L
+    @Volatile private var restoredFromDisk = false
+    @Volatile private var lastRecordedKey = ""
+    private var persistJob: Job? = null
+
     private val _shuffleOrder = MutableStateFlow<List<Int>>(emptyList())
     private val _shuffleCursor = MutableStateFlow(-1)
 
@@ -126,6 +146,14 @@ class PlaybackController(private val app: WxApp) {
 
     /** 请求启动 PlaybackService（由控制器在需要后台播放时调用） */
     var serviceStarter: (() -> Unit)? = null
+
+    /** 智能续播：队列剩余 ≤ 该数且末尾没有用户手动新加的歌时，触发推荐追加 */
+    private val CONTINUE_THRESHOLD = 2
+    private var continueJob: Job? = null
+    @Volatile private var continueConsumed = false
+    /** 最近一次自动续播的状态（UI 显示「已为你追加相似推荐 · 基于《xxx》」/「正在为你挑选相似歌曲…」） */
+    private val _continueNote = MutableStateFlow<String?>(null)
+    val continueNote: StateFlow<String?> = _continueNote.asStateFlow()
 
     // ------------------------------------------------------------------ player
 
@@ -168,8 +196,11 @@ class PlaybackController(private val app: WxApp) {
                         val idx = LrcParser.indexAt(lines, _positionMs.value)
                         if (idx != _lyricIndex.value) _lyricIndex.value = idx
                     }
+                    // 断点续播：播放中每 5 秒持久化一次位置（节流，IO 线程写）
+                    persistIfDue(important = false)
                 }
-                delay(if (p.isPlaying) 50 else 250)
+                // 进度轮询：播放中 100ms（只在歌词可见时才需要更细粒度，这里保持 100ms 让进度条顺滑），暂停/缓冲 800ms 降功耗
+                delay(if (p.isPlaying) 100 else 800)
             }
         }
     }
@@ -177,6 +208,17 @@ class PlaybackController(private val app: WxApp) {
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _isPlaying.value = isPlaying
+            if (isPlaying) {
+                // 真正开始播放：清除「待续播/已还原」标记，并立即记录一次位置
+                _restored.value = false
+                persistIfDue(important = true)
+                // 听歌历史：记录一次播放（去重置顶）
+                val cur = _current.value
+                if (cur != null) { playedFromMs = _positionMs.value; app.history.onPlay(cur) }
+            } else {
+                // 暂停：立即保存当前进度
+                persistIfDue(important = true)
+            }
             onPlayerChanged?.invoke()
         }
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -194,12 +236,100 @@ class PlaybackController(private val app: WxApp) {
         }
     }
 
+    // ------------------------------------------------------------------ persistence / restore
+
+    init {
+        // 最近播放列表（先于恢复加载，UI 启动即有内容）
+        _recent.value = store.loadRecent()
+        // 断点续播：恢复上次的曲目 / 队列 / 索引 / 模式 / 位置（不自动播放，等待用户点播放从上次位置继续）
+        restoreFromDisk()
+    }
+
+    private fun restoreFromDisk() {
+        val snap = PlaybackRestore.sanitize(store.load()) ?: return
+        val song = snap.song ?: return
+        val q = snap.queue
+        val idx = snap.index
+        val durMs = PlaybackRestore.totalDurationMs(snap)
+        _queue.value = q
+        _index.value = idx
+        _playMode.value = PlaybackRestore.parseMode(snap.mode)
+        _current.value = song
+        _durationMs.value = durMs
+        _positionMs.value = snap.positionMs.coerceIn(0L, if (durMs > 0) durMs else Long.MAX_VALUE)
+        _resolvedInfo.value = snap.resolvedInfo
+        _playingLocal.value = snap.local || song.isLocal
+        _restored.value = true
+        _isPlaying.value = false
+        _songQuality.value = app.songPrefs[song.key]
+        restoredFromDisk = true
+        // 还原的曲目不计入「正在播放」历史；点播放后才会 onPlay
+        // 上次已播完（位置接近结尾）→ 点击播放时从队列下一首开始；否则从上次位置继续
+        if (PlaybackRestore.wasFinished(snap.positionMs, durMs)) {
+            pendingResumeMs = 0L
+            pendingNextIndex = if (_playMode.value == PlayMode.REPEAT_ONE) idx else ((idx + 1) % q.size.coerceAtLeast(1))
+        } else {
+            pendingResumeMs = PlaybackRestore.resumePosition(snap.positionMs, durMs)
+            pendingNextIndex = -1
+        }
+        lastSavedAt = 0L
+    }
+
+    /** 当前队列/位置生成快照 */
+    private fun currentSnapshot(): PlaybackSnapshot? = PlaybackRestore.snapshot(
+        queue = _queue.value, index = _index.value, mode = _playMode.value,
+        positionMs = _positionMs.value, durationMs = _durationMs.value, local = _playingLocal.value, now = System.currentTimeMillis(),
+        resolved = if (isPendingRestore()) null else _resolvedInfo.value
+    )
+
+    /** 节流持久化（important=true 用于暂停/切歌/退后台/解析完成等关键时刻，立即写） */
+    fun persistIfDue(important: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!PlaybackRestore.shouldSave(now, lastSavedAt, important)) return
+        // 还没真正解析成功的「已还原」状态：只有位置变化不用重写（磁盘里已有），除非 important（如用户拖动进度）
+        val snap = currentSnapshot() ?: return
+        lastSavedAt = now
+        val job = persistJob
+        if (job != null && job.isActive && !important) return
+        persistJob = scope.launch(Dispatchers.IO) { runCatching { store.save(snap) } }
+    }
+
+    /** 立即写入快照（切歌时调用：先保存新歌 + 待续播位置） */
+    private fun persistSnapshotNow(song: Song) {
+        val snap = PlaybackRestore.snapshot(_queue.value, _index.value, _playMode.value, _positionMs.value, _durationMs.value, _playingLocal.value || song.isLocal, System.currentTimeMillis(), resolved = if (song.isLocal) _resolvedInfo.value else null) ?: return
+        lastSavedAt = System.currentTimeMillis()
+        persistJob?.cancel()
+        persistJob = scope.launch(Dispatchers.IO) { runCatching { store.save(snap) } }
+    }
+
+    /** 立即持久化（退出到后台 / onStop 时由 Activity 调用） */
+    fun persistNow() {
+        if (_current.value == null) return
+        val snap = currentSnapshot() ?: return
+        lastSavedAt = System.currentTimeMillis()
+        persistJob?.cancel()
+        persistJob = scope.launch(Dispatchers.IO) { runCatching { store.save(snap) } }
+    }
+
+    /** 记录到「最近播放」（去重后置顶，最多 200 首），持久化 */
+    private fun recordRecent(song: Song) {
+        if (song.isLocal) return
+        val cur = _recent.value
+        val next = (listOf(song) + cur.filter { it.key != song.key }).take(200)
+        _recent.value = next
+        scope.launch(Dispatchers.IO) { runCatching { store.saveRecent(next) } }
+    }
+
     // ------------------------------------------------------------------ queue ops
 
     /** 播放列表中的第 index 首（替换整个队列） */
     fun playFrom(list: List<Song>, index: Int) {
         if (list.isEmpty() || index !in list.indices) return
-        _queue.value = list.toList()
+        _restored.value = false; pendingResumeMs = 0L; pendingNextIndex = -1
+        continueConsumed = false
+        _continueNote.value = null
+        // 用户选择播放一个列表：列表内的歌视为用户手动队列（去掉历史自动追加的标记）
+        _queue.value = list.map { if (it.queueTag == "auto") it.copy(queueTag = "") else it }
         _index.value = index
         resetShuffle(index)
         loadCurrent(autoPlay = true)
@@ -207,17 +337,47 @@ class PlaybackController(private val app: WxApp) {
 
     /** 播放单曲（队列里已有则跳过去，否则追加到队列尾） */
     fun playNow(song: Song) {
+        _restored.value = false; pendingResumeMs = 0L; pendingNextIndex = -1
         val q = _queue.value
         val existing = q.indexOfFirst { it.key == song.key && it.source == song.source }
         if (existing >= 0) {
             _index.value = existing
             resetShuffle(existing)
         } else {
-            _queue.value = q + song
+            // 用户手动新加歌：带 manual 标记，排队的自动续播候选作废
+            _queue.value = q + song.copy(queueTag = "manual")
             _index.value = _queue.value.size - 1
+            continueConsumed = false
             resetShuffle(_index.value)
         }
         loadCurrent(autoPlay = true)
+    }
+
+    /** 加入播放队列末尾（不打断播放）；返回实际加入数量（已在队列/本地的跳过） */
+    fun addToQueue(songs: List<Song>): Int {
+        val q = _queue.value.toMutableList()
+        val keys = q.map { it.key }.toHashSet()
+        val add = songs.filter { !it.isLocal && keys.add(it.key) }.map { it.copy(queueTag = "manual", recordedAt = 0L) }
+        if (add.isEmpty()) return 0
+        q.addAll(add)
+        _queue.value = q
+        continueConsumed = false
+        if (_playMode.value == PlayMode.SHUFFLE) rebuildShuffle(q.size, _index.value.coerceAtLeast(0))
+        persistIfDue(important = true)
+        return add.size
+    }
+
+    /** 用新列表替换后续播放（保留当前正在播的这首歌，其后换成 list） */
+    fun playNextAll(list: List<Song>) {
+        val cur = _current.value
+        val q = _queue.value
+        if (cur == null || _index.value !in q.indices || list.isEmpty()) { playFrom(list, 0); return }
+        val next = list.filter { it.key != cur.key }.map { it.copy(queueTag = "manual", recordedAt = 0L) }
+        if (next.isEmpty()) return
+        _queue.value = q.subList(0, _index.value + 1).toList() + next
+        continueConsumed = false
+        resetShuffle(_index.value)
+        persistIfDue(important = true)
     }
 
     /** 插入为“下一首播放” */
@@ -225,9 +385,61 @@ class PlaybackController(private val app: WxApp) {
         val q = _queue.value.toMutableList()
         q.removeAll { it.key == song.key && it.source == song.source }
         val at = (_index.value + 1).coerceIn(0, q.size)
-        q.add(at, song)
+        q.add(at, song.copy(queueTag = "manual"))
+        continueConsumed = false
         _queue.value = q
         if (_playMode.value == PlayMode.SHUFFLE) rebuildShuffle(q.size, _index.value)
+    }
+
+    /**
+     * 智能续播：把推荐歌曲追加到队尾（带 "auto" 标记），不打断当前播放。
+     * @param basedOn 种子歌曲（用于界面提示）
+     * @return 实际追加的数量
+     */
+    fun appendAutoRecommended(songs: List<Song>, basedOn: Song, note: String = "已为你追加相似推荐 · 基于《${basedOn.title}》"): Int {
+        if (songs.isEmpty()) return 0
+        val q = _queue.value.toMutableList()
+        val keys = q.map { it.key }.toHashSet()
+        val add = songs.filter { it.key !in keys && !it.isLocal }.map { it.copy(queueTag = "auto", recordedAt = 0L) }
+        if (add.isEmpty()) return 0
+        q.addAll(add)
+        _queue.value = q
+        _continueNote.value = note
+        if (_playMode.value == PlayMode.SHUFFLE) rebuildShuffle(q.size, _index.value.coerceAtLeast(0))
+        persistIfDue(important = true)
+        return add.size
+    }
+
+    fun setContinueNote(note: String?) { _continueNote.value = note }
+
+    /** 是否该触发智能续播：设置开启 + 队列非空 + 剩余未播 ≤ 2 + 队列末尾没有用户手动新加的歌 + 本次尚未触发过 */
+    fun shouldSmartContinue(): Boolean =
+        com.wxmusic.app.core.RecommendLogic.shouldAutoContinue(_queue.value, _index.value, app.settings.state.value.smartContinue, continueConsumed, CONTINUE_THRESHOLD)
+
+    /** 由控制器在切歌/开始播放后调用：满足条件则异步生成相似推荐（0.5–1.5 积分）并追加；最多静默重试一次 */
+    private fun maybeSmartContinue() {
+        if (!shouldSmartContinue()) return
+        continueConsumed = true
+        continueJob?.cancel()
+        continueJob = scope.launch {
+            val seed = _current.value ?: _queue.value.getOrNull(_index.value) ?: return@launch
+            _continueNote.value = "正在为你挑选与《${seed.title}》相似的歌曲…"
+            var added = 0
+            for (attempt in 0..1) {
+                try {
+                    val recs = app.recommender.similar(seed, limit = 8, exclude = _queue.value)
+                    if (recs.isNotEmpty()) {
+                        added = appendAutoRecommended(recs, seed)
+                        break
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (attempt == 0) delay(1500)
+                }
+            }
+            if (added == 0) _continueNote.value = null
+        }
     }
 
     /** 从队列移除（若移除的是当前曲目，则从该位置开始播放新曲目；队列清空则停止） */
@@ -253,6 +465,8 @@ class PlaybackController(private val app: WxApp) {
 
     fun clearQueue() {
         stop()
+        continueConsumed = false
+        _continueNote.value = null
         _queue.value = emptyList()
         _index.value = -1
         _shuffleOrder.value = emptyList()
@@ -262,6 +476,8 @@ class PlaybackController(private val app: WxApp) {
     fun jumpTo(position: Int) {
         val q = _queue.value
         if (position !in q.indices) return
+        if (!isPendingRestore()) settleHistory()
+        _restored.value = false; pendingResumeMs = 0L; pendingNextIndex = -1
         _index.value = position
         if (_playMode.value == PlayMode.SHUFFLE) {
             _shuffleOrder.value = shuffled(q.size, position)
@@ -274,6 +490,7 @@ class PlaybackController(private val app: WxApp) {
     fun next(userInitiated: Boolean = true): Boolean {
         val q = _queue.value
         if (q.isEmpty()) return false
+        if (!isPendingRestore()) settleHistory()
         val n = nextIndex(q.size, userInitiated)
         if (n == null) {
             if (userInitiated && q.isNotEmpty()) {
@@ -297,6 +514,7 @@ class PlaybackController(private val app: WxApp) {
             return
         }
         val n = prevIndex(q.size) ?: return
+        if (!isPendingRestore()) settleHistory()
         _index.value = n
         loadCurrent(autoPlay = true)
     }
@@ -305,6 +523,9 @@ class PlaybackController(private val app: WxApp) {
     private fun onTrackEnded() {
         val q = _queue.value
         if (q.isEmpty()) return
+        settleHistory(ended = true)
+        // 播放到结尾：把持久化位置记为结尾（恢复时据此判断「已播完」→ 从下一首或从头开始）
+        _positionMs.value = _durationMs.value.takeIf { it > 0 } ?: _positionMs.value
         when (_playMode.value) {
             PlayMode.REPEAT_ONE -> {
                 seekTo(0L)
@@ -380,6 +601,7 @@ class PlaybackController(private val app: WxApp) {
     fun setPlayMode(mode: PlayMode) {
         _playMode.value = mode
         if (mode == PlayMode.SHUFFLE) rebuildShuffle(_queue.value.size, _index.value.coerceAtLeast(0))
+        if (!isPendingRestore()) persistIfDue(important = true)
     }
 
     fun cyclePlayMode(): PlayMode {
@@ -394,8 +616,31 @@ class PlaybackController(private val app: WxApp) {
 
     // ------------------------------------------------------------------ transport
 
+    /** 当前是否处于「冷启动还原、尚未真正加载」状态 */
+    fun isPendingRestore(): Boolean = _restored.value && player.playbackState == Player.STATE_IDLE
+
+    /** 从断点续播状态开始播放：上次未播完 → 从上次位置继续（startAtMs）；上次已播完 → 从队列下一首开始 */
+    private fun resumeFromRestore() {
+        val q = _queue.value
+        val idx = _index.value
+        _restored.value = false
+        val nextIdx = pendingNextIndex
+        val startAt = pendingResumeMs
+        pendingResumeMs = 0L
+        pendingNextIndex = -1
+        if (nextIdx >= 0 && nextIdx in q.indices && nextIdx != idx) {
+            _index.value = nextIdx
+            resetShuffle(nextIdx)
+            startLoad(q[nextIdx], autoPlay = true, force = false, startAtMs = 0L)
+        } else {
+            val song = q.getOrNull(idx) ?: _current.value ?: return
+            startLoad(song, autoPlay = true, force = false, startAtMs = startAt)
+        }
+    }
+
     fun togglePlayPause() {
         if (_current.value == null) return
+        if (isPendingRestore()) { resumeFromRestore(); return }
         val p = player
         if (p.isPlaying) p.pause()
         else if (p.playbackState == Player.STATE_IDLE || p.playbackState == Player.STATE_ENDED || p.playbackState == Player.STATE_READY) p.play()
@@ -405,11 +650,14 @@ class PlaybackController(private val app: WxApp) {
 
     fun play() {
         if (_current.value == null) return
+        if (isPendingRestore()) { resumeFromRestore(); return }
         val p = player
         if (p.playbackState == Player.STATE_IDLE) loadCurrent(autoPlay = true) else { p.playWhenReady = true; if (p.playbackState != Player.STATE_BUFFERING) p.play() }
     }
 
     fun pause() {
+        if (isPendingRestore()) return
+        settleHistory()
         player.pause()
     }
 
@@ -427,16 +675,31 @@ class PlaybackController(private val app: WxApp) {
         _bufferedMs.value = 0L
         _error.value = null
         _playingLocal.value = false
+        _restored.value = false
+        pendingResumeMs = 0L
+        pendingNextIndex = -1
+        lastSavedAt = 0L
+        persistJob?.cancel()
+        scope.launch(Dispatchers.IO) { runCatching { store.clear() } }
         onPlayerChanged?.invoke()
     }
 
     fun seekTo(ms: Long) {
         val dur = _durationMs.value
         val target = ms.coerceIn(0L, if (dur > 0) dur else Long.MAX_VALUE)
+        if (isPendingRestore()) {
+            // 还原状态直接拖动进度：只更新待续播位置（点播放时从新位置开始）
+            _positionMs.value = target
+            pendingResumeMs = if (dur > 0 && target >= dur - 2000L) 0L else target
+            _restored.value = true
+            persistIfDue(important = true)
+            return
+        }
         player.seekTo(target)
         _positionMs.value = target
         val lines = _lyric.value.lines
         if (lines.isNotEmpty()) _lyricIndex.value = LrcParser.indexAt(lines, target)
+        persistIfDue(important = true)
     }
 
     fun seekBy(deltaMs: Long) = seekTo(_positionMs.value + deltaMs)
@@ -462,6 +725,20 @@ class PlaybackController(private val app: WxApp) {
     private var triedFallback = false
     /** 当前曲目的“实际播放地址”，用于强制刷新时与旧地址比较 */
     private var currentUrl: String = ""
+    /** 本次加载完成后要跳到的起始位置（断点续播；0 = 从头） */
+    private var resumeAtMs: Long = 0L
+    /** 本首开始播放时的位置 / 切歌时结算历史用 */
+    private var playedFromMs: Long = 0L
+    private fun settleHistory(ended: Boolean = false) {
+        val cur = _current.value ?: return
+        if (cur.isLocal) return
+        val dur = _durationMs.value
+        val pos = _positionMs.value
+        val listened = (pos - playedFromMs).coerceAtLeast(0L)
+        val completed = ended || (dur > 0 && pos >= dur - 4000L)
+        val skipped = !completed && dur > 20_000L && listened in 1..9_000L
+        app.history.onProgress(cur.key, completed, skipped)
+    }
 
     private fun loadCurrent(autoPlay: Boolean) {
         val song = _queue.value.getOrNull(_index.value) ?: return
@@ -485,8 +762,11 @@ class PlaybackController(private val app: WxApp) {
         val song = _current.value ?: return
         app.setSongPref(song.key, quality)
         _songQuality.value = quality
-        app.repo.invalidateUrl(song.source, song.id)
-        startLoad(song, autoPlay = isPlaying.value || player.playWhenReady, force = true)
+        if (isPendingRestore()) return   // 还原待播状态：只改首选档位，点播放时按新档位加载
+        // 热切保持当前进度：不强制作废地址缓存 —— 若目标档位 240s 内解析过（如刚切走又切回）则 0 积分直接命中；
+        // 否则按新档位解析（仅当目标档位未缓存时才会请求），并从原位置继续
+        val keepAt = _positionMs.value
+        startLoad(song, autoPlay = isPlaying.value || player.playWhenReady, force = false, startAtMs = keepAt)
     }
 
     /** 恢复跟随默认音质 */
@@ -494,30 +774,39 @@ class PlaybackController(private val app: WxApp) {
         val song = _current.value ?: return
         app.setSongPref(song.key, null)
         _songQuality.value = null
-        app.repo.invalidateUrl(song.source, song.id)
-        startLoad(song, autoPlay = isPlaying.value || player.playWhenReady, force = true)
+        if (isPendingRestore()) return
+        val keepAt = _positionMs.value
+        startLoad(song, autoPlay = isPlaying.value || player.playWhenReady, force = false, startAtMs = keepAt)
     }
 
-    private fun startLoad(song: Song, autoPlay: Boolean, force: Boolean) {
+    private fun startLoad(song: Song, autoPlay: Boolean, force: Boolean, startAtMs: Long = 0L) {
         val token = ++loadToken
         loadJob?.cancel()
         lyricJob?.cancel()
         retryCount = 0
         triedFallback = false
+        resumeAtMs = startAtMs.coerceAtLeast(0L)
         currentUrl = ""
         _error.value = null
+        _restored.value = false
+        // 解析前先清掉上一首的旧地址，界面显示「待续播位置 / 歌曲时长」
+        _resolvedInfo.value = null
         _current.value = song
-        _positionMs.value = 0L
+        _positionMs.value = resumeAtMs
         _durationMs.value = song.duration.toLong() * 1000L
         _bufferedMs.value = 0L
-        _resolvedInfo.value = null
         _lyric.value = LyricState(loading = true)
         _lyricIndex.value = -1
         _playingLocal.value = false
         _resolving.value = false
         _songQuality.value = app.songPrefs[song.key]
         serviceStarter?.invoke()
+        // 立即持久化「当前曲目」快照（保留待续播位置），进程被杀也能恢复到这首歌
+        lastSavedAt = 0L
+        persistSnapshotNow(song)
         onPlayerChanged?.invoke()
+        // 智能续播：队列快播完且用户没新加歌 → 后台挑选相似推荐追加到队尾（不打断当前播放）
+        scope.launch { delay(1200); maybeSmartContinue() }
 
         val p = player
         p.stop()
@@ -535,7 +824,8 @@ class PlaybackController(private val app: WxApp) {
                     _resolvedInfo.value = ResolvedUrl(url = local.localUri, quality = local.localQuality.ifBlank { "local" }, ext = local.localPath.substringAfterLast('.', "flac"))
                     setMedia(local.localUri, song.copy(title = local.title, artist = local.artist, album = local.album.ifBlank { song.album }, artwork = local.artwork.ifBlank { song.artwork }), isLocal = true)
                     if (token != loadToken) return@launch
-                    app.showToast("正在播放本地文件（${local.localQuality.uppercase()}，0 积分）")
+                    if (resumeAtMs > 0) app.showToast("从 ${com.wxmusic.app.core.Text.fmtTime((resumeAtMs / 1000).toInt())} 继续播放（本地文件，0 积分）") else app.showToast("正在播放本地文件（${local.localQuality.uppercase()}，0 积分）")
+                    recordRecent(song)
                     return@launch
                 }
                 // 2) 在线解析（240s 缓存；命中缓存 0 积分；QQ 账号音源直连腾讯、不走万象积分）
@@ -559,6 +849,8 @@ class PlaybackController(private val app: WxApp) {
                 // 酷我 臻品母带/全景声：QMC 加密流 → 用 wxqmc:// 交给 QmcDataSource 边读边解密
                 val playUrl = if (r.encryption == "qmc" && r.ekey.isNotBlank()) com.wxmusic.app.data.MediaHttpFactory.qmcUri(r.url, r.ekey) else r.url
                 setMedia(playUrl, song, isLocal = false)
+                recordRecent(song)
+                if (resumeAtMs >= PlaybackRestore.MIN_RESUME_MS) app.showToast("从 ${com.wxmusic.app.core.Text.fmtTime((resumeAtMs / 1000).toInt())} 继续播放")
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -593,12 +885,19 @@ class PlaybackController(private val app: WxApp) {
             .setIsBrowsable(false)
             .setIsPlayable(true)
             .build()
+        val startAt = resumeAtMs
+        resumeAtMs = 0L
         val item = MediaItem.Builder()
-            .setMediaId(song.key)
+            .setMediaId(MediaIds.encode(song.key))
             .setUri(Uri.parse(uri))
             .setMediaMetadata(meta)
             .build()
-        p.setMediaItem(item)
+        if (startAt > 0L) {
+            // 断点续播：带起始位置 prepare（在线重新解析地址后从该位置继续；本地文件同理）
+            p.setMediaItem(item, startAt)
+        } else {
+            p.setMediaItem(item)
+        }
         p.prepare()
     }
 
@@ -623,7 +922,13 @@ class PlaybackController(private val app: WxApp) {
         val song = _current.value ?: return
         val codeName = PlaybackException.getErrorCodeName(error.errorCode)
         val httpCode = (error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
-        Log.w(TAG, "playback error $codeName http=$httpCode for ${song.key}: ${error.message}")
+        val detail = buildString {
+            append(codeName)
+            if (httpCode != null) append(" · HTTP ").append(httpCode)
+            val cause = (error.cause ?: error).javaClass.simpleName
+            if (cause.isNotBlank()) append(" · ").append(cause)
+        }
+        Log.w(TAG, "playback error $detail for ${song.key}: ${error.message}")
         if (_playingLocal.value || song.isLocal) {
             _isPlaying.value = false
             _error.value = "本地文件无法播放（可能已被移动或删除）"
@@ -635,7 +940,8 @@ class PlaybackController(private val app: WxApp) {
             retryCount = 1
             val token = ++loadToken
             loadJob?.cancel()
-            app.showToast("播放出错（${if (httpCode != null) "HTTP $httpCode" else codeName}），正在重新解析地址…", isError = true)
+            val posBefore = _positionMs.value.takeIf { it > 0 } ?: resumeAtMs
+            app.showToast("播放出错（${codeName}${if (httpCode != null) " · HTTP $httpCode" else ""}），正在重新解析地址…", isError = true)
             loadJob = scope.launch {
                 try {
                     _resolving.value = true
@@ -647,17 +953,19 @@ class PlaybackController(private val app: WxApp) {
                     if (song.source == com.wxmusic.app.core.Src.QQ_ACCT) app.repo.lastQqDowngrade?.let { app.showToast(it, isError = false) }
                     else if (r.note.isNotBlank()) app.showToast(r.note, isError = false)
                     val playUrl = if (r.encryption == "qmc" && r.ekey.isNotBlank()) com.wxmusic.app.data.MediaHttpFactory.qmcUri(r.url, r.ekey) else r.url
+                    // 重解析成功后从出错位置继续（不从头开始）
+                    resumeAtMs = posBefore
                     setMedia(playUrl, song, isLocal = false)
                     player.playWhenReady = true
                 } catch (e: Exception) {
                     if (token != loadToken) return@launch
                     _resolving.value = false
-                    tryFallbackOrFail(song, httpCode?.let { "HTTP $it" } ?: codeName, (e as? ApiException)?.msg ?: e.message ?: "")
+                    tryFallbackOrFail(song, detail, (e as? ApiException)?.msg ?: e.message ?: "")
                 }
             }
             return
         }
-        tryFallbackOrFail(song, httpCode?.let { "HTTP $it" } ?: codeName, "")
+        tryFallbackOrFail(song, detail, "")
     }
 
     /**
@@ -673,11 +981,12 @@ class PlaybackController(private val app: WxApp) {
             }
             if (alt != null) {
                 app.showToast("《${song.title}》此源播放失败（$codeName），自动尝试候选：${alt.displayPlatform}", isError = true)
-                // 用候选替换队列当前位置，保持索引一致
+                // 用候选替换队列当前位置，保持索引一致；保留当前进度位置
+                val keepAt = _positionMs.value
                 val q2 = _queue.value.toMutableList()
-                q2[_index.value] = alt
+                if (_index.value in q2.indices) q2[_index.value] = alt
                 _queue.value = q2
-                startLoad(alt, autoPlay = true, force = false)
+                startLoad(alt, autoPlay = true, force = false, startAtMs = keepAt)
                 return
             }
         }
@@ -691,6 +1000,7 @@ class PlaybackController(private val app: WxApp) {
         _isPlaying.value = false
         _buffering.value = false
         player.playWhenReady = false
+        // toast 直接带上错误码（codeName / HTTP 状态 / 异常类型），方便用户反馈定位
         app.showToast("$detail，可点重试或换一个音源", isError = true)
         onPlayerChanged?.invoke()
     }

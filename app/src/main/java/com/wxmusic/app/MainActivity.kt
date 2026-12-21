@@ -1,5 +1,6 @@
 package com.wxmusic.app
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -14,6 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -39,6 +41,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Search
@@ -50,7 +53,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +77,9 @@ import com.wxmusic.app.core.Sources
 import com.wxmusic.app.player.PlaybackService
 import com.wxmusic.app.ui.AmbientBackground
 import com.wxmusic.app.ui.ConfirmDialog
+import com.wxmusic.app.ui.DetailOverlay
+import com.wxmusic.app.ui.DiscoverPage
+import com.wxmusic.app.ui.PlaylistPickerDialog
 import com.wxmusic.app.ui.LibraryPage
 import com.wxmusic.app.ui.MiniPlayerBar
 import com.wxmusic.app.ui.NowPlayingSheet
@@ -151,6 +156,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         isForeground = false
+        // 退到后台：立即保存断点续播进度（进程随后可能被系统回收）
+        runCatching { (application as WxApp).playback.persistNow() }
         super.onStop()
     }
 
@@ -168,15 +175,17 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val ctrl = remember { SearchController(app, scope) }
-    var tab by remember { mutableIntStateOf(0) }   // 0 搜索 / 1 曲库 / 2 设置
+    var tab by remember { mutableIntStateOf(0) }   // 0 首页(搜索) / 1 发现 / 2 曲库 / 3 设置
+    val dnav = app.discoverNav
+    val pickerSongs by app.playlistPicker.collectAsStateWithLifecycle()
     var queueOpen by remember { mutableStateOf(false) }
     var npMounted by remember { mutableStateOf(openNowPlaying.value) }
     var qqLoginOpen by remember { mutableStateOf(false) }
-    val toastState by app.toast.collectAsState()
-    val settings by app.settings.state.collectAsState()
-    val current by app.playback.current.collectAsState()
-    val playMode by app.playback.playMode.collectAsState()
-    val activeCount = app.downloads.tasks.collectAsState().value.count { it.active || it.paused }
+    val toastState by app.toast.collectAsStateWithLifecycle()
+    val settings by app.settings.state.collectAsStateWithLifecycle()
+    val current by app.playback.current.collectAsStateWithLifecycle()
+    val playMode by app.playback.playMode.collectAsStateWithLifecycle()
+    val activeCount = app.downloads.tasks.collectAsStateWithLifecycle().value.count { it.active || it.paused }
 
     // 首次使用：积分消耗说明（每次安装一次）
     var showPointsIntro by remember { mutableStateOf(!settings.pointsTipShown) }
@@ -197,9 +206,11 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
 
     LaunchedEffect(openNowPlaying.value) { if (openNowPlaying.value) npMounted = true }
 
-    // 预测性返回（Android 13+ 与 BackHandler 兼容）：全屏播放页 / 队列 / 其他 Tab 逐级返回
-    BackHandler(enabled = openNowPlaying.value || queueOpen || tab != 0) {
+    // 预测性返回（Android 13+ 与 BackHandler 兼容）：详情页 / 全屏播放页 / 队列 / 其他 Tab 逐级返回
+    BackHandler(enabled = dnav.detail != null || pickerSongs.isNotEmpty() || openNowPlaying.value || queueOpen || tab != 0) {
         when {
+            pickerSongs.isNotEmpty() -> app.closePlaylistPicker()
+            dnav.detail != null -> dnav.close()
             queueOpen -> queueOpen = false
             openNowPlaying.value -> openNowPlaying.value = false
             tab != 0 -> tab = 0
@@ -237,10 +248,11 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
             }, label = "tabs") { t ->
                 when (t) {
                     0 -> SearchPage(
-                        app = app, ctrl = ctrl, onNavigateSettings = { tab = 2 }, onNavigateLibrary = { tab = 1 },
+                        app = app, ctrl = ctrl, onNavigateSettings = { tab = 3 }, onNavigateLibrary = { tab = 2 },
                         bottomContentPadding = PaddingValues(0.dp), onRequestQqLogin = { qqLoginOpen = true }
                     )
-                    1 -> LibraryPage(app = app, bottomContentPadding = PaddingValues(0.dp), onGoSearch = { tab = 0 })
+                    1 -> DiscoverPage(app = app, nav = dnav, bottomContentPadding = PaddingValues(0.dp))
+                    2 -> LibraryPage(app = app, bottomContentPadding = PaddingValues(0.dp), onGoSearch = { tab = 0 })
                     else -> SettingsPage(app = app, bottomContentPadding = PaddingValues(0.dp))
                 }
             }
@@ -257,6 +269,16 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
                 playMode = playMode
             )
             Spacer(Modifier.height(6.dp))
+        }
+
+        // ---------- 详情页覆盖层（专辑 / 歌单 / 榜单 / 歌手 / 本地歌单），覆盖底部导航 ----
+        AnimatedVisibility(visible = dnav.detail != null, enter = slideInHorizontally(tween(260)) { it } + fadeIn(tween(200)), exit = slideOutHorizontally(tween(220)) { it } + fadeOut(tween(160))) {
+            val tgt = dnav.detail
+            if (tgt != null) DetailOverlay(app = app, nav = dnav, target = tgt, onClose = { dnav.close() }, modifier = Modifier.fillMaxSize())
+        }
+        // ---------- 加入歌单弹层（歌曲行 / 专辑 / 歌单 一键加入本地歌单） ----------
+        if (pickerSongs.isNotEmpty()) {
+            PlaylistPickerDialog(app = app, songs = pickerSongs, onDismiss = { app.closePlaylistPicker() })
         }
 
         // ---------- 全屏播放页（从底部上滑展开、下拉收起） ----------
@@ -322,8 +344,9 @@ private fun BottomNav(tab: Int, activeDownloads: Int, onTab: (Int) -> Unit, onPl
             .background(Color(0xF213131B)).border(1.dp, Palette.LineStrong, RoundedCornerShape(24.dp)).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        NavItem("搜索", Icons.Rounded.Search, tab == 0, Palette.Accent, Modifier.weight(1f)) { onTab(0) }
-        NavItem("曲库", Icons.Rounded.LibraryMusic, tab == 1, Palette.Accent, Modifier.weight(1f), badge = if (activeDownloads > 0) "$activeDownloads" else null) { onTab(1) }
+        NavItem("首页", Icons.Rounded.Search, tab == 0, Palette.Accent, Modifier.weight(1f)) { onTab(0) }
+        NavItem("发现", Icons.Rounded.Explore, tab == 1, Palette.Accent, Modifier.weight(1f)) { onTab(1) }
+        NavItem("曲库", Icons.Rounded.LibraryMusic, tab == 2, Palette.Accent, Modifier.weight(1f), badge = if (activeDownloads > 0) "$activeDownloads" else null) { onTab(2) }
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             Row(
                 modifier = Modifier.pressScale(0.9f, true, onPlayMode).clip(CircleShape).background(Palette.BrandGradient).padding(horizontal = 13.dp, vertical = 10.dp),
@@ -340,7 +363,7 @@ private fun BottomNav(tab: Int, activeDownloads: Int, onTab: (Int) -> Unit, onPl
                 Text(when (playMode) { PlayMode.ORDER -> "顺序"; PlayMode.REPEAT_ONE -> "单曲"; PlayMode.SHUFFLE -> "随机" }, color = Palette.Ink, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold))
             }
         }
-        NavItem("设置", Icons.Rounded.Settings, tab == 2, Palette.Accent, Modifier.weight(1f)) { onTab(2) }
+        NavItem("设置", Icons.Rounded.Settings, tab == 3, Palette.Accent, Modifier.weight(1f)) { onTab(3) }
     }
 }
 
