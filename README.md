@@ -88,6 +88,12 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 | --- | --- | --- |
 | ![QQ搜索](docs/screenshots/16-QQ账号音源-搜索结果(0积分).png) | ![翻页](docs/screenshots/17-QQ账号-翻页加载更多.png) | ![QQ账号](docs/screenshots/18-设置-QQ音乐账号.png) |
 
+## 发布
+
+- GitHub 仓库（private）：<https://github.com/2909272751/wxmusic-player>（分支 `main`，tag `v1.1.0`）
+- Release v1.1.0：<https://github.com/2909272751/wxmusic-player/releases/tag/v1.1.0>，附件 `wxmusic-player-v1.1.0.apk`（与本目录 `dist/万象点歌台-v1.1.0.apk` 相同，SHA-256 `fd66d355e776dbfd…`）
+- 仓库未收录 `keystore/`、`signing.properties`、`.scratch/`、构建缓存；源码内 `SettingsStore.DEFAULT_KEY` 为开发测试用万象 Key，如需公开仓库请先移除或换成占位符。
+
 ## 目录结构
 
 ```
