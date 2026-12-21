@@ -1,0 +1,964 @@
+package com.wxmusic.app.ui
+
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.center
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.palette.graphics.Palette as AndroidPalette
+import coil.Coil
+import coil.request.ImageRequest
+import com.wxmusic.app.WxApp
+import com.wxmusic.app.core.LrcLine
+import com.wxmusic.app.core.PlayMode
+import com.wxmusic.app.core.Quality
+import com.wxmusic.app.core.QualityPlan
+import com.wxmusic.app.core.ResolvedUrl
+import com.wxmusic.app.core.Song
+import com.wxmusic.app.core.Sources
+import com.wxmusic.app.core.Text
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.util.Locale
+import kotlin.coroutines.resume
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+// ====================================================================== 主色调提取（Palette）
+
+/** 从封面提取主色调，用于播放页背景染色（主线程外执行并缓存） */
+@Composable
+fun rememberAlbumColor(song: Song?): Color {
+    val ctx = LocalContext.current
+    val fallback = Color(0xFFB85A18)
+    val color by produceState<Color>(initialValue = fallback, song?.artwork, song?.title, song?.artist) {
+        val s = song ?: return@produceState
+        val app = ctx.applicationContext as? WxApp
+        val local = app?.store?.coverFile(s)
+        val data: Any = if (local != null && local.exists() && local.length() > 0) local else s.artwork.ifBlank { return@produceState }
+        if (data is String && !data.startsWith("http")) return@produceState
+        value = runCatching { extractColor(ctx, data) }.getOrNull() ?: fallback
+    }
+    return color
+}
+
+private suspend fun extractColor(ctx: android.content.Context, data: Any): Color? = withContext(Dispatchers.IO) {
+    try {
+        val req = ImageRequest.Builder(ctx).data(data).allowHardware(false).size(96).build()
+        val r = Coil.imageLoader(ctx).execute(req)
+        val bmp: Bitmap? = (r.drawable as? BitmapDrawable)?.bitmap
+        if (bmp == null) return@withContext null
+        suspendCancellableCoroutine<Color?> { cont ->
+            AndroidPalette.from(bmp).clearFilters().maximumColorCount(24).generate { p ->
+                val c = p?.vibrantSwatch?.rgb ?: p?.lightVibrantSwatch?.rgb ?: p?.mutedSwatch?.rgb ?: p?.dominantSwatch?.rgb
+                val res: Color? = c?.let { Color(0xFF000000 or it.toLong()) }
+                if (cont.isActive) cont.resume(res)
+            }
+        }
+    } catch (e: Exception) {
+        null
+    }
+}
+
+/** 让提取的颜色与墨色底融合：保留约一半原色 + 琥珀暖色基底，避免过曝或发灰 */
+private fun tuneColor(c: Color, mix: Float = 0.5f): Color {
+    val base = Color(0xFF3A2412)
+    return Color(
+        red = c.red * mix + base.red * (1 - mix),
+        green = c.green * mix + base.green * (1 - mix),
+        blue = c.blue * mix + base.blue * (1 - mix),
+        alpha = 1f
+    )
+}
+
+// ====================================================================== 迷你播放条（悬浮胶囊）
+
+@Composable
+fun MiniPlayerBar(app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifier) {
+    val current by app.playback.current.collectAsState()
+    val isPlaying by app.playback.isPlaying.collectAsState()
+    val buffering by app.playback.buffering.collectAsState()
+    val resolving by app.playback.resolving.collectAsState()
+    val position by app.playback.positionMs.collectAsState()
+    val duration by app.playback.durationMs.collectAsState()
+    val song = current
+    val tint = rememberAlbumColor(song)
+
+    AnimatedVisibility(
+        visible = song != null,
+        enter = slideInVertically(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)) { it } + fadeIn(),
+        exit = slideOutVertically(tween(200)) { it / 2 } + fadeOut(),
+        modifier = modifier
+    ) {
+        if (song == null) return@AnimatedVisibility
+        val frac = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+        Box(
+            modifier = Modifier
+                .padding(horizontal = 14.dp)
+                .fillMaxWidth()
+                .pressScale(0.985f, true, onExpand)
+                .clip(RoundedCornerShape(24.dp))
+                .background(Brush.horizontalGradient(listOf(tuneColor(tint, 0.62f), Color(0xFF1A1712))))
+                .border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(24.dp))
+        ) {
+            Column {
+                Row(
+                    modifier = Modifier.padding(start = 9.dp, end = 8.dp, top = 9.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        CoverImage(song, Modifier.size(46.dp), RoundedCornerShape(13.dp))
+                        if (resolving || buffering) {
+                            Box(Modifier.size(46.dp).clip(RoundedCornerShape(13.dp)).background(Color(0x77000000)), contentAlignment = Alignment.Center) {
+                                LoadingRing(size = 22.dp, color = Palette.Accent2)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(11.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(song.title, color = Color.White, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            when {
+                                resolving -> "正在解析播放地址…"
+                                buffering -> "缓冲中… · ${song.artist}"
+                                else -> song.artist
+                            },
+                            color = Color(0xB8FFFFFF), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (resolving || buffering) {
+                        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { LoadingRing(size = 26.dp, stroke = 2.5.dp, color = Palette.Accent2) }
+                    } else {
+                        RoundIconButton(size = 44.dp, background = Color(0x1FFFFFFF), onClick = { app.playback.togglePlayPause() }) {
+                            AnimatedContent(targetState = isPlaying, transitionSpec = { (scaleIn(tween(160)) + fadeIn(tween(160))) togetherWith (scaleOut(tween(120)) + fadeOut(tween(120))) }, label = "miniPlay") { playing ->
+                                Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "暂停" else "播放", tint = Color.White, modifier = Modifier.size(26.dp))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    RoundIconButton(size = 40.dp, background = Color.Transparent, onClick = { app.playback.next() }) {
+                        Icon(Icons.Rounded.SkipNext, "下一首", tint = Color.White, modifier = Modifier.size(26.dp))
+                    }
+                }
+                // 细进度条
+                Canvas(Modifier.fillMaxWidth().height(2.5.dp).padding(horizontal = 14.dp)) {
+                    val r = CornerRadius(size.height / 2, size.height / 2)
+                    drawRoundRect(Color(0x26FFFFFF), Offset.Zero, size, r)
+                    drawRoundRect(Brush.horizontalGradient(listOf(Color(0xFFFF9A3C), Color(0xFFFFD08A))), Offset.Zero, Size(size.width * frac, size.height), r)
+                }
+                Spacer(Modifier.height(5.dp))
+            }
+        }
+    }
+}
+
+// ====================================================================== 全屏播放页（上滑展开、下拉收起，follow finger + spring 回弹）
+
+@Composable
+fun NowPlayingSheet(app: WxApp, visible: Boolean, onCollapse: () -> Unit, onOpenQueue: () -> Unit, onHidden: () -> Unit = {}) {
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val progress = remember { Animatable(0f) }
+    var rendered by remember { mutableStateOf(false) }
+    val screenH = LocalConfiguration.current.screenHeightDp.dp
+    val heightPx = with(density) { screenH.toPx() }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            if (!rendered) { rendered = true; progress.snapTo(0f) }
+            progress.animateTo(1f, spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.001f))
+        } else if (rendered) {
+            progress.animateTo(0f, spring(dampingRatio = 0.95f, stiffness = Spring.StiffnessMedium, visibilityThreshold = 0.001f))
+            rendered = false
+            onHidden()
+        }
+    }
+
+    if (!rendered && !visible) return
+
+    val p = progress.value
+    val haptic = LocalHapticFeedback.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                translationY = (1f - p) * heightPx
+                val s = 1f - (1f - p) * 0.05f
+                scaleX = s; scaleY = s
+            }
+            .clipToBounds()
+            .background(Palette.BgDeep)
+    ) {
+        NowPlayingContent(
+            app = app,
+            onDragBy = { dy ->
+                scope.launch { progress.snapTo((progress.value + dy / heightPx).coerceIn(0f, 1f)) }
+            },
+            onDragEnd = { velocityY ->
+                scope.launch {
+                    if (progress.value < 0.60f || velocityY > 1200f) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onCollapse()
+                    } else {
+                        progress.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow))
+                    }
+                }
+            },
+            onCollapse = onCollapse,
+            onOpenQueue = onOpenQueue
+        )
+    }
+}
+
+@Composable
+private fun NowPlayingContent(
+    app: WxApp,
+    onDragBy: (Float) -> Unit,
+    onDragEnd: (Float) -> Unit,
+    onCollapse: () -> Unit,
+    onOpenQueue: () -> Unit
+) {
+    val current by app.playback.current.collectAsState()
+    val isPlaying by app.playback.isPlaying.collectAsState()
+    val buffering by app.playback.buffering.collectAsState()
+    val resolving by app.playback.resolving.collectAsState()
+    val resolved by app.playback.resolvedInfo.collectAsState()
+    val position by app.playback.positionMs.collectAsState()
+    val duration by app.playback.durationMs.collectAsState()
+    val buffered by app.playback.bufferedMs.collectAsState()
+    val playMode by app.playback.playMode.collectAsState()
+    val volume by app.playback.volume.collectAsState()
+    val speed by app.playback.speed.collectAsState()
+    val lyric by app.playback.lyric.collectAsState()
+    val lyricIndex by app.playback.lyricIndex.collectAsState()
+    val playingLocal by app.playback.playingLocal.collectAsState()
+    val error by app.playback.error.collectAsState()
+    val lyricScale = app.settings.state.collectAsState().value.lyricFontScale
+
+    val song = current
+    val albumColor = rememberAlbumColor(song)
+    val tint = tuneColor(albumColor, 0.55f)
+    val saturated = Color(
+        red = (albumColor.red * 0.85f + Palette.Accent.red * 0.15f).coerceIn(0f, 1f),
+        green = (albumColor.green * 0.85f + Palette.Accent.green * 0.15f).coerceIn(0f, 1f),
+        blue = (albumColor.blue * 0.85f + Palette.Accent.blue * 0.15f).coerceIn(0f, 1f)
+    )
+    var showLyrics by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
+    var dragVel by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(song?.key) { showLyrics = false }
+
+    Box(Modifier.fillMaxSize()) {
+        // ---------- 背景：封面模糊 + 主色调渐变 ----------
+        if (song != null && song.artwork.isNotBlank()) {
+            val ctx = LocalContext.current
+            val local = remember(song.artwork) { app.store.coverFile(song) }
+            val model: Any = remember(song.artwork, local.exists()) { if (local.exists() && local.length() > 0) local else song.artwork }
+            coil.compose.SubcomposeAsyncImage(
+                model = ImageRequest.Builder(ctx).data(model).crossfade(500).size(240).build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().blur(110.dp, BlurredEdgeTreatment.Unbounded).graphicsLayer { scaleX = 1.6f; scaleY = 1.6f; alpha = 0.50f }
+            )
+        }
+        Canvas(Modifier.fillMaxSize()) {
+            // 顶部与底部保持墨色（保证文字高对比），中段透出封面主色调的暖光
+            drawRect(Brush.verticalGradient(colorStops = arrayOf(
+                0f to Color(0xF20A0A0F), 0.16f to Color(0xB30A0A0F), 0.38f to tint.copy(alpha = 0.55f),
+                0.62f to Color(0xD90C0C12), 0.80f to Color(0xF508080C), 1f to Color(0xFF07070A)
+            )))
+            val p1 = Offset(size.width * 0.5f, size.height * 0.40f)
+            drawCircle(Brush.radialGradient(listOf(saturated.copy(alpha = 0.34f), Color.Transparent), center = p1, radius = size.width * 0.95f), radius = size.width * 0.95f, center = p1)
+            val p2 = Offset(size.width * 0.96f, size.height * 0.22f)
+            drawCircle(Brush.radialGradient(listOf(Palette.Accent.copy(alpha = 0.14f), Color.Transparent), center = p2, radius = size.width * 0.6f), radius = size.width * 0.6f, center = p2)
+        }
+
+        if (song == null) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("还没有播放中的歌曲", color = Palette.TextSecondary) }
+            return@Box
+        }
+
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            // ---------- 顶部栏（下拉手势区域） ----------
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures(
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                dragVel = dragAmount * 60f
+                                onDragBy(dragAmount)
+                            },
+                            onDragEnd = { onDragEnd(dragVel) },
+                            onDragCancel = { dragVel = 0f }
+                        )
+                    }
+            ) {
+                Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.width(38.dp).height(4.dp).clip(CircleShape).background(Color(0x55FFFFFF)))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RoundIconButton(size = 42.dp, background = Color(0x1FFFFFFF), border = Color(0x1FFFFFFF), onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onCollapse()
+                    }) { Icon(Icons.Rounded.KeyboardArrowDown, "收起", tint = Color.White, modifier = Modifier.size(26.dp)) }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Eyebrow("NOW PLAYING", Color(0xCCFFFFFF))
+                        val sub = buildString {
+                            append(if (song.isLocal) "本地文件" else Sources.label(song.source))
+                            append(" · ")
+                            append(song.album.ifBlank { "未知专辑" })
+                        }
+                        Text(sub, color = Color(0xB3FFFFFF), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Row(modifier = Modifier.clip(CircleShape).background(Color(0x1FFFFFFF)).border(1.dp, Color(0x1FFFFFFF), CircleShape).padding(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ViewModePill("封面", !showLyrics) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); showLyrics = false }
+                        ViewModePill("歌词", showLyrics) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); showLyrics = true }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    RoundIconButton(size = 40.dp, background = Color(0x1FFFFFFF), border = Color(0x1FFFFFFF), onClick = onOpenQueue) {
+                        Icon(Icons.AutoMirrored.Rounded.QueueMusic, "播放队列", tint = Color.White, modifier = Modifier.size(21.dp))
+                    }
+                }
+            }
+
+            // ---------- 中部：封面 或 歌词 ----------
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Crossfade(targetState = showLyrics, animationSpec = tween(320), label = "coverLyrics") { lyricsMode ->
+                    if (!lyricsMode) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(Unit) {
+                                    detectVerticalDragGestures(
+                                        // 下拉：跟随手指下移（松手后按距离/速度决定收起或 spring 回弹）；上滑：松手切到歌词
+                                        onDragEnd = {
+                                            if (dragVel < -500f) showLyrics = true
+                                            else onDragEnd(dragVel)
+                                        },
+                                        onVerticalDrag = { change, dragAmount -> change.consume(); dragVel = dragAmount * 60f; onDragBy(dragAmount) },
+                                        onDragCancel = { dragVel = 0f; onDragEnd(0f) }
+                                    )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AlbumCover(song = song, isPlaying = isPlaying, tint = albumColor, busy = resolving || buffering, resolved = resolved, playingLocal = playingLocal, onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showLyrics = !showLyrics
+                            })
+                        }
+                    } else {
+                        LyricsPanel(
+                            lyric = lyric, lyricIndex = lyricIndex, positionMs = position, tint = albumColor,
+                            fontScale = lyricScale, onSeekLine = { ms -> app.playback.seekTo(ms) },
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp).pointerInput(Unit) {
+                                detectVerticalDragGestures(
+                                    onVerticalDrag = { change, dragAmount -> change.consume(); dragVel = dragAmount * 60f; if (dragAmount > 0) onDragBy(dragAmount * 0.8f) },
+                                    onDragEnd = { if (dragVel > 1300f) onCollapse(); else onDragEnd(dragVel) },
+                                    onDragCancel = { dragVel = 0f }
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+
+            // ---------- 错误提示条 ----------
+            AnimatedVisibility(visible = error != null, enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut()) {
+                val msg = error
+                if (msg != null) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                            .background(Palette.Bad.copy(alpha = 0.16f)).border(1.dp, Palette.Bad.copy(alpha = 0.45f), RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.ErrorOutline, null, tint = Palette.Bad, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(msg, color = Color(0xFFFFC9D0), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.width(8.dp))
+                        Row(
+                            Modifier.clip(CircleShape).background(Palette.Bad).pressScale(0.92f, true) { app.playback.retryCurrent() }.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Refresh, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("重试", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+
+            // ---------- 歌曲信息 + 音质/大小标签 ----------
+            Column(Modifier.fillMaxWidth().padding(horizontal = 26.dp)) {
+                Text(song.title, color = Color.White, style = MaterialTheme.typography.headlineLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    buildString {
+                        append(song.artist)
+                        if (song.album.isNotBlank()) append("  —  ").append(song.album)
+                    },
+                    color = Color(0xB8FFFFFF), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(12.dp))
+                NowPlayingQualityRow(song = song, resolved = resolved, playingLocal = playingLocal)
+                Spacer(Modifier.height(14.dp))
+            }
+
+            // ---------- 进度条 ----------
+            SeekBar(
+                positionMs = position,
+                durationMs = if (duration > 0) duration else song.duration * 1000L,
+                bufferedMs = buffered,
+                enabled = !resolving,
+                onSeek = { ms ->
+                    app.playback.seekTo(ms)
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                },
+                modifier = Modifier.padding(horizontal = 24.dp)
+            )
+
+            // ---------- 控制按钮 ----------
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                val modeIcon = when (playMode) {
+                    PlayMode.ORDER -> Icons.Rounded.Repeat
+                    PlayMode.REPEAT_ONE -> Icons.Rounded.RepeatOne
+                    PlayMode.SHUFFLE -> Icons.Rounded.Shuffle
+                }
+                val modeColor = if (playMode == PlayMode.ORDER) Color(0xCCFFFFFF) else Palette.Accent2
+                RoundIconButton(size = 44.dp, background = Color.Transparent, onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    app.showToast(app.playback.cyclePlayMode().label)
+                }) { Icon(modeIcon, playMode.label, tint = modeColor, modifier = Modifier.size(23.dp)) }
+
+                RoundIconButton(size = 58.dp, background = Color(0x1FFFFFFF), border = Color(0x24FFFFFF), onClick = { app.playback.previous() }) {
+                    Icon(Icons.Rounded.SkipPrevious, "上一首", tint = Color.White, modifier = Modifier.size(34.dp))
+                }
+
+                PlayPauseOrb(isPlaying = isPlaying, busy = resolving || buffering, onClick = { app.playback.togglePlayPause() })
+
+                RoundIconButton(size = 58.dp, background = Color(0x1FFFFFFF), border = Color(0x24FFFFFF), onClick = { app.playback.next() }) {
+                    Icon(Icons.Rounded.SkipNext, "下一首", tint = Color.White, modifier = Modifier.size(34.dp))
+                }
+
+                val speedLabel = when {
+                    abs(speed - 1f) < 0.01f -> "1.0x"
+                    abs(speed - 0.75f) < 0.01f -> "0.75x"
+                    else -> String.format(Locale.ROOT, "%.2f".trimEnd('0').let { if (it.endsWith(".")) it + "0" else it }, speed).trimEnd('0').let { if (it.endsWith(".")) it + "0x" else it + "x" }
+                }
+                RoundIconButton(size = 44.dp, background = Color.Transparent, onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    val speeds = listOf(1f, 1.25f, 1.5f, 2f, 0.75f, 0.5f)
+                    val next = speeds[(speeds.indexOfFirst { abs(it - speed) < 0.01f } + 1) % speeds.size]
+                    app.playback.setSpeed(next)
+                    app.showToast("倍速 ${next}x")
+                }) {
+                    Text(speedLabel, color = if (abs(speed - 1f) > 0.01f) Palette.Accent2 else Color(0xCCFFFFFF), style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold, fontSize = 13.sp))
+                }
+            }
+
+            // ---------- 音量 ----------
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 30.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val volIcon = if (volume <= 0.01f) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp
+                Icon(volIcon, "音量", tint = Color(0xCCFFFFFF), modifier = Modifier.size(19.dp))
+                Spacer(Modifier.width(12.dp))
+                VolumeSlider(value = volume, onChange = { app.playback.setVolume(it) }, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(12.dp))
+                Text("${(volume * 100).roundToInt()}%", color = Color(0x99FFFFFF), style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), modifier = Modifier.width(38.dp), textAlign = TextAlign.End)
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+/** 顶部栏的 封面/歌词 小胶囊：选中为暖白实心墨字 */
+@Composable
+private fun ViewModePill(text: String, selected: Boolean, onClick: () -> Unit) {
+    val bg by animateColorAsState(if (selected) Palette.TextPrimary else Color.Transparent, tween(180), label = "pill")
+    Box(
+        modifier = Modifier.clip(CircleShape).background(bg).pressScale(0.92f, true, onClick).padding(horizontal = 13.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, color = if (selected) Palette.Ink else Color(0xB3FFFFFF), style = MaterialTheme.typography.labelMedium.copy(fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium))
+    }
+}
+
+/**
+ * 专辑封面（不再画仿黑胶）：圆角大封面 + 投影；播放时缓慢呼吸并带一圈金色光晕，
+ * 暂停时轻微上浮回弹；解析/缓冲时中心显示进度环。点击可切到歌词。
+ */
+@Composable
+private fun AlbumCover(song: Song, isPlaying: Boolean, tint: Color, busy: Boolean, resolved: ResolvedUrl?, playingLocal: Boolean, onClick: () -> Unit) {
+    val breath by rememberInfiniteTransition(label = "breath").animateFloat(1f, 1.018f, infiniteRepeatable(tween(2600, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "breathA")
+    val glow by rememberInfiniteTransition(label = "glow").animateFloat(0.35f, 1f, infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "glowA")
+    val lift by animateFloatAsState(if (isPlaying) 1f else 0.985f, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessLow), label = "lift")
+    // 切换封面时的交叉淡入 + 轻微放大
+    val appear = remember(song.key) { Animatable(0.92f) }
+    LaunchedEffect(song.key) { appear.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow)) }
+
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val maxD = minOf(maxWidth.value, maxHeight.value)
+        val d = (maxD * 0.74f).coerceIn(150f, 310f).dp
+        Box(contentAlignment = Alignment.Center) {
+            // 暖色底光（随音乐呼吸）
+            Canvas(Modifier.size(d + 110.dp)) {
+                val ga = (if (isPlaying) 0.50f else 0.26f) * glow
+                drawCircle(Brush.radialGradient(listOf(tint.copy(alpha = ga), Color.Transparent)), radius = size.minDimension / 2)
+            }
+            // 封面下方的“倒影/投影”椭圆
+            Canvas(Modifier.size(d).offset(y = d + 10.dp).height(36.dp).width(d * 0.8f)) {
+                drawOval(Brush.radialGradient(listOf(Color(0x99000000), Color.Transparent), center = Offset(size.width / 2, size.height / 2), radius = size.width / 2))
+            }
+            Box(
+                modifier = Modifier
+                    .size(d)
+                    .graphicsLayer {
+                        val s = lift * appear.value * (if (isPlaying) breath else 1f)
+                        scaleX = s; scaleY = s
+                    }
+                    .pressScale(0.97f, true, onClick)
+                    .clip(RoundedCornerShape(28.dp))
+                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(28.dp))
+            ) {
+                CoverImage(song, Modifier.fillMaxSize(), RoundedCornerShape(28.dp))
+                // 顶部柔光
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x22FFFFFF), Color.Transparent, Color(0x33000000)))))
+                if (busy) {
+                    Box(Modifier.fillMaxSize().background(Color(0x66000000)), contentAlignment = Alignment.Center) {
+                        LoadingRing(size = 38.dp, stroke = 3.dp, color = Palette.Accent2)
+                    }
+                }
+            }
+            // 封面角标：以实际解析到的音质为准（解析中显示目标音质），并带上文件大小
+            val actual = resolved?.quality?.takeIf { it.isNotBlank() && it != "local" }
+            val badgeText = when {
+                busy -> "正在解析 ${Quality.badge(song.qualities.firstOrNull() ?: Quality.FLAC)}…"
+                playingLocal -> "本地文件${resolved?.quality?.takeIf { it.isNotBlank() && it != "local" }?.let { " · " + Quality.badge(it) } ?: ""} · 0 积分"
+                actual != null -> {
+                    val lossless = Quality.isLossless(actual)
+                    val size = resolved.size.takeIf { it > 0 } ?: QualityPlan.availableSize(song.qualityInfo, actual)
+                    (if (lossless) "无损音质 · ${Quality.badge(actual)}" else "${Quality.badge(actual)} · ${Quality.levelText(actual)}") + (if (size > 0) " · " + Text.fmtSize(size) else "")
+                }
+                else -> null
+            }
+            if (badgeText != null) {
+                val good = busy || playingLocal || (actual != null && Quality.isLossless(actual))
+                Row(
+                    modifier = Modifier.align(Alignment.TopStart).offset(x = 6.dp, y = 4.dp).clip(CircleShape).background(Color(0xCC0A0A0F)).border(1.dp, Color(0x33FFFFFF), CircleShape).padding(horizontal = 11.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.size(5.dp).clip(CircleShape).background(if (good) Palette.Good else Palette.Accent2))
+                    Spacer(Modifier.width(6.dp))
+                    Text(badgeText, color = Color.White, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.5.sp))
+                }
+            }
+        }
+    }
+}
+
+/** 大播放按钮：琥珀渐变圆 + 按压缩放 + 播放时呼吸光环 */
+@Composable
+private fun PlayPauseOrb(isPlaying: Boolean, busy: Boolean, onClick: () -> Unit) {
+    val breathe by rememberInfiniteTransition(label = "orb").animateFloat(1f, 1.14f, infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "orbA")
+    Box(contentAlignment = Alignment.Center) {
+        if (isPlaying && !busy) {
+            Canvas(Modifier.size(96.dp).graphicsLayer { scaleX = breathe; scaleY = breathe; alpha = ((1.14f - breathe) / 0.14f).coerceIn(0f, 1f) * 0.7f }) {
+                drawCircle(Brush.radialGradient(listOf(Palette.Accent.copy(alpha = 0.45f), Color.Transparent)), radius = size.minDimension / 2)
+            }
+        }
+        Box(
+            modifier = Modifier
+                .pressScale(0.88f, true, onClick)
+                .size(78.dp)
+                .clip(CircleShape)
+                .background(Palette.BrandGradient)
+                .border(1.5.dp, Color(0x55FFFFFF), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            AnimatedContent(targetState = busy to isPlaying, transitionSpec = { (scaleIn(spring(dampingRatio = 0.5f)) + fadeIn(tween(120))) togetherWith (scaleOut(tween(120)) + fadeOut(tween(120))) }, label = "orbIcon") { st ->
+                when {
+                    st.first -> LoadingRing(size = 30.dp, stroke = 3.dp, color = Palette.Ink)
+                    st.second -> Icon(Icons.Rounded.Pause, "暂停", tint = Palette.Ink, modifier = Modifier.size(40.dp))
+                    else -> Icon(Icons.Rounded.PlayArrow, "播放", tint = Palette.Ink, modifier = Modifier.size(42.dp))
+                }
+            }
+        }
+    }
+}
+
+/** 正在播放页的音质/大小信息：来源 · 实际解析音质/等级 · 大小/码率 · 本地/缓存/在线 */
+@Composable
+private fun NowPlayingQualityRow(song: Song, resolved: ResolvedUrl?, playingLocal: Boolean) {
+    val infos = song.qualityInfo
+    val pref = (LocalContext.current.applicationContext as? WxApp)?.settings?.state?.value?.defaultQuality ?: Quality.FLAC
+    val actualQ = resolved?.quality?.takeIf { it.isNotBlank() && it != "local" }
+    val items = ArrayList<Pair<String, Color>>()
+    items += (if (song.isLocal) "本地文件" else Sources.label(song.source)) to (if (playingLocal) Palette.Good else Color(0xFFD9D2C6))
+    if (actualQ != null) {
+        val lossless = Quality.isLossless(actualQ)
+        val color = if (lossless) Palette.Good else if (actualQ == "320k" || actualQ == "192k") Palette.Accent2 else Palette.TextSecondary
+        val level = Quality.levelText(actualQ)
+        items += (Quality.badge(actualQ) + if (level.isNotBlank()) " · $level" else "") to color
+        val size = (resolved?.size ?: 0L).takeIf { it > 0 } ?: QualityPlan.availableSize(infos, actualQ)
+        val br = (resolved?.bitrate ?: 0).takeIf { it > 0 } ?: QualityPlan.availableBitrate(infos, actualQ)
+        if (size > 0) items += Text.fmtSize(size) to Palette.Gold
+        else if (br > 0) items += Text.fmtBitrateKbps(br) to Palette.Gold
+        val ext = resolved?.ext?.uppercase(Locale.ROOT).orEmpty()
+        if (ext.isNotBlank() && ext != Quality.badge(actualQ)) items += ext to Palette.TextSecondary
+    } else if (playingLocal) {
+        val q = resolved?.quality.orEmpty()
+        if (q.isNotBlank() && q != "local") items += Quality.badge(q) to Palette.Good
+        items += "0 积分" to Palette.Good
+    } else {
+        val best = Quality.sorted(infos.map { it.key }).firstOrNull()
+        if (best != null) {
+            val level = Quality.levelText(best)
+            items += (Quality.badge(best) + if (level.isNotBlank()) " · $level" else "") to (if (Quality.isLossless(best)) Palette.Good else Palette.Accent2)
+            val size = QualityPlan.availableSize(infos, best)
+            if (size > 0) items += Text.fmtSize(size) to Palette.Gold
+            val extra = infos.map { it.key }.filter { it != best }.take(2).map { Quality.badge(it) }
+            if (extra.isNotEmpty()) items += ("另含 " + extra.joinToString("/")) to Color(0xB8FFFFFF)
+        }
+        items += ("按 ${Quality.badge(pref)} 解析") to Palette.Accent2
+    }
+    if (resolved?.fromCache == true && !playingLocal) items += ("缓存命中 · 0 积分") to Palette.Accent2
+    if (playingLocal) items += ("0 积分") to Palette.Good
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        for ((text, color) in items.take(5)) {
+            Box(
+                Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0x1FFFFFFF)).border(1.dp, color.copy(alpha = if (color == Color(0xFFD9D2C6)) 0.22f else 0.38f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 3.dp)
+            ) { Text(text, color = color, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.5.sp), maxLines = 1) }
+        }
+    }
+}
+
+// ====================================================================== 进度条（拖动时显示预览时间与剩余时间，松手 seek）
+
+@Composable
+private fun SeekBar(positionMs: Long, durationMs: Long, bufferedMs: Long, enabled: Boolean, onSeek: (Long) -> Unit, modifier: Modifier = Modifier) {
+    var dragging by remember { mutableStateOf(false) }
+    var dragMs by remember { mutableFloatStateOf(0f) }
+    val shown = if (dragging) dragMs.toLong() else positionMs
+    val dur = durationMs.coerceAtLeast(1L)
+    val frac = (shown.toFloat() / dur).coerceIn(0f, 1f)
+    val bufFrac = (bufferedMs.toFloat() / dur).coerceIn(0f, 1f)
+    val thumbScale by animateFloatAsState(if (dragging) 1.8f else 1f, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium), label = "thumb")
+    Column(modifier = modifier.fillMaxWidth()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .pointerInput(enabled, durationMs) {
+                    if (!enabled) return@pointerInput
+                    detectHorizontalDragGestures(
+                        onDragStart = { off ->
+                            dragging = true
+                            dragMs = (off.x / size.width).coerceIn(0f, 1f) * dur
+                        },
+                        onDragEnd = {
+                            if (dragging) { onSeek(dragMs.toLong()); dragging = false }
+                        },
+                        onDragCancel = { dragging = false },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            dragMs = (change.position.x / size.width).coerceIn(0f, 1f) * dur
+                        }
+                    )
+                }
+                .pointerInput(enabled, durationMs) {
+                    if (!enabled) return@pointerInput
+                    detectTapGestures { off -> onSeek(((off.x / size.width).coerceIn(0f, 1f) * dur).toLong()) }
+                }
+        ) {
+            val cy = size.height / 2
+            val trackH = 4.dp.toPx()
+            val r = CornerRadius(trackH / 2, trackH / 2)
+            drawRoundRect(Color(0x33FFFFFF), Offset(0f, cy - trackH / 2), Size(size.width, trackH), r)
+            if (bufFrac > 0.01f) drawRoundRect(Color(0x4DFFFFFF), Offset(0f, cy - trackH / 2), Size(size.width * bufFrac, trackH), r)
+            val w = size.width * frac
+            drawRoundRect(Brush.horizontalGradient(listOf(Color(0xFFFF8A2B), Color(0xFFFFC46B))), Offset(0f, cy - trackH / 2), Size(w.coerceAtLeast(trackH), trackH), r)
+            val tx = w.coerceIn(trackH / 2, size.width - trackH / 2)
+            val tr = 6.5.dp.toPx() * thumbScale
+            drawCircle(Color(0x44FF9A3C), radius = tr * 2f, center = Offset(tx, cy))
+            drawCircle(Color(0xFFFFF4E0), radius = tr, center = Offset(tx, cy))
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(Text.fmtTime((shown / 1000L).toInt()), color = if (dragging) Palette.Accent2 else Color(0xE6FFFFFF), style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+            if (dragging) Text("-" + Text.fmtTime(((dur - shown) / 1000L).coerceAtLeast(0).toInt()), color = Palette.Accent2, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+            else Text(Text.fmtTime((dur / 1000L).toInt()), color = Color(0x99FFFFFF), style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+        }
+    }
+}
+
+// ====================================================================== 音量滑块
+
+@Composable
+private fun VolumeSlider(value: Float, onChange: (Float) -> Unit, modifier: Modifier = Modifier) {
+    Canvas(
+        modifier = modifier
+            .height(30.dp)
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { off -> onChange((off.x / size.width).coerceIn(0f, 1f)) },
+                    onHorizontalDrag = { change, _ -> change.consume(); onChange((change.position.x / size.width).coerceIn(0f, 1f)) }
+                )
+            }
+            .pointerInput(Unit) {
+                detectTapGestures { off -> onChange((off.x / size.width).coerceIn(0f, 1f)) }
+            }
+    ) {
+        val cy = size.height / 2
+        val h = 3.5.dp.toPx()
+        val r = CornerRadius(h / 2, h / 2)
+        drawRoundRect(Color(0x26FFFFFF), Offset(0f, cy - h / 2), Size(size.width, h), r)
+        val w = size.width * value.coerceIn(0f, 1f)
+        drawRoundRect(Brush.horizontalGradient(listOf(Color(0xFFFF9A3C), Color(0xFFFFC46B))), Offset(0f, cy - h / 2), Size(w.coerceAtLeast(h), h), r)
+        drawCircle(Color(0xFFFFF4E0), radius = 6.5.dp.toPx(), center = Offset(w.coerceIn(6.5.dp.toPx(), size.width - 6.5.dp.toPx()), cy))
+    }
+}
+
+// ====================================================================== 歌词面板（逐行同步高亮、当前行放大、滚动居中）
+
+@Composable
+fun LyricsPanel(
+    lyric: com.wxmusic.app.player.PlaybackController.LyricState,
+    lyricIndex: Int,
+    positionMs: Long,
+    tint: Color,
+    fontScale: Float = 1f,
+    onSeekLine: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+    textAlign: TextAlign = TextAlign.Center
+) {
+    val listState = rememberLazyListState()
+    val timed = lyric.lines.isNotEmpty()
+    val plainLines = remember(lyric.plain) { lyric.plain.split('\n').filter { it.isNotBlank() }.map { LrcLine(-1, it) } }
+    val lines: List<LrcLine> = if (timed) lyric.lines else plainLines
+    val count = lines.size
+    val spacing = 18.dp
+    val screenH = LocalConfiguration.current.screenHeightDp
+
+    // 当前行变化时平滑滚动到居中位置
+    LaunchedEffect(lyricIndex, count, timed) {
+        if (timed && count > 0 && lyricIndex >= 0) {
+            val target = (lyricIndex - 3).coerceIn(0, (count - 1).coerceAtLeast(0))
+            listState.animateScrollToItem(target)
+        }
+    }
+
+    when {
+        lyric.loading && count == 0 -> {
+            Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                LoadingRing(size = 30.dp, stroke = 2.5.dp)
+                Spacer(Modifier.height(14.dp))
+                Text("歌词加载中…", color = Color(0xB3FFFFFF), style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        count == 0 -> {
+            Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Box(Modifier.size(64.dp).clip(CircleShape).background(Color(0x1FFFFFFF)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Lyrics, null, tint = Color(0x99FFFFFF), modifier = Modifier.size(30.dp))
+                }
+                Spacer(Modifier.height(14.dp))
+                Text(lyric.error.ifBlank { "暂无歌词" }, color = Color(0xCCFFFFFF), style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(6.dp))
+                Text("支持 LRC 逐行同步 · 纯音乐或 B 站视频可能没有歌词", color = Color(0x80FFFFFF), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+            }
+        }
+        else -> {
+            BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+                val boxScope = this
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize().clipToBounds(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    contentPadding = PaddingValues(top = (screenH * 0.30f).dp, bottom = (screenH * 0.38f).dp),
+                    verticalArrangement = Arrangement.spacedBy(spacing)
+                ) {
+                    itemsIndexed(lines, key = { i, l -> "$i-${l.timeMs}" }) { i, line ->
+                        LyricLineView(
+                            line = line, active = timed && i == lyricIndex, passed = timed && i < lyricIndex, timed = timed,
+                            tint = tint, fontScale = fontScale, align = textAlign,
+                            onClick = { if (timed && line.timeMs >= 0) onSeekLine(line.timeMs) }
+                        )
+                    }
+                }
+                // 上下渐隐遮罩
+                with(boxScope) {
+                    Box(Modifier.fillMaxWidth().height(74.dp).align(Alignment.TopCenter).background(Brush.verticalGradient(listOf(Color(0xE60A0A0F), Color.Transparent))))
+                    Box(Modifier.fillMaxWidth().height(96.dp).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD90C0C12)))))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricLineView(line: LrcLine, active: Boolean, passed: Boolean, timed: Boolean, tint: Color, fontScale: Float, align: TextAlign, onClick: () -> Unit) {
+    // 当前行：放大 1.14、暖金渐变字、加粗；其他行按是否已唱过渐隐
+    val scale by animateFloatAsState(if (active) 1.12f else 1f, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow), label = "lyScale")
+    val alpha by animateFloatAsState(when { active -> 1f; passed -> 0.34f; else -> 0.70f }, tween(340), label = "lyAlpha")
+    val baseColor by animateColorAsState(if (active) Color(0xFFFFE2B8) else Color(0xFFF5F1EA), tween(260), label = "lyColor")
+    val fs = fontScale.coerceIn(0.8f, 1.4f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 22.dp)
+            .graphicsLayer {
+                scaleX = if (active) 1.02f * scale else 1f
+                scaleY = if (active) 1.06f * scale else 1f
+                this.alpha = alpha
+            }
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = timed, onClick = onClick),
+        horizontalAlignment = when (align) {
+            TextAlign.Start -> Alignment.Start
+            TextAlign.End -> Alignment.End
+            else -> Alignment.CenterHorizontally
+        }
+    ) {
+        if (active) {
+            Text(
+                text = line.text.ifBlank { "♪" },
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold, fontSize = (20.5f * fs).sp, lineHeight = (29f * fs).sp, letterSpacing = 0.4.sp),
+                color = baseColor, textAlign = align
+            )
+        } else {
+            Text(
+                text = line.text.ifBlank { "♪" },
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = (16.5f * fs).sp, lineHeight = (25f * fs).sp),
+                color = baseColor, textAlign = align
+            )
+        }
+        if (line.translation.isNotBlank()) {
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = line.translation,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = ((if (active) 13.5f else 12.5f) * fs).sp, lineHeight = (19f * fs).sp),
+                color = if (active) Palette.Accent2.copy(alpha = 0.95f) else Color(0xFFA39E96),
+                textAlign = align
+            )
+        }
+    }
+}

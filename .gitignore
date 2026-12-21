@@ -1,0 +1,14 @@
+.scratch/
+.build-tmp/
+.gradle/
+build/
+app/build/
+build-release.log
+*.iml
+.idea/
+local.properties
+
+# 签名材料只留本机，不进仓库
+signing.properties
+keystore/
+.kotlin/

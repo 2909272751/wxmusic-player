@@ -1,0 +1,239 @@
+package com.wxmusic.app.data
+
+import com.wxmusic.app.core.ApiCodec
+import com.wxmusic.app.core.ApiException
+import com.wxmusic.app.core.QqCodec
+import com.wxmusic.app.core.QqCredential
+import com.wxmusic.app.core.QqProbe
+import com.wxmusic.app.core.QqVkeyResponse
+import com.wxmusic.app.core.ResolvedUrl
+import com.wxmusic.app.core.Song
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.concurrent.TimeUnit
+import kotlin.random.Random
+
+/** QQ 音乐（官方账号音源）直连客户端：搜索 / 取 vkey / 歌词 / 登录态校验，全部手机直连腾讯接口 */
+class QqClient(
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS).readTimeout(16, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true).build()
+) {
+    companion object {
+        const val MUSICU = "https://u.y.qq.com/cgi-bin/musicu.fcg"
+        const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+        /** 搜索无需登录；此处 uin 固定为 0 */
+        private val WEB_COMM = linkedMapOf(
+            "ct" to 24, "cv" to 4747474, "platform" to "yqq.json", "uin" to "0", "format" to "json",
+            "g_tk_new_20200303" to 5381, "g_tk" to 5381, "inCharset" to "utf-8", "outCharset" to "utf-8", "notice" to 0, "needNewCode" to 1
+        )
+    }
+
+    private fun ioErr(e: Throwable): ApiException {
+        val m = when (e) {
+            is UnknownHostException -> "网络不可用：无法连接 QQ 音乐服务器，请检查网络"
+            is SocketTimeoutException -> "请求超时：QQ 音乐服务器响应较慢"
+            is ConnectException -> "连接失败：无法连接 QQ 音乐服务器"
+            is IOException -> "网络异常：${e.message ?: e.javaClass.simpleName}"
+            else -> "请求失败：${e.message ?: e.javaClass.simpleName}"
+        }
+        return ApiException(null, m, isAuth = false, retryable = true, cause2 = e)
+    }
+
+    private fun execute(req: Request): String {
+        try {
+            client.newCall(req).execute().use { r ->
+                val body = r.body?.string() ?: ""
+                if (!r.isSuccessful) throw ApiException(r.code, "QQ 音乐返回 HTTP ${r.code}")
+                return body
+            }
+        } catch (e: ApiException) {
+            throw e
+        } catch (e: InterruptedException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            throw ioErr(e)
+        }
+    }
+
+    private fun postMusicu(payload: JsonObject, cookie: String? = null, referer: String = "https://y.qq.com/"): JsonObject {
+        val rb = Request.Builder().url(MUSICU).header("User-Agent", UA).header("Referer", referer)
+            .post(payload.toString().toRequestBody(JSON_MEDIA))
+        if (!cookie.isNullOrBlank()) rb.header("Cookie", cookie)
+        val body = execute(rb.build())
+        return ApiCodec.parseObject(body)
+    }
+
+    // ------------------------------------------------------------ 搜索（无需登录）
+
+    /** 搜索一页（每页约 10 首）；page 从 1 开始，翻页时携带上一页的 page_start */
+    suspend fun search(keyword: String, page: Int = 1, pageStart: JsonObject? = null): JsonObject = withContext(Dispatchers.IO) {
+        val comm = buildJsonObject { for ((k, v) in WEB_COMM) put(k, if (v is Int) JsonPrimitive(v) else JsonPrimitive(v.toString())) }
+        val param = buildJsonObject {
+            put("search_type", 100)
+            put("query", keyword)
+            put("page_num", 15)
+            put("page_id", page)
+            put("highlight", false)
+            put("grp", false)
+            if (pageStart != null) put("page_start", pageStart)
+        }
+        val payload = buildJsonObject {
+            put("comm", comm)
+            putJsonObject("req_0") {
+                put("module", "music.adaptor.SearchAdaptor"); put("method", "do_search_v2"); put("param", param)
+            }
+        }
+        postMusicu(payload)
+    }
+
+    // ------------------------------------------------------------ vkey（需登录态；无登录态也能探测：全部返回 104003）
+
+    /**
+     * 一次请求探测整条音质链：按顺序给出 filename 数组，返回每项 purl/result。
+     * 凭据为空时以 uin=0 匿名请求（所有项 104003，可据此给出「未登录」提示）。
+     */
+    suspend fun getVkey(mid: String, mediaMid: String, chain: List<QqProbe>, cred: QqCredential?): QqVkeyResponse = withContext(Dispatchers.IO) {
+        val guid = Random.nextLong(100_000_000L, 999_999_999L).toString()
+        val uin = cred?.musicid?.takeIf { it.isNotBlank() } ?: "0"
+        val reqs = QqCodec.buildRequests(chain, mid, mediaMid)
+        val payload = buildJsonObject {
+            put("comm", buildJsonObject {
+                put("uin", uin); put("format", "json"); put("ct", 24); put("cv", 0); put("authst", cred?.musickey ?: "")
+            })
+            putJsonObject("req_0") {
+                put("module", "music.vkey.GetVkey"); put("method", "UrlGetVkey")
+                put("param", buildJsonObject {
+                    put("guid", guid)
+                    put("songmid", buildJsonArray { repeat(reqs.size) { add(JsonPrimitive(mid)) } })
+                    put("songtype", buildJsonArray { repeat(reqs.size) { add(JsonPrimitive(0)) } })
+                    put("uin", uin)
+                    put("loginflag", 1)
+                    put("platform", "20")
+                    put("filename", buildJsonArray { for (r in reqs) add(JsonPrimitive(r.filename)) })
+                })
+            }
+            putJsonObject("req_1") {
+                put("module", "music.audioCdnDispatch.cdnDispatch"); put("method", "GetCdnDispatch")
+                put("param", buildJsonObject { put("guid", guid); put("uid", "0"); put("use_new_domain", 1); put("use_ipv6", 1) })
+            }
+        }
+        val root = postMusicu(payload, cookie = cred?.cookieHeader(), referer = "https://y.qq.com/")
+        QqCodec.parseVkey(root)
+    }
+
+    // ------------------------------------------------------------ 歌词
+
+    suspend fun lyric(mid: String): String = withContext(Dispatchers.IO) {
+        try {
+            val payload = buildJsonObject {
+                put("comm", buildJsonObject { put("ct", 24); put("cv", 0); put("uin", "0"); put("format", "json") })
+                putJsonObject("req") {
+                    put("module", "music.musichallSong.PlayLyricInfo"); put("method", "GetPlayLyricInfo")
+                    put("param", buildJsonObject {
+                        put("songMid", mid); put("songID", 0); put("trans", 0); put("roma", 0); put("qrc", 0); put("type", 1); put("crypt", 0); put("lrc_t", 0)
+                    })
+                }
+            }
+            val root = postMusicu(payload)
+            val lrc = ((root["req"] as? JsonObject)?.get("data") as? JsonObject)?.get("lyric")?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+            if (lrc.isBlank()) return@withContext ""
+            // 上游 lyric 字段为 base64(LRC)；若已是明文（含 '['）则直接返回
+            if (lrc.contains("[00:") || lrc.trimStart().startsWith("[")) return@withContext lrc
+            runCatching { String(android.util.Base64.decode(lrc, android.util.Base64.DEFAULT), Charsets.UTF_8) }.getOrElse { "" }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ""
+        }
+    }
+
+    // ------------------------------------------------------------ 登录态校验
+
+    /** GetLoginUserInfo：返回 (有效, 昵称, VIP 文案) */
+    suspend fun checkLogin(cred: QqCredential): Triple<Boolean, String, String> = withContext(Dispatchers.IO) {
+        try {
+            val payload = buildJsonObject {
+                put("comm", buildJsonObject { put("ct", 24); put("cv", 0); put("uin", cred.musicid); put("format", "json"); put("g_tk", QqCodec.gTk(cred.musickey)) })
+                putJsonObject("req") {
+                    put("module", "music.UserInfo.userInfoServer"); put("method", "GetLoginUserInfo")
+                    put("param", buildJsonObject { put("uin", cred.musicid); put("tmeAppID", "qqmusic") })
+                }
+            }
+            val root = postMusicu(payload, cookie = cred.cookieHeader())
+            QqCodec.parseUserInfo(root)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Triple(false, "", "")
+        }
+    }
+
+    /** 刷新凭证（music.login.LoginServer / Login，loginMode=2）；失败返回 null */
+    suspend fun refresh(cred: QqCredential): QqCredential? = withContext(Dispatchers.IO) {
+        try {
+            val param = buildJsonObject {
+                put("openid", cred.openid)
+                put("access_token", cred.accessToken)
+                put("refresh_token", cred.refreshToken)
+                put("expired_in", cred.expiredAt)
+                put("str_musicid", cred.musicid)
+                put("musicid", cred.musicid.toLongOrNull() ?: 0L)
+                put("musickey", cred.musickey)
+                put("unionid", cred.unionid)
+                put("refresh_key", cred.refreshKey)
+                put("loginMode", 2)
+            }
+            val payload = buildJsonObject {
+                put("comm", buildJsonObject { put("tmeLoginType", cred.loginType) })
+                putJsonObject("req") { put("module", "music.login.LoginServer"); put("method", "Login"); put("param", param) }
+            }
+            val root = postMusicu(payload)
+            if (QqCodec.loginResultCode(root) != 0) return@withContext null
+            QqCodec.parseCredential(root, fallbackLoginType = cred.loginType)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** QQConnect 扫码拿到 code 之后换取凭证 */
+    suspend fun loginByQqCode(code: String): QqCredential? = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject {
+            put("comm", buildJsonObject { put("tmeLoginType", 2) })
+            putJsonObject("req") { put("module", "QQConnectLogin.LoginServer"); put("method", "QQLogin"); put("param", buildJsonObject { put("code", code) }) }
+        }
+        val root = postMusicu(payload)
+        if (QqCodec.loginResultCode(root) != 0) null else QqCodec.parseCredential(root, fallbackLoginType = 2)
+    }
+
+    /** 微信扫码拿到 code 之后换取凭证 */
+    suspend fun loginByWxCode(code: String): QqCredential? = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject {
+            put("comm", buildJsonObject { put("tmeLoginType", 1) })
+            putJsonObject("req") { put("module", "music.login.LoginServer"); put("method", "Login"); put("param", buildJsonObject { put("code", code); put("strAppid", "wx48db31d50e334801") }) }
+        }
+        val root = postMusicu(payload)
+        if (QqCodec.loginResultCode(root) != 0) null else QqCodec.parseCredential(root, fallbackLoginType = 1)
+    }
+}
