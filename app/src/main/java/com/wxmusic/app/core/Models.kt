@@ -98,25 +98,29 @@ object Sources {
     fun isWxApi(key: String): Boolean = key != AUTO && key != Src.QQ_ACCT && key != Src.LOCAL
 }
 
-/** 默认音质选项 */
+/** 默认音质选项（万象来源）。顺序即降级顺序：母带 → FLAC → 320K → 128K */
 object Quality {
+    const val MASTER = "master"
     const val FLAC = "flac"
     const val K320 = "320k"
     const val K128 = "128k"
-    /** 解析降级顺序 */
-    val FALLBACK = listOf(FLAC, K320, K128)
+    /** 解析降级顺序（每个 key 都会真实发给接口；只对声明了该音质的歌尝试，避免白花积分） */
+    val FALLBACK = listOf(MASTER, FLAC, K320, K128)
 
-    fun order(preferred: String): List<String> {
-        val want = when (preferred.lowercase()) {
-            "master", "hires" -> FLAC      // 无损优先从 flac 解析（通用性最好）
-            K320 -> K320
-            K128 -> K128
-            else -> FLAC
-        }
-        return listOf(want) + FALLBACK.filter { it != want }
+    /**
+     * 偏好音质 → 尝试顺序（降级链）。
+     * - master（臻品母带）：master → flac → 320k → 128k（仅酷我真实提供 master；其他源由 QualityPlan 过滤）
+     * - flac / hires / 其他：flac → 320k → 128k
+     * - 320k：320k → 128k；128k：128k
+     */
+    fun order(preferred: String): List<String> = when (preferred.lowercase()) {
+        MASTER -> listOf(MASTER, FLAC, K320, K128)
+        K320 -> listOf(K320, K128)
+        K128 -> listOf(K128)
+        else -> listOf(FLAC, K320, K128)
     }
 
-    /** 卡片上的音质角标顺序：无损类在前，再到 320K / 128K */
+    /** 卡片上的音质角标顺序：母带在前 → 无损类 → 320K / 128K */
     private val rank = listOf("master", "flac", "atmos", "atmos_plus", "dolby", "hires", "ogg640", "320k", "192k", "128k", "96k")
 
     fun sorted(keys: List<String>): List<String> = keys.distinct().sortedBy { rank.indexOf(it.lowercase()).let { i -> if (i < 0) 99 else i } }
@@ -133,6 +137,10 @@ object Quality {
         "192k" -> "192K"
         "128k" -> "128K"
         "96k" -> "96K"
+        "mp3" -> "MP3"
+        "m4a" -> "M4A"
+        "ogg" -> "OGG"
+        "flac" -> "FLAC"
         else -> q.uppercase()
     }
 
@@ -151,12 +159,16 @@ object Quality {
         "192k" -> "较高"
         "128k" -> "标准"
         "96k" -> "流畅"
+        "mp3" -> "MP3 音轨"
+        "m4a" -> "M4A/AAC"
+        "ogg" -> "OGG"
         else -> ""
     }
 
-    /** 音质选项（设置页用） */
+    /** 音质选项（设置页 · 默认播放/下载音质，三元组：key / 标题 / 说明） */
     val CHOICES = listOf(
-        Triple(FLAC, "FLAC 无损", "优先解析无损，失败自动降级 320K / 128K"),
+        Triple(MASTER, "臻品母带（最高）", "优先请求母带 master（酷我约 180–200 MB/首，QMC 加密·App 内实时解密为 FLAC）；无母带时自动降级 FLAC→320K→128K"),
+        Triple(FLAC, "FLAC 无损", "优先解析明文无损 FLAC（约 20–55 MB/首），失败自动降级 320K / 128K"),
         Triple(K320, "320K 高品质", "更省流量、解析更快"),
         Triple(K128, "128K 标准", "最省流量与存储")
     )

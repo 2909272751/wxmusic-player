@@ -111,6 +111,11 @@ class PlaybackController(private val app: WxApp) {
     private val _playingLocal = MutableStateFlow(false)
     val playingLocal: StateFlow<Boolean> = _playingLocal.asStateFlow()
 
+    /** 用户为「当前曲目」单独选择的音质（null = 跟随设置里的默认音质） */
+    private val _songQuality = MutableStateFlow<String?>(null)
+    val songQuality: StateFlow<String?> = _songQuality.asStateFlow()
+    private val songQualityOverride: Map<String, String> get() = app.playbackPrefs   // song.key → 音质（持久化在 WxApp）
+
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
@@ -464,6 +469,36 @@ class PlaybackController(private val app: WxApp) {
         startLoad(song, autoPlay, force = false)
     }
 
+    /** 当前歌实际使用的偏好音质：单曲选择优先，否则用设置里的默认音质 */
+    fun effectiveQuality(song: Song? = _current.value): String {
+        if (song == null) return app.settings.state.value.defaultQuality
+        return songQualityOverride[song.key] ?: app.settings.state.value.defaultQuality
+    }
+
+    /** 解析请求带的偏好音质（对外暴露给下载等复用） */
+    fun preferredFor(song: Song): String = songQualityOverride[song.key] ?: app.settings.state.value.defaultQuality
+
+    /**
+     * 为当前曲目切换音质并立即重新解析播放（如 选中「臻品母带」→ 请求 master，经 QMC 解密播放）。
+     * 若该曲/该源不提供所选音质，会按真实降级链降级并在 note 中说明。
+     */
+    fun setSongQuality(quality: String) {
+        val song = _current.value ?: return
+        app.setPlaybackPref(song.key, quality)
+        _songQuality.value = quality
+        app.repo.invalidateUrl(song.source, song.id)
+        startLoad(song, autoPlay = isPlaying.value || player.playWhenReady, force = true)
+    }
+
+    /** 恢复跟随默认音质 */
+    fun clearSongQuality() {
+        val song = _current.value ?: return
+        app.setPlaybackPref(song.key, null)
+        _songQuality.value = null
+        app.repo.invalidateUrl(song.source, song.id)
+        startLoad(song, autoPlay = isPlaying.value || player.playWhenReady, force = true)
+    }
+
     private fun startLoad(song: Song, autoPlay: Boolean, force: Boolean) {
         val token = ++loadToken
         loadJob?.cancel()
@@ -481,6 +516,7 @@ class PlaybackController(private val app: WxApp) {
         _lyricIndex.value = -1
         _playingLocal.value = false
         _resolving.value = false
+        _songQuality.value = songQualityOverride[song.key]
         serviceStarter?.invoke()
         onPlayerChanged?.invoke()
 
@@ -505,7 +541,8 @@ class PlaybackController(private val app: WxApp) {
                 }
                 // 2) 在线解析（240s 缓存；命中缓存 0 积分；QQ 账号音源直连腾讯、不走万象积分）
                 _resolving.value = true
-                val pref = app.settings.state.value.defaultQuality
+                val pref = preferredFor(song)
+                app.repo.rememberSong(song)
                 if (song.source == com.wxmusic.app.core.Src.QQ_ACCT) app.repo.rememberQqSong(song)
                 val r = app.repo.resolve(song.source, song.id, pref, force = force)
                 if (token != loadToken) return@launch
@@ -515,8 +552,14 @@ class PlaybackController(private val app: WxApp) {
                 if (song.source == com.wxmusic.app.core.Src.QQ_ACCT) {
                     // 未登录 / 权限不足自动降级时提示
                     app.repo.lastQqDowngrade?.let { app.showToast(it, isError = false) }
-                } else if (r.fromCache) app.ledger.addSaved(if (Quality.isLossless(r.quality)) 1.0 else 0.5)
-                setMedia(r.url, song, isLocal = false)
+                } else {
+                    if (r.fromCache) app.ledger.addSaved(if (Quality.isLossless(r.quality)) 1.0 else 0.5)
+                    // 降级提示（如选了母带但该曲/该源没有母带 → 已降级为 FLAC/320K）
+                    if (r.note.isNotBlank()) app.showToast(r.note, isError = false)
+                }
+                // 酷我 臻品母带/全景声：QMC 加密流 → 用 wxqmc:// 交给 QmcDataSource 边读边解密
+                val playUrl = if (r.encryption == "qmc" && r.ekey.isNotBlank()) com.wxmusic.app.data.MediaHttpFactory.qmcUri(r.url, r.ekey) else r.url
+                setMedia(playUrl, song, isLocal = false)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -597,13 +640,15 @@ class PlaybackController(private val app: WxApp) {
             loadJob = scope.launch {
                 try {
                     _resolving.value = true
-                    val r = app.repo.resolve(song.source, song.id, app.settings.state.value.defaultQuality, force = true)
+                    val r = app.repo.resolve(song.source, song.id, preferredFor(song), force = true)
                     if (token != loadToken) return@launch
                     _resolving.value = false
                     _resolvedInfo.value = r
                     currentUrl = r.url
                     if (song.source == com.wxmusic.app.core.Src.QQ_ACCT) app.repo.lastQqDowngrade?.let { app.showToast(it, isError = false) }
-                    setMedia(r.url, song, isLocal = false)
+                    else if (r.note.isNotBlank()) app.showToast(r.note, isError = false)
+                    val playUrl = if (r.encryption == "qmc" && r.ekey.isNotBlank()) com.wxmusic.app.data.MediaHttpFactory.qmcUri(r.url, r.ekey) else r.url
+                    setMedia(playUrl, song, isLocal = false)
                     player.playWhenReady = true
                 } catch (e: Exception) {
                     if (token != loadToken) return@launch

@@ -69,6 +69,8 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Icon
@@ -515,7 +517,7 @@ private fun NowPlayingContent(
                     color = Color(0xB8FFFFFF), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(12.dp))
-                NowPlayingQualityRow(song = song, resolved = resolved, playingLocal = playingLocal)
+                NowPlayingQualityRow(app = app, song = song, resolved = resolved, playingLocal = playingLocal)
                 Spacer(Modifier.height(14.dp))
             }
 
@@ -707,12 +709,19 @@ private fun PlayPauseOrb(isPlaying: Boolean, busy: Boolean, onClick: () -> Unit)
     }
 }
 
-/** 正在播放页的音质/大小信息：来源 · 实际解析音质/等级 · 大小/码率 · 本地/缓存/在线 */
+/**
+ * 正在播放页的音质/大小信息：来源 · 实际解析音质/等级 · 大小/码率 · 本地/缓存/在线
+ * + 「切换音质」：弹出本曲可选档位（来自接口声明；如酷我 母带 178 MB / FLAC / 320K / 128K），
+ *   选中后立即重新解析——选「臻品母带」时请求 master，QMC 加密流由播放内核实时解密。
+ */
 @Composable
-private fun NowPlayingQualityRow(song: Song, resolved: ResolvedUrl?, playingLocal: Boolean) {
+private fun NowPlayingQualityRow(app: WxApp, song: Song, resolved: ResolvedUrl?, playingLocal: Boolean) {
     val infos = song.qualityInfo
-    val pref = (LocalContext.current.applicationContext as? WxApp)?.settings?.state?.value?.defaultQuality ?: Quality.FLAC
+    val settings by app.settings.state.collectAsState()
+    val userPick = app.playbackPrefs[song.key]
+    val pref = userPick ?: settings.defaultQuality
     val actualQ = resolved?.quality?.takeIf { it.isNotBlank() && it != "local" }
+    var sheetOpen by remember { mutableStateOf(false) }
     val items = ArrayList<Pair<String, Color>>()
     items += (if (song.isLocal) "本地文件" else Sources.label(song.source)) to (if (playingLocal) Palette.Good else Color(0xFFD9D2C6))
     if (actualQ != null) {
@@ -726,6 +735,7 @@ private fun NowPlayingQualityRow(song: Song, resolved: ResolvedUrl?, playingLoca
         else if (br > 0) items += Text.fmtBitrateKbps(br) to Palette.Gold
         val ext = resolved?.ext?.uppercase(Locale.ROOT).orEmpty()
         if (ext.isNotBlank() && ext != Quality.badge(actualQ)) items += ext to Palette.TextSecondary
+        if (resolved?.encryption == "qmc") items += ("QMC·已解密") to Palette.Accent2
     } else if (playingLocal) {
         val q = resolved?.quality.orEmpty()
         if (q.isNotBlank() && q != "local") items += Quality.badge(q) to Palette.Good
@@ -744,11 +754,123 @@ private fun NowPlayingQualityRow(song: Song, resolved: ResolvedUrl?, playingLoca
     }
     if (resolved?.fromCache == true && !playingLocal) items += ("缓存命中 · 0 积分") to Palette.Accent2
     if (playingLocal) items += ("0 积分") to Palette.Good
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        for ((text, color) in items.take(5)) {
-            Box(
-                Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0x1FFFFFFF)).border(1.dp, color.copy(alpha = if (color == Color(0xFFD9D2C6)) 0.22f else 0.38f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 3.dp)
-            ) { Text(text, color = color, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.5.sp), maxLines = 1) }
+    // 降级提示（实际解析低于首选）
+    if (!playingLocal && resolved != null && resolved.note.isNotBlank() && resolved.encryption != "qmc") {
+        items += resolved.note.take(26) to Palette.Warn
+    }
+    Column(Modifier.fillMaxWidth()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            for ((text, color) in items.take(4)) {
+                Box(
+                    Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0x1FFFFFFF)).border(1.dp, color.copy(alpha = if (color == Color(0xFFD9D2C6)) 0.22f else 0.38f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 3.dp)
+                ) { Text(text, color = color, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.5.sp), maxLines = 1) }
+            }
+            // 切换音质入口（本地文件无需；接口声明了多档才显示）
+            if (!song.isLocal && infos.size > 1) {
+                Row(
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Palette.Accent.copy(alpha = 0.22f)).border(1.dp, Palette.Accent.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                        .pressScale(0.93f, true) { sheetOpen = true }.padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Tune, null, tint = Palette.Accent2, modifier = Modifier.size(11.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text("切换音质", color = Palette.Accent2, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.5.sp))
+                }
+            }
+        }
+    }
+    if (sheetOpen) {
+        QualityPickerSheet(app = app, song = song, current = pref, onDismiss = { sheetOpen = false })
+    }
+}
+
+/** 播放页「选择本曲音质」底部弹层：列出接口声明的各档位（大小/码率/是否真实可用/是否需解密），点选即重新解析播放 */
+@Composable
+private fun QualityPickerSheet(app: WxApp, song: Song, current: String, onDismiss: () -> Unit) {
+    val isWx = Sources.isWxApi(song.source)
+    val realAvail = remember(song.qualityInfo, song.source) { QualityPlan.effectiveAvailable(song.source, song.qualities) }
+    // 可选项：真实可用档位（按从高到低）；另加「跟随默认」项
+    val options = remember(song.qualityInfo, realAvail, isWx) {
+        val base = if (isWx) song.qualityInfo.filter { it.key in realAvail } else song.qualityInfo
+        Quality.sorted(base.map { it.key }).mapNotNull { k -> base.firstOrNull { it.key == k } }
+    }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Palette.SurfaceHigh).border(1.dp, Palette.LineStrong, RoundedCornerShape(28.dp)).padding(20.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Eyebrow("PLAYBACK QUALITY", Palette.Accent2, Modifier.weight(1f))
+                RoundIconButton(size = 32.dp, background = Color(0x0FFFFFFF), onClick = onDismiss) { Icon(Icons.Rounded.Close, null, tint = Palette.TextSecondary, modifier = Modifier.size(17.dp)) }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text("选择《${song.title}》播放音质", style = MaterialTheme.typography.headlineSmall, color = Palette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(4.dp))
+            Text("来自 ${Sources.label(song.source)} 的接口声明（不耗积分）；选定后立即按该档位重新解析并播放。", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary)
+            Spacer(Modifier.height(14.dp))
+            for (q in options) {
+                val selected = current == q.key
+                val color = if (Quality.isLossless(q.key)) Palette.Good else if (q.key == "320k" || q.key == "192k") Palette.Accent2 else Palette.TextSecondary
+                val shape = RoundedCornerShape(18.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).pressScale(0.98f, true) {
+                        app.setPlaybackPref(song.key, q.key)
+                        app.playback.setSongQuality(q.key)
+                        val extra = if (q.key == Quality.MASTER) " · QMC 加密流实时解密为 FLAC 播放" else ""
+                        app.showToast("已切换为 ${Quality.badge(q.key)}（${Quality.levelText(q.key)}）$extra")
+                        onDismiss()
+                    }.clip(shape).background(if (selected) color.copy(alpha = 0.14f) else Color(0x06FFFFFF)).border(1.dp, if (selected) color.copy(alpha = 0.7f) else Palette.Line, shape).padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.size(46.dp).clip(RoundedCornerShape(13.dp)).background(color.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                        Text(Quality.badge(q.key), color = color, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold))
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(Quality.levelText(q.key).ifBlank { Quality.badge(q.key) }, color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
+                            if (q.key == Quality.MASTER) {
+                                Spacer(Modifier.width(6.dp))
+                                Box(Modifier.clip(RoundedCornerShape(6.dp)).background(Palette.Gold.copy(alpha = 0.18f)).padding(horizontal = 5.dp, vertical = 1.dp)) { Text("最高", color = Palette.Gold, style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp)) }
+                            }
+                        }
+                        Text(
+                            buildString {
+                                if (q.size > 0) append(Text.fmtSize(q.size)) else append("大小未知")
+                                if (q.bitrate > 0) append(" · ").append(Text.fmtBitrateKbps(q.bitrate))
+                                if (q.key == Quality.MASTER) append(" · 加密容器，App 内解密")
+                            },
+                            color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    Box(
+                        Modifier.size(22.dp).clip(CircleShape).background(if (selected) color else Color.Transparent).border(1.5.dp, if (selected) color else Palette.TextTertiary, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) { if (selected) Icon(Icons.Rounded.CheckCircle, null, tint = Palette.Ink, modifier = Modifier.size(15.dp)) }
+                }
+            }
+            // 跟随默认
+            val follow = app.playbackPrefs[song.key] == null
+            Row(
+                modifier = Modifier.fillMaxWidth().pressScale(0.98f, true) {
+                    app.setPlaybackPref(song.key, null)
+                    app.playback.clearSongQuality()
+                    app.showToast("已恢复跟随默认音质：${Quality.badge(app.settings.state.value.defaultQuality)}")
+                    onDismiss()
+                }.clip(CircleShape).background(Color(0x0DFFFFFF)).border(1.dp, Palette.LineStrong, CircleShape).padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(18.dp).clip(CircleShape).background(if (follow) Palette.TextPrimary else Color.Transparent).border(1.5.dp, if (follow) Palette.TextPrimary else Palette.TextTertiary, CircleShape))
+                Spacer(Modifier.width(10.dp))
+                Text("跟随设置里的默认音质（当前 ${Quality.badge(app.settings.state.value.defaultQuality)}）", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+            }
+            if (isWx && song.source == com.wxmusic.app.core.Src.KUWO && "master" in realAvail) {
+                Spacer(Modifier.height(10.dp))
+                Text("提示：臻品母带只由酷我提供（约 180–200 MB，192kHz/24bit FLAC），经 QMC 加密下发；本 App 实时解密边下边播，下载时也会自动解密保存为 .flac。", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp))
+            }
+            if (song.source == com.wxmusic.app.core.Src.QQ_ACCT) {
+                Spacer(Modifier.height(10.dp))
+                Text("提示：QQ 账号音源的母带/全景声/OGG640 在服务端为加密容器（无 ekey），当前直连明文档位；若所选档位不可用会自动降级并提示。", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp))
+            }
         }
     }
 }

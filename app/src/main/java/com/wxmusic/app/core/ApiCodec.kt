@@ -63,6 +63,52 @@ object ApiCodec {
         else -> if (errcode == null) "网络/解析错误" else "错误码 $errcode"
     }
 
+    /** 按文件头魔数判断真实媒体格式：flac / mp3 / m4a / ogg / mp4(视频) / "" 未知/加密 */
+    fun sniffFormat(head: ByteArray, len: Int = head.size): String {
+        if (len < 4) return ""
+        if (len >= 4 && head[0] == 'f'.code.toByte() && head[1] == 'L'.code.toByte() && head[2] == 'a'.code.toByte() && head[3] == 'C'.code.toByte()) return "flac"
+        if (len >= 4 && head[0] == 'O'.code.toByte() && head[1] == 'g'.code.toByte() && head[2] == 'g'.code.toByte() && head[3] == 'S'.code.toByte()) return "ogg"
+        if (len >= 3 && head[0] == 0x49.toByte() && head[1] == 0x44.toByte() && head[2] == 0x33.toByte()) return "mp3"
+        if ((head[0].toInt() and 0xFF) == 0xFF && (head[1].toInt() and 0xE0) == 0xE0) return "mp3"
+        if (len >= 12 && String(head, 4, 4, Charsets.ISO_8859_1) == "ftyp") {
+            val brand = String(head, 8, 4, Charsets.ISO_8859_1)
+            return if (brand.startsWith("M4A") || brand == "isom" || brand.startsWith("mp4")) "m4a" else "m4a"
+        }
+        return ""
+    }
+
+    /** 真实格式 → 扩展名（m4s/mp4 视频音轨按 m4a 处理） */
+    fun extOfFormat(format: String): String = when (format) {
+        "flac" -> "flac"; "ogg" -> "ogg"; "mp3" -> "mp3"; "m4a" -> "m4a"; else -> ""
+    }
+
+    /** 真实格式判定对应的音质档位（雨露均沾地按真实内容校正回显的 quality） */
+    fun qualityFromFormat(format: String): String = when (format) {
+        "flac" -> "flac"; "ogg" -> "atmos"; "mp3" -> "mp3"; "m4a" -> "m4a"; else -> ""
+    }
+
+    /**
+     * 用真实文件头校正「声称的音质」：
+     * - 声称 flac/hires 但实际是 mp3 → 实际按 320k/128k 按文件大小或码率未知时记为 "mp3"
+     * - 声称 320k/128k 但实际是 flac → 实际就是 flac
+     * 返回校正后的 quality key（无法判断时原样返回）。
+     */
+    fun correctQuality(claimed: String, format: String, size: Long): String {
+        val c = claimed.lowercase()
+        when (format) {
+            "flac" -> return if (c == "master" || c == "atmos") c else "flac"
+            "ogg" -> return if (c == "atmos" || c == "atmos_plus") "atmos" else "ogg640"
+            "mp3" -> return when {
+                c == "128k" || c == "96k" -> c
+                c == "320k" || c == "192k" -> c
+                size in 1..2_500_000 -> "128k"
+                else -> "320k"
+            }
+            "m4a" -> return if (c == "hires") "flac" else "m4a"
+            else -> return claimed
+        }
+    }
+
     // ------------------------------------------------------------------ search
 
     /** 解析搜索结果列表 */

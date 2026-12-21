@@ -3,8 +3,13 @@ package com.wxmusic.app.data
 import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.C
+import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import com.wxmusic.app.core.QmcCipher
+import com.wxmusic.app.core.QmcCrypto
+import okhttp3.Request
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
@@ -64,6 +69,115 @@ class MediaHttpFactory(
             val ref = refererFor(dataSpec.uri.toString()) ?: return dataSpec
             return dataSpec.withRequestHeaders(Collections.singletonMap("Referer", ref))
         }
+
+        /**
+         * 加密播放地址编码进 MediaItem URI：原 CDN 地址作为 `u` 参数，ekey 作为 `e` 参数（以 okhttp 的编码）。
+         * 这样 ExoPlayer 侧无需改动播放控制逻辑，QmcDataSource 在 open() 时从 URI 取回两者并实时解密。
+         */
+        const val QMC_SCHEME = "wxqmc"
+        fun qmcUri(url: String, ekey: String): String =
+            "$QMC_SCHEME://stream?u=" + com.wxmusic.app.core.UrlCodec.encode(url) + "&e=" + com.wxmusic.app.core.UrlCodec.encode(ekey)
+        fun parseQmcUri(uri: android.net.Uri): Pair<String, String>? {
+            if (uri.scheme != QMC_SCHEME) return null
+            val u = uri.getQueryParameter("u") ?: return null
+            val e = uri.getQueryParameter("e") ?: ""
+            return u to e
+        }
+    }
+
+    /**
+     * QMC 加密音频（酷我 臻品母带 / 全景声 .mflac）边播边解密数据源：
+     * - 每次 read() 从上游 CDN 按当前位置续读密文（OkHttp 流式，不整文件下载、不占内存），
+     *   再按「本块在整个文件中的偏移」用 QmcCipher 原地解密后交给 ExoPlayer
+     * - 拖进度条（seek）：ExoPlayer 带 position 重新 open()，上游按 Range 从新位置取流，QMC 是 1:1 异或流可任意偏移解密
+     * - 若上游不支持 Range（返回 200 而我们请求了中间偏移），仍能正确处理：跳过前 offset 字节
+     */
+    @OptIn(UnstableApi::class)
+    private class QmcDataSource(
+        private val ok: OkHttpClient,
+        private val ua: String,
+        private val upstream: DataSource.Factory? // 可选：本地缓存/普通数据源；null 时直接 OkHttp
+    ) : BaseDataSource(/* isNetwork = */ true) {
+        private var call: okhttp3.Call? = null
+        private var stream: java.io.InputStream? = null
+        private var cipher: QmcCipher? = null
+        private var uri: android.net.Uri? = null
+        private var responseHeaders: Map<String, List<String>> = emptyMap()
+        private var filePos = 0L
+        private var bytesRemaining = C.LENGTH_UNSET.toLong()
+        private var opened = false
+
+        override fun open(dataSpec: DataSpec): Long {
+            uri = dataSpec.uri
+            val (realUrl, ekey) = parseQmcUri(dataSpec.uri) ?: throw java.io.IOException("无效的加密流地址")
+            cipher = QmcCrypto.cipherFromEkey(ekey)
+            val start = dataSpec.position
+            val rb = Request.Builder().url(realUrl).header("User-Agent", ua)
+            refererFor(realUrl)?.let { rb.header("Referer", it) }
+            if (start > 0 || dataSpec.length != C.LENGTH_UNSET.toLong()) rb.header("Range", "bytes=$start-")
+            val c = ok.newCall(rb.build())
+            call = c
+            val resp = c.execute()
+            val code = resp.code
+            if (!resp.isSuccessful) {
+                resp.close()
+                throw androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException(code, "", null, responseHeaders, dataSpec, ByteArray(0))
+            }
+            responseHeaders = resp.headers.toMultimap()
+            stream = resp.body?.byteStream() ?: throw java.io.IOException("空响应")
+            var skip = 0L
+            if (start > 0 && code == 200) {
+                // 上游忽略了 Range：手动跳过
+                skip = start
+            }
+            if (skip > 0) {
+                var left = skip
+                while (left > 0) {
+                    val s = stream!!.skip(left)
+                    if (s <= 0) { val b = stream!!.read(); if (b < 0) break; left-- } else left -= s
+                }
+            }
+            filePos = start
+            val cl = resp.body?.contentLength() ?: -1L
+            bytesRemaining = when {
+                code == 206 -> if (cl >= 0) cl else C.LENGTH_UNSET.toLong()
+                cl >= 0 -> (cl - skip).coerceAtLeast(0)
+                else -> C.LENGTH_UNSET.toLong()
+            }
+            if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                bytesRemaining = if (bytesRemaining == C.LENGTH_UNSET.toLong()) dataSpec.length else minOf(bytesRemaining, dataSpec.length)
+            }
+            opened = true
+            bytesTransferred(0)
+            return bytesRemaining
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            if (length == 0) return 0
+            if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
+            val want = if (bytesRemaining == C.LENGTH_UNSET.toLong()) length else minOf(length.toLong(), bytesRemaining).toInt()
+            val n = stream?.read(buffer, offset, want) ?: return C.RESULT_END_OF_INPUT
+            if (n < 0) return C.RESULT_END_OF_INPUT
+            cipher?.decrypt(buffer, offset, n, filePos.toInt())
+            filePos += n
+            if (bytesRemaining != C.LENGTH_UNSET.toLong()) bytesRemaining -= n
+            bytesTransferred(n)
+            return n
+        }
+
+        override fun getUri(): android.net.Uri? = uri
+        override fun getResponseHeaders(): Map<String, List<String>> = responseHeaders
+
+        override fun close() {
+            try { stream?.close() } catch (_: Exception) {}
+            stream = null
+            try { call?.cancel() } catch (_: Exception) {}
+            call = null
+            if (opened) {
+                opened = false
+                transferEnded()
+            }
+        }
     }
 
     private val cache: Cache = cacheFor(cacheRoot)
@@ -112,10 +226,37 @@ class MediaHttpFactory(
     }
 
     override fun createDataSource(): DataSource {
-        return CacheDataSource.Factory()
+        val cached = CacheDataSource.Factory()
             .setCache(cache)
             .setUpstreamDataSourceFactory(finalFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
             .createDataSource()
+        // 根据 MediaItem 的 URI scheme 在运行时路由：wxqmc:// → QMC 解密数据源；其余走原有（缓存 + 明文 HTTP）
+        return RoutingDataSource(client, ua, cached)
+    }
+
+    /** 把 DataSource 创建延迟到 open() 时按 scheme 决定（ExoPlayer 每个 MediaItem 调一次 createDataSource，open 才能看到真实 URI） */
+    private class RoutingDataSource(private val ok: OkHttpClient, private val ua: String, private val plain: DataSource) : DataSource {
+        private var delegate: DataSource? = null
+        private var listener: TransferListener? = null
+        override fun addTransferListener(transferListener: TransferListener) {
+            listener = transferListener
+            plain.addTransferListener(transferListener)
+        }
+        override fun open(dataSpec: DataSpec): Long {
+            val d = when {
+                parseQmcUri(dataSpec.uri) != null -> QmcDataSource(ok, ua, null).also { listener?.let { l -> it.addTransferListener(l) } }
+                else -> plain
+            }
+            delegate = d
+            return d.open(dataSpec)
+        }
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int = delegate?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
+        override fun getUri(): android.net.Uri? = delegate?.uri
+        override fun getResponseHeaders(): Map<String, List<String>> = delegate?.responseHeaders ?: emptyMap()
+        override fun close() {
+            try { delegate?.close() } catch (_: Exception) {}
+            delegate = null
+        }
     }
 }

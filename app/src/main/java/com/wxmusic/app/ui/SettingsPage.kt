@@ -360,7 +360,7 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
 
         // ============ 默认播放音质 ============
         item(key = "qual") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "03", title = "默认播放音质", subtitle = "在线播放解析时优先请求的音质；源不支持时自动依次降级：FLAC → 320K → 128K。") {
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "03", title = "默认播放音质", subtitle = "在线播放解析时优先请求的音质；源/歌曲不支持时自动依次降级：臻品母带 → FLAC → 320K → 128K。选「臻品母带」时，酷我曲目会走 master（约 180–200 MB，加密 .mflac 实时解密为 FLAC 播放）；其他来源只声明 FLAC 及以下时不会浪费积分去请求母带。") {
                 QualityChoices(selected = s.defaultQuality) { key ->
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     app.settings.update { it.copy(defaultQuality = key) }
@@ -387,7 +387,7 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                 // 统计本地文件里实际降级下载的比例提示（有 320K/128K 本地文件时提示）
                 local.count { it.localQuality.isNotBlank() && !Quality.isLossless(it.localQuality) }
             }
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "04", title = "默认下载音质", subtitle = "下载到手机（Music/${LibraryStore_ALBUM}/）时优先请求的音质；同样按 FLAC → 320K → 128K 自动降级。FLAC 文件较大（约 30–60 MB/首），选 320K 更省流量与存储。") {
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "04", title = "默认下载音质", subtitle = "下载到手机（Music/${LibraryStore_ALBUM}/）时优先请求的音质；同样按 臻品母带 → FLAC → 320K → 128K 自动降级。选「臻品母带」时酷我会下载加密 .mflac 并在手机内边下边解密，保存为明文 .flac（约 180–200 MB/首）。") {
                 QualityChoices(selected = s.downloadQuality) { key ->
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     app.settings.update { it.copy(downloadQuality = key) }

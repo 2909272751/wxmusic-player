@@ -150,12 +150,13 @@ class CoreLogicTest {
     @Test fun qualityOrder_fallback() {
         assertEquals(listOf("flac", "320k", "128k"), Quality.order("flac"))
         assertEquals(listOf("flac", "320k", "128k"), Quality.order("hires"))
-        assertEquals(listOf("320k", "flac", "128k"), Quality.order("320k"))
-        assertEquals(listOf("128k", "flac", "320k"), Quality.order("128k"))
+        assertEquals(listOf("master", "flac", "320k", "128k"), Quality.order("master"))
+        assertEquals(listOf("320k", "128k"), Quality.order("320k"))
+        assertEquals(listOf("128k"), Quality.order("128k"))
         // 计划：声明只有 128k 的歌不浪费积分去试 flac/320k
         assertEquals(listOf("128k"), QualityPlan.plan("flac", listOf("128k")))
         assertEquals(listOf("flac", "128k"), QualityPlan.plan("flac", listOf("flac", "128k")))
-        assertEquals(listOf("320k", "flac"), QualityPlan.plan("320k", listOf("flac", "320k")))
+        assertEquals(listOf("320k"), QualityPlan.plan("320k", listOf("flac", "320k")))
         assertEquals(listOf("flac", "320k", "128k"), QualityPlan.plan("flac", emptyList()))
         assertEquals(55396270L, QualityPlan.availableSize(ApiCodec.parseSearch("kuwo", ApiCodec.parseObject(kuwoSample))[0].qualityInfo, "flac"))
     }

@@ -1,9 +1,10 @@
-# 万象点歌台（WxMusic）v1.1.0
+# 万象点歌台（WxMusic）v1.2.0
 
 专门深度适配 **万象数据 API（api.vsaa.cn）** 的 Android 音乐播放器：手机原生客户端**直连**万象 API 搜索 / 解析 / 歌词，音频**直连 CDN** 播放，**不依赖任何自建服务器**。
 
 - 设计语言「Nocturne · 夜曲」：墨黑底 + 暖琥珀主色，杂志编辑式大标题与细发丝线（Jetpack Compose + Material 3，中文界面）
-- 产物：`dist/万象点歌台-v1.1.0.apk`（正式签名 v2，14.4 MB；包名 `com.wxmusic.app`，minSdk 26 / targetSdk 35）
+- 产物：`dist/万象点歌台-v1.2.0.apk`（正式签名 v2，14.4 MB；包名 `com.wxmusic.app`，minSdk 26 / targetSdk 35）
+- v1.2.0 修复：**臻品母带可真正解析/播放/下载**（酷我 master 约 180–200 MB，QMC 加密流在 App 内实时解密为 FLAC，边下边播、下载落盘即明文 `.flac`）；设置与播放页新增母带档位与逐曲音质选择；修正咪咕/网易云假音质档位、按文件魔数校正真实格式
 - v1.1.0 新增：**官方 QQ 音乐账号音源「QQ账号」**（直连腾讯接口、不走万象积分，支持 臻品母带 / 全景声 / Hi-Res / FLAC / OGG640 / 320K / 128K，QQ / 微信扫码登录 + Cookie 粘贴登录，自动降级提示）
 
 ## 功能一览
@@ -20,6 +21,18 @@
 | 设置 | API Key（预填测试 Key，可改 / 显示隐藏 / 保存并验证）、**默认音源**、**默认播放音质**、**默认下载音质**（各三档 FLAC/320K/128K）、优先本地、积分规则说明、歌词字号、缓存管理（播放缓存/封面/歌词/地址缓存分别清理与统计）、本机积分估算、关于 |
 | 动画/体验 | 封面主色提取（Palette）染色播放页背景与模糊封面；列表行整行弹性按压；迷你播放条为悬浮胶囊；全屏播放页从底部上滑展开、**下拉跟随手指 + spring 回弹收起**（封面区与歌词区均可下拉；上滑切歌词）；播放按钮呼吸光环；加载 shimmer；页面切换滑入淡入；自定义 Toast；预测性返回（全屏播放页/队列/其他 Tab 逐级返回）；Edge-to-Edge；启动即用不等网络 |
 | 其他 | 积分消耗估算胶囊（点击看明细，命中缓存/本地记为省下）；首次在线搜索前积分提示；Key 无效时引导去设置；QQ 音乐标注维护中（errcode 11006）；离线提示条 |
+
+## 音质档位与「臻品母带」（v1.2.0）
+
+- 设置「默认播放音质 / 默认下载音质」共四档：**臻品母带（最高）→ FLAC 无损 → 320K → 128K**；降级链 `Quality.order("master") = master → flac → 320k → 128k`，`flac → 320k → 128k`，`320k → 128k`。
+- **只对该歌声明的真实音质尝试**：`QualityPlan.effectiveAvailable(source, …)` 按来源过滤假档（咪咕的 master/hires 一律是 128K 回退、网易云 hires 即同一 FLAC、酷我 hires/flac24bit 是降级回退——都隐藏/不请求）；解析前计划仅包含可用档位，避免白花积分。
+- **解析后按文件魔数校正**：取首 2 KB（Range）嗅探 `fLaC / ID3 / OggS / ftyp`，声称 hires 实为 FLAC → 显示 FLAC；声称 FLAC 实为 MP3 → 按大小记 128K/320K；不再被接口 `quality` 回显误导。
+- **臻品母带如何拿到**：万象 `musicSource?quality=master` 只返回加密 `.mflac`（无 ekey）；App 直连酷我旧接口 `nmobi.kuwo.cn/mobi.s?type=convert_url_with_sign&br=20900kmflac`（免费、不耗万象积分）拿 url + ekey（全景声 20201/20501 同理；接口失败自动降级 FLAC）。实测《晴天》→ 186,980,254 字节，解密后为 `fLaC` **192 kHz / 24 bit / 2ch**。
+- **QMC 解密（纯 Kotlin `core/QmcCrypto.kt`，参考开源实现自行移植）**：ekey → 自定义 DES("ylzsxkwm") → rawKey → TC-TEA（含 EncV2 双层）→ 512 字节 key → Rc4Cipher（首 128 字节查表 + 5120 字节分段 RC4）；≤300 字节走 MapCipher。1:1 异或流、可任意偏移随机访问 → 拖动进度条无需整文件下载。
+- **播放**：`MediaHttpFactory` 新增 `QmcDataSource`（`wxqmc://` scheme 路由）：按 ExoPlayer 请求位置 Range 拉密文、原地解密后喂给解码器，边下边播；普通地址仍走原 缓存/Referer 管道。
+- **下载**：下载流的每个 64 KB 块先解密再落盘，`.part` 即明文；完成后直接发布为 `Music/万象点歌台/歌手 - 歌名.flac`（断点续传按已写偏移继续解密）。
+- **逐曲音质选择**：歌曲行「音质摘要」展开后每档可点（首选/默认/选母带 标记）；播放页标签旁的「切换音质」弹出档位面板（大小/码率/是否加密）→ 选定即重新解析播放；选择持久化（`playback_prefs.json`），下载也沿用该曲所选音质。降级/加密/未登录等以 toast 与标签说明（如「已自动降级为 FLAC」「QMC·已解密」）。
+- 局限：QQ 账号音源高档位若为加密容器且无 ekey 时自动跳过取可播明文档位并提示；酷我 母带/全景声 之外的来源不存在真实母带。
 
 ## QQ 音乐账号音源（官方直连，0 积分）
 
@@ -91,7 +104,7 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 ## 发布
 
 - GitHub 仓库（private）：<https://github.com/2909272751/wxmusic-player>（分支 `main`，tag `v1.1.0`）
-- Release v1.1.0：<https://github.com/2909272751/wxmusic-player/releases/tag/v1.1.0>，附件 `wxmusic-player-v1.1.0.apk`（与本目录 `dist/万象点歌台-v1.1.0.apk` 相同，SHA-256 `fd66d355e776dbfd…`）
+- Release v1.2.0：<https://github.com/2909272751/wxmusic-player/releases/tag/v1.2.0>，附件 `wxmusic-player-v1.2.0.apk`（与本目录 `dist/万象点歌台-v1.2.0.apk` 相同）；历史 v1.1.0 同仓库
 - 仓库未收录 `keystore/`、`signing.properties`、`.scratch/`、构建缓存；源码内 `SettingsStore.DEFAULT_KEY` 为开发测试用万象 Key，如需公开仓库请先移除或换成占位符。
 
 ## 目录结构
@@ -117,7 +130,7 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 
 ## 安装
 
-1. 把 `dist\万象点歌台-v1.1.0.apk` 传到 Android 手机（Android 8.0 及以上），点击安装并允许「安装未知应用」。
+1. 把 `dist\万象点歌台-v1.2.0.apk` 传到 Android 手机（Android 8.0 及以上），点击安装并允许「安装未知应用」。
 2. 首次启动按提示允许通知权限（用于播放控制与下载进度通知）。
 3. 默认已填入开发测试 Key，可在「设置 → 万象数据 API Key」换成你自己的 Key 并点「验证 Key」。
 4. 想用官方 QQ 音乐（SVIP 音质）：首页来源条向右滑到「QQ账号」，或在「设置 → 02 QQ 音乐账号」点「扫码登录（QQ / 微信）」用手机 QQ/微信扫码，或「粘贴 Cookie」。登录成功后回到首页选择「QQ账号」搜索即可播放。
@@ -125,6 +138,8 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 ## 已知限制
 
 - 万象 API 的「QQ音乐」接口处于维护中（errcode 11006），界面标注维护且不可选；官方账号音源请用「QQ账号」。
+- 臻品母带/全景声仅酷我提供且为 QMC 加密：需要酷我旧接口 `nmobi.kuwo.cn` 可达；不可达时自动降级 FLAC。咪咕/网易云不提供母带。
+- v1.2.0 改动文件：core/Models.kt、core/ApiModels.kt、core/ApiCodec.kt、core/QmcCrypto.kt（新）、data/KuwoClient.kt（新）、data/ApiClient.kt、data/SearchRepository.kt、data/MediaHttpFactory.kt、data/DownloadManager.kt、player/PlaybackController.kt、ui/SearchPage.kt、ui/PlayerUi.kt、ui/SettingsPage.kt、WxApp.kt、app/src/test/…（QmcCryptoTest 新 + 既有断言更新）
 - QQ账号音源的**实际播放**需要有效登录态（真实 QQ / 微信扫码或有效 Cookie），开发环境未持有用户账号，扫码确认与 vkey 成功取链只做到协议层验证（二维码拉取、状态轮询、错误码处理均有实测），见 docs/验证记录.md。
 - 网易云部分付费/会员曲目可能解析失败（返回空地址），会自动降级或提示换来源。
 - B 站音轨为视频音轨，可能没有歌词。

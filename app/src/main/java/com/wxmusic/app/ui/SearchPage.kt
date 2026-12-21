@@ -1140,7 +1140,12 @@ fun qualityBrief(song: Song): String {
 @Composable
 private fun SongQualityDetail(app: WxApp, song: Song, fromRecords: Boolean, modifier: Modifier = Modifier) {
     val pref = app.settings.state.collectAsState().value.defaultQuality
-    val plan = remember(song.qualityInfo, pref) { QualityPlan.plan(pref, song.qualities) }
+    val userPick = app.playbackPrefs[song.key]
+    // 实际生效的音质：该曲手动选择 > 默认音质
+    val effective = userPick ?: pref
+    val plan = remember(song.qualityInfo, effective, song.source) { QualityPlan.plan(effective, song.qualities, song.source) }
+    val realAvail = remember(song.qualityInfo, song.source) { QualityPlan.effectiveAvailable(song.source, song.qualities) }
+    val realInfos = remember(song.qualityInfo, realAvail) { song.qualityInfo.filter { it.key in realAvail } }
     Column(
         modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0x0FFFFFFF)).border(1.dp, Palette.Line, RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -1149,33 +1154,60 @@ private fun SongQualityDetail(app: WxApp, song: Song, fromRecords: Boolean, modi
             Eyebrow("AUDIO SPEC", Palette.Accent2, Modifier.weight(1f))
             Text(if (fromRecords) "入库快照 · 不耗积分" else "搜索快照 · 不耗积分", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall)
         }
-        val losslessCount = song.qualityInfo.count { Quality.isLossless(it.key) }
-        val losslessSize = song.qualityInfo.filter { Quality.isLossless(it.key) }.maxOfOrNull { it.size } ?: 0L
-        val maxBr = song.qualityInfo.maxOfOrNull { it.bitrate } ?: 0
+        val losslessCount = realInfos.count { Quality.isLossless(it.key) }
+        val losslessSize = realInfos.filter { Quality.isLossless(it.key) }.maxOfOrNull { it.size } ?: 0L
+        val maxBr = realInfos.maxOfOrNull { it.bitrate } ?: 0
         Text(
             buildString {
                 append("音效等级：共 ${song.qualityInfo.size} 档，含无损 $losslessCount 档")
                 if (losslessSize > 0) append(" · 最大无损 ${Text.fmtSize(losslessSize)}")
                 if (maxBr > 0) append(" · 峰值码率 ${Text.fmtBitrateKbps(maxBr)}")
+                if ("master" in realAvail) append(" · 支持臻品母带")
             },
             color = Palette.Good, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
         )
+        // 可真实解析的档位：点一下即可设为本曲首选音质（仅万象来源；QQ 账号来自其自身音质链）
+        val selectable = song.source != com.wxmusic.app.core.Src.QQ_ACCT
         for (q in song.qualityInfo) {
-            val isTarget = q.key == plan.firstOrNull() || (plan.firstOrNull() == Quality.FLAC && q.key == "flac")
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            val supported = q.key in realAvail || song.source == com.wxmusic.app.core.Src.QQ_ACCT
+            val isTarget = q.key == plan.firstOrNull()
+            val isUserPick = userPick == q.key
+            Row(
+                Modifier.fillMaxWidth().then(
+                    if (selectable && supported) Modifier.clip(RoundedCornerShape(8.dp)).pressScale(0.97f, true) {
+                        // 选为本曲首选音质：记入用户偏好（用于在线解析与下载），已在播放当前曲则立即按新音质重解析
+                        app.setPlaybackPref(song.key, q.key)
+                        if (app.playback.current.value?.key == song.key) app.playback.setSongQuality(q.key)
+                        app.showToast("《${song.title}》首选音质：${Quality.badge(q.key)}" + if (q.key == Quality.MASTER) "（臻品母带 · QMC 实时解密）" else "")
+                    }.padding(vertical = 2.dp) else Modifier.padding(vertical = 2.dp)
+                ),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 val color = if (Quality.isLossless(q.key)) Palette.Good else if (q.key == "320k" || q.key == "192k") Palette.Accent2 else Palette.TextSecondary
                 Tag(Quality.badge(q.key), color, filled = isTarget)
                 Spacer(Modifier.width(8.dp))
-                Text(Quality.levelText(q.key), color = Palette.TextPrimary, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium), modifier = Modifier.width(50.dp))
+                Text(Quality.levelText(q.key), color = Palette.TextPrimary, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium), modifier = Modifier.width(56.dp))
                 Text(if (q.bitrate > 0) Text.fmtBitrateKbps(q.bitrate) else "码率未知", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                 Text(if (q.size > 0) Text.fmtSize(q.size) else "大小未知", color = if (q.size > 0) Palette.Gold else Palette.TextTertiary, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), textAlign = androidx.compose.ui.text.style.TextAlign.End)
                 Spacer(Modifier.width(8.dp))
-                Box(Modifier.width(40.dp), contentAlignment = Alignment.CenterEnd) {
-                    if (isTarget) Text("将解析", color = Palette.Accent, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                Box(Modifier.width(52.dp), contentAlignment = Alignment.CenterEnd) {
+                    when {
+                        isUserPick -> Text(if (q.key == Quality.MASTER) "首选·加密" else "首选", color = Palette.Accent2, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                        isTarget && userPick != null -> Text("将解析", color = Palette.Accent, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                        isTarget -> Text("默认", color = Palette.Accent, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                        q.key == Quality.MASTER && song.source == com.wxmusic.app.core.Src.KUWO -> Text("选母带", color = Palette.Gold, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                    }
                 }
             }
         }
-        Text("实际解析按「${plan.joinToString(" → ") { Quality.badge(it) }}」依次尝试；网易云部分付费曲目可能解析失败，可换其他来源。", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp))
+        val hint = when {
+            song.source == com.wxmusic.app.core.Src.KUWO && "master" in realAvail -> "点任一档位可设为该曲首选音质：选「母带」时请求 master（约 180–200 MB，加密 .mflac → 播放/下载时实时解密为 FLAC）；实际解析按「${plan.joinToString(" → ") { Quality.badge(it) }}」依次降级。母带与全景声仅酷我提供。"
+            song.source == com.wxmusic.app.core.Src.MIGU -> "咪咕仅提供 FLAC / 320K / 128K 三档真实音质（接口声明的其他档位为回退档，已隐藏）；实际解析按「${plan.joinToString(" → ") { Quality.badge(it) }}」依次降级。"
+            song.source == com.wxmusic.app.core.Src.WANGYI -> "网易云仅提供 FLAC / 320K / 128K 真实档位（Hi-Res 为其 FLAC 同源）；实际解析按「${plan.joinToString(" → ") { Quality.badge(it) }}」依次降级，部分付费曲目可能解析失败。"
+            song.source == com.wxmusic.app.core.Src.QQ_ACCT -> "QQ 账号音源：实测直接请求高解析为加密容器（无 ekey 无法解密），当前仅直连明文档位（FLAC / OGG640 / 320K / 128K），按账号权限自动降级并在设置中扫码登录。"
+            else -> "实际解析按「${plan.joinToString(" → ") { Quality.badge(it) }}」依次尝试；点档位可设为本曲首选音质。"
+        }
+        Text(hint, color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp))
     }
 }
 

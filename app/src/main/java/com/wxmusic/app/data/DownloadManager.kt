@@ -124,6 +124,9 @@ class DownloadManager private constructor(private val app: Context) {
 
     fun activeTasks(): List<DownloadTask> = _tasks.value.filter { it.active }
 
+    /** 用户为某首歌单独选的音质（下载优先用；null 用默认下载音质） */
+    @Volatile var qualityOverride: ((Song) -> String?)? = null
+
     fun enqueue(song: Song, preferredQuality: String) {
         if (song.isLocal) return
         val key = song.key
@@ -144,9 +147,12 @@ class DownloadManager private constructor(private val app: Context) {
             return
         }
         urlRefreshed.remove(key)
-        upsert(DownloadTask(key, song, DownloadStatus.QUEUED, quality = preferredQuality))
+        val prefQ = qualityOverride?.invoke(song) ?: preferredQuality
+        // 记住歌曲声明可用的音质，解析时只尝试这些档位（避免白花积分）
+        repo.rememberSong(song)
+        upsert(DownloadTask(key, song, DownloadStatus.QUEUED, quality = prefQ))
         ensureService()
-        jobs[key] = scope.launch { runTask(key, song, preferredQuality, startAt = 0L) }
+        jobs[key] = scope.launch { runTask(key, song, prefQ, startAt = 0L) }
     }
 
     /** 暂停：取消网络请求，已下载的部分保留（私有目录 .part 可续传；公共目录 MediaStore pending 记录重新打开时从头写） */
@@ -166,7 +172,8 @@ class DownloadManager private constructor(private val app: Context) {
         if (t.status != DownloadStatus.PAUSED) return
         update(key) { it.copy(status = DownloadStatus.QUEUED, error = "") }
         ensureService()
-        jobs[key] = scope.launch { runTask(key, t.song, t.quality.ifBlank { settings.state.value.downloadQuality }, startAt = t.bytes) }
+        val prefQ = qualityOverride?.invoke(t.song) ?: settings.state.value.downloadQuality
+        jobs[key] = scope.launch { runTask(key, t.song, prefQ, startAt = t.bytes) }
     }
 
     /** 取消：停止下载并清理临时文件/记录 */
@@ -250,9 +257,12 @@ class DownloadManager private constructor(private val app: Context) {
                 // 解析失败（可能缓存地址刚失效）强制重新解析一次
                 r = repo.resolve(song.source, song.id, preferredQuality, force = true)
             }
-            val ext = r.ext.ifBlank { Text.guessExt(r.url, r.type, r.quality) }
+            val qmc = r.encryption == "qmc" && r.ekey.isNotBlank()
+            // 加密高档位（酷我母带/全景声）下载后解密为明文 FLAC，保存为 .flac
+            val ext = if (qmc) "flac" else r.ext.ifBlank { Text.guessExt(r.url, r.type, r.quality) }
             val quality = r.quality.ifBlank { preferredQuality }
             if (song.source == com.wxmusic.app.core.Src.QQ_ACCT) repo.lastQqDowngrade?.let { onNotify?.invoke("《${song.title}》$it", false) }
+            else if (r.note.isNotBlank()) onNotify?.invoke("《${song.title}》${r.note}", false)
             update(key) { it.copy(status = DownloadStatus.DOWNLOADING, quality = quality, ext = ext, total = r.size) }
             // 封面离线缓存（失败不影响下载）
             cacheCover(song)
@@ -496,6 +506,8 @@ class DownloadManager private constructor(private val app: Context) {
                         is PrivateSink -> sink.openWrite(append)
                     }
                     written = sink.wrote
+                    // QMC 加密流（酷我母带/全景声）：边下载边按文件偏移 XOR 解密，落盘即明文 FLAC；续传的 .part 已是解密后的明文，偏移从 written 起
+                    val cipher: com.wxmusic.app.core.QmcCipher? = if (r.encryption == "qmc" && r.ekey.isNotBlank()) com.wxmusic.app.core.QmcCrypto.cipherFromEkey(r.ekey) else null
                     update(key) { it.copy(bytes = written, total = total) }
                     val buf = ByteArray(64 * 1024)
                     val src = body.byteStream()
@@ -506,6 +518,7 @@ class DownloadManager private constructor(private val app: Context) {
                         val n = src.read(buf)
                         if (n < 0) break
                         if (n == 0) continue
+                        if (cipher != null) cipher.decrypt(buf, 0, n, written.toInt())
                         out.write(buf, 0, n)
                         written += n
                         sink.wrote = written

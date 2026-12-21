@@ -42,6 +42,24 @@ class WxApp : Application() {
     lateinit var qqAccount: QqAccount
         private set
     val ledger = PointLedger()
+    /** 逐曲首选音质（song.key → quality）：卡片「音质明细」点选 / 播放页音质菜单写入，持久化到本机，在线解析与下载都沿用 */
+    val playbackPrefs = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val playbackPrefsFile by lazy { java.io.File(filesDir, "playback_prefs.json") }
+
+    fun loadPlaybackPrefs() {
+        runCatching {
+            if (playbackPrefsFile.exists()) {
+                playbackPrefsFile.readText().split('\n').mapNotNull { line ->
+                    val i = line.indexOf('='); if (i <= 0) null else line.substring(0, i) to line.substring(i + 1)
+                }.forEach { (k, v) -> playbackPrefs[k] = v }
+            }
+        }
+    }
+
+    fun setPlaybackPref(songKey: String, quality: String?) = synchronized(playbackPrefs) {
+        if (quality == null) playbackPrefs.remove(songKey) else playbackPrefs[songKey] = quality
+        runCatching { playbackPrefsFile.writeText(playbackPrefs.entries.joinToString("\n") { it.key + "=" + it.value }) }
+    }
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** 播放控制器（首次访问时在主线程懒创建；播放服务也复用同一个实例） */
@@ -69,7 +87,10 @@ class WxApp : Application() {
         downloads = DownloadManager.get(this).also {
             it.library = store; it.repo = repo; it.settings = settings
             it.onNotify = { m, err -> showToast(m, err) }
+            // 某首歌在播放页手动选过音质 → 下载时优先用它（否则用默认下载音质）
+            it.qualityOverride = { song -> playbackPrefs[song.key] }
         }
+        loadPlaybackPrefs()
         // 刷新本地已下载文件（后台线程，不阻塞冷启动）
         appScope.launch { runCatching { store.refreshLocal() } }
         // QQ 音乐登录态：启动后在后台校验/自动刷新一次（失败则标记为需重新登录，不阻塞界面）

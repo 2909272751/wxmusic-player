@@ -38,7 +38,9 @@ class SearchRepository(
     val ledger: PointLedger,
     /** 官方 QQ 音乐账号音源（直连腾讯，不走万象积分） */
     private val qq: QqClient? = null,
-    private val qqAccount: QqAccount? = null
+    private val qqAccount: QqAccount? = null,
+    /** 酷我旧接口（直连 nmobi.kuwo.cn）：为 臻品母带 / 全景声 取加密 url + ekey（不走万象、不耗积分） */
+    private val kuwo: KuwoLinkCache? = KuwoLinkCache(KuwoClient())
 ) {
     /** 由 WxApp 在 QqAccount 创建后回填（两者互相需要） */
     var qqAccountRef: QqAccount? = null
@@ -112,7 +114,16 @@ class SearchRepository(
         val deferred = synchronized(urlInFlight) {
             urlInFlight[key] ?: repoScope.async {
                 try {
-                    val r = if (source == Src.QQ_ACCT) resolveQq(id, preferredQuality) else api.resolve(source, id, preferredQuality)
+                    val r = if (source == Src.QQ_ACCT) {
+                        resolveQq(id, preferredQuality).also { if (it.encryption == "qmc" && it.ekey.isBlank()) lastQqDowngrade = "QQ 音乐返回加密文件但缺少解密密钥，已自动切换可播音质" }
+                    } else {
+                        val song = songCache[id]
+                        val avail = song?.qualities ?: emptyList()
+                        api.resolve(source, id, preferredQuality, avail, kuwo).also { r ->
+                            // 命中母带/全景声：记下真实格式 QMC 便于下载文件名
+                            if (r.encryption == "qmc") lastEncryptedNote = r.note
+                        }
+                    }
                     putCachedUrl(key, r)
                     // 实际解析到的音质也登记一份（例如偏好 flac 但降级到 320k，后续偏好 320k 可直接命中）
                     putCachedUrl(cacheKey(source, id, r.quality), r)
@@ -128,7 +139,11 @@ class SearchRepository(
 
     /** QQ 音乐曲目元数据缓存（mid → Song），用于取 media_mid 做 vkey 文件名拼接 */
     private val qqSongCache = ConcurrentHashMap<String, Song>()
-    fun rememberQqSong(song: Song) { if (song.source == Src.QQ_ACCT) qqSongCache[song.id] = song }
+    /** 所有来源的曲目元数据（id → Song）：解析时用于取「该歌声明可用的音质」，只对这些档位尝试，避免白花积分 */
+    private val songCache = ConcurrentHashMap<String, Song>()
+    @Volatile var lastEncryptedNote: String? = null
+    fun rememberQqSong(song: Song) { songCache[song.id] = song; if (song.source == Src.QQ_ACCT) qqSongCache[song.id] = song }
+    fun rememberSong(song: Song) { if (!song.isLocal) songCache[song.id] = song }
 
     /**
      * QQ 音乐解析：一次 vkey 请求探测整条音质链（臻品母带 → 全景声 → Hi-Res → FLAC → OGG640 → 320K → 128K），
@@ -142,7 +157,29 @@ class SearchRepository(
         val mediaMid = cached?.mediaMid.orEmpty()
         val chain = QqQuality.chain(preferredQuality)
         val resp = client.getVkey(mid, mediaMid, chain, cred)
-        val picked = QqCodec.pickFirstPlayable(QqCodec.buildRequests(chain, mid, mediaMid), resp)
+        val reqs = QqCodec.buildRequests(chain, mid, mediaMid)
+        // QQ 的部分高档位直链是加密容器（.mflac/.mgg）且不返回 ekey：短期内无法解密，跳过这些加密项取第一个可播的明文项
+        var picked = QqCodec.pickFirstPlayable(reqs, resp)
+        if (picked != null) {
+            val ext0 = picked.first.probe.ext
+            if (ext0 == ".mflac" || ext0 == ".mgg") {
+                val resp2 = resp // 同一次响应里换下一个非加密项
+                for (r in reqs) {
+                    if (r.probe.ext == ".mflac" || r.probe.ext == ".mgg") continue
+                    val item = resp2.items.firstOrNull { it.filename.equals(r.filename, ignoreCase = true) } ?: continue
+                    if (item.purl.isBlank()) continue
+                    val sips = (resp2.dispatchSip + resp2.sip).filter { it.startsWith("http") }.distinct().ifEmpty { listOf(QqCodec.QQ_FALLBACK_SIP) }
+                    val purl = item.purl.trimStart('/')
+                    val u = if (purl.startsWith("http")) purl else sips.first().trimEnd('/') + "/" + purl
+                    picked = r to u
+                    break
+                }
+                if (picked != null && (picked.first.probe.ext == ".mflac" || picked.first.probe.ext == ".mgg")) {
+                    // 只拿到加密档位
+                    throw ApiException(null, "QQ 音乐当前可用的音质为加密容器（${picked.first.probe.ext}），暂不支持直接播放；可改用 万象 来源的酷我 / 咪咕等", retryable = false)
+                }
+            }
+        }
         lastQqDowngrade = null
         if (picked == null) {
             // 全部无权限：区分未登录 / 需要会员
@@ -162,9 +199,13 @@ class SearchRepository(
             lastQqDowngrade = if (cred == null) "QQ 音乐未登录，已降级为 ${QqQuality.label(key)} 试听" else "当前账号无 ${QqQuality.label(prefKey)} 权限，已自动降级为 ${QqQuality.label(key)}"
         }
         val size = cached?.qualityInfo?.firstOrNull { it.key == key }?.size ?: 0L
-        val ext = req.probe.ext.trimStart('.')
-        val type = when (ext) { "flac" -> "flac"; "ogg" -> "ogg"; else -> "mp3" }
-        return ResolvedUrl(url = url, quality = key, type = type, size = size, bitrate = cached?.qualityInfo?.firstOrNull { it.key == key }?.bitrate ?: 0, ext = ext, fromCache = false)
+        val rawExt = req.probe.ext.trimStart('.')
+        val encrypted = rawExt == "mflac" || rawExt == "mgg"
+        val ext = if (encrypted) "flac" else rawExt   // 目前高解析直链若为加密容器，无 ekey 无法解密：标记 encryption 由上层拦截
+        val type = when (rawExt) { "flac", "mflac" -> "flac"; "ogg", "mgg" -> "ogg"; "mp4", "mmp4" -> "m4a"; else -> "mp3" }
+        return ResolvedUrl(url = url, quality = key, type = type, size = size, bitrate = cached?.qualityInfo?.firstOrNull { it.key == key }?.bitrate ?: 0, ext = ext, fromCache = false,
+            encryption = if (encrypted) "qq-enc" else "", requestedQuality = preferredQuality.lowercase(), realFormat = type,
+            note = lastQqDowngrade ?: "")
     }
 
     // ------------------------------------------------------------ lyric cache
@@ -253,6 +294,7 @@ class SearchRepository(
                 async(Dispatchers.IO) {
                     try {
                         val items = if (src == Src.QQ_ACCT) searchQq(query, 1) else api.search(src, query, 1)
+                        for (it in items) rememberSong(it)
                         synchronized(lock) {
                             lists[src] = items
                             arrived.add(src)
@@ -294,7 +336,7 @@ class SearchRepository(
         val pg = QqCodec.parseSearch(root)
         if (page == 1) qqNextStart.remove(query) else qqNextStart[query]?.remove(page)
         pg.nextPageStart?.let { ns -> qqNextStart.getOrPut(query) { HashMap() }[page + 1] = ns }
-        for (s in pg.songs) qqSongCache[s.id] = s
+        for (s in pg.songs) rememberSong(s)
         return SearchLogic.merge(query, listOf(Src.QQ_ACCT to pg.songs))
     }
 
@@ -322,6 +364,7 @@ class SearchRepository(
         }
         ledger.addSearch(source)
         val items = api.search(source, query, 1)
+        for (it in items) rememberSong(it)
         // 单源也按同样的相关度规则排序，保证与自动搜索口味一致（同分保持接口原顺序）
         return if (source in Sources.AUTO_KEYS) SearchLogic.merge(query, listOf(source to items)) else SearchLogic.dedupe(items)
     }
