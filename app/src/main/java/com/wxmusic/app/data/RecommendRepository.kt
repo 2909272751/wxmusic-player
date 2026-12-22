@@ -29,9 +29,6 @@ class RecommendRepository(
     private val cache = ConcurrentHashMap<String, Entry>()
     private fun today(): String { val c = java.util.Calendar.getInstance(); return "${c.get(java.util.Calendar.YEAR)}-${c.get(java.util.Calendar.DAY_OF_YEAR)}" }
 
-    /** 当天已缓存的相似推荐 */
-    fun cached(seed: Song): List<Song>? = cache[seed.key + "|" + (seed.artist + seed.title).hashCode()]?.takeIf { it.day == today() }?.list
-
     /** 某个推荐缓存键当天是否已有结果（UI 据此显示「缓存命中 0 积分」） */
     fun peekCached(key: String): Boolean = cache[key]?.takeIf { it.day == today() } != null
 
@@ -81,39 +78,6 @@ class RecommendRepository(
         "korean" -> "韩语 热门"
         "english" -> "英文经典"
         else -> null
-    }
-
-    /**
-     * 基于听歌历史的「猜你喜欢」：取最近听过的若干种子（优先级：最近 1 首 > 更早；跳过未听完的降权），
-     * 对每首取相似的少数几首（默认按种子缓存当天，不重复耗积分），合并去重后按种子权重交错排列。
-     * 无历史 → 返回空（由调用方回退冷启动 discoverHot）。
-     */
-    suspend fun forYou(history: List<HistoryEntry>, limit: Int = 12): List<Song> = withContext(Dispatchers.IO) {
-        val seeds = history.filter { !it.skipped || it.completed }.take(4).map { it.song }
-        if (seeds.isEmpty()) return@withContext emptyList()
-        val ck = "foryou|" + seeds.joinToString(",") { it.key }
-        cache[ck]?.takeIf { it.day == today() }?.let { return@withContext it.list.take(limit) }
-        val perSeed = ArrayList<List<Song>>()
-        for ((i, seed) in seeds.withIndex()) {
-            val r = runCatching { similarInternal(seed, history, limit = if (i == 0) 6 else 4) }.getOrDefault(emptyList())
-            perSeed += r
-            if (perSeed.sumOf { it.size } >= limit + 4) break
-        }
-        val out = ArrayList<Song>()
-        val seen = HashSet<String>()
-        var round = 0
-        while (out.size < limit && round < 8) {
-            var any = false
-            for (list in perSeed) {
-                val s = list.getOrNull(round) ?: continue
-                if (seen.add(s.key)) { out += s; any = true }
-                if (out.size >= limit) break
-            }
-            if (!any) break
-            round++
-        }
-        if (out.isNotEmpty()) cache[ck] = Entry(out, today())
-        out
     }
 
     private suspend fun similarInternal(seed: Song, history: List<HistoryEntry>, limit: Int): List<Song> {
@@ -167,7 +131,7 @@ class RecommendRepository(
         }
     }
 
-    /** 热歌榜（兜底候选）：topLists → 找「热歌榜」（找不到取第一个榜单）→ topListDetail 前 60 首；缓存 1 小时（与发现页榜单同 TTL） */
+    /** 热歌榜（兜底候选）：topLists → 找「热歌榜」（找不到取第一个榜单）→ topListDetail 前 60 首；缓存 1 小时 */
     private val hotCache = ConcurrentHashMap<String, Pair<List<Song>, Long>>()
     suspend fun hotSongs(): List<Song> {
         hotCache["kuwo"]?.let { (list, exp) -> if (exp > System.currentTimeMillis()) return list }
@@ -204,25 +168,4 @@ class RecommendRepository(
         return emptyList()
     }
 
-    /**
-     * 没有听歌历史时的冷启动推荐：用「热门关键词」搜当前最省的 0.5 分源（酷我），按均衡去重取前 N 首；标注来源「热门」。
-     * 结果缓存当天，避免每次启动重复消耗积分。
-     */
-    suspend fun discoverHot(keywords: List<String> = DEFAULT_KEYWORDS, limit: Int = 12): List<Song> = withContext(Dispatchers.IO) {
-        val ck = "hot|" + keywords.joinToString(",")
-        cache[ck]?.takeIf { it.day == today() }?.let { return@withContext it.list.take(limit) }
-        val pool = LinkedHashMap<String, Song>()
-        for (kw in keywords.take(2)) {
-            val songs = searchCheapest(kw)
-            for (s in songs) pool.putIfAbsent(s.key, s)
-            if (pool.size >= limit * 2) break
-        }
-        val list = SearchLogic.dedupe(pool.values.toList()).filter { !RecommendLogic.isVariant(it.title) }.take(limit).map { it.copy(recSource = RecommendLogic.Source.HOT) }
-        if (list.isNotEmpty()) cache[ck] = Entry(list, today())
-        list
-    }
-
-    companion object {
-        val DEFAULT_KEYWORDS = listOf("周杰伦 晴天", "林俊杰 江南", "陈奕迅 十年", "粤语金曲")
-    }
 }

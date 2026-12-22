@@ -73,8 +73,6 @@ import com.wxmusic.app.core.ArtistCard
 import com.wxmusic.app.core.CollectionCard
 import com.wxmusic.app.core.CollectionDetail
 import com.wxmusic.app.core.DetailKind
-import com.wxmusic.app.core.DiscoverTopic
-import com.wxmusic.app.core.DiscoverTopics
 import com.wxmusic.app.core.Song
 import com.wxmusic.app.core.Sources
 import com.wxmusic.app.data.DiscoverRepository
@@ -87,7 +85,7 @@ import kotlinx.coroutines.launch
  */
 internal inline fun <T> safeRun(block: () -> T): Result<T> = try { Result.success(block()) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { Result.failure(e) }
 
-/** 发现页内可进入的详情目标（非空时由 MainActivity 的返回键先关闭详情） */
+/** 搜索/曲库可进入的详情目标（非空时由 MainActivity 的返回键先关闭详情） */
 data class DetailTarget(
     val kind: DetailKind,
     val card: CollectionCard,
@@ -96,182 +94,12 @@ data class DetailTarget(
     val artist: ArtistCard? = null
 )
 
-/** 发现页导航状态（MainActivity 持有，用于预测性返回逐级关闭详情） */
+/** 详情导航状态（MainActivity 持有，用于预测性返回逐级关闭详情） */
 class DiscoverNav {
     var detail by mutableStateOf<DetailTarget?>(null)
     fun open(t: DetailTarget) { detail = t }
     fun close() { detail = null }
 }
-
-// ====================================================================== 发现页（v1.5.0：每日推荐 / 热门榜单 / 新歌速递 / 热门歌手 / 分类歌单 / 场景电台）
-
-@Composable
-fun DiscoverPage(app: WxApp, nav: DiscoverNav, bottomContentPadding: PaddingValues, modifier: Modifier = Modifier, active: Boolean = true) {
-    // v1.8.0：active = pager 已停稳在发现页（settledPage == 1）。预组合相邻页时 active=false，各模块不发起任何网络请求/不耗积分；
-    // 停稳后再按需加载（模块本身仍在 LazyColumn 内滚动到可视区才组合 → 懒加载）。
-    val ctx = LocalContext.current
-    var reload by remember { mutableIntStateOf(0) }
-    val historyEntries by app.history.entries.collectAsStateWithLifecycle()
-
-    // 歌单选择：分类主题 或 场景电台（互斥）；null = 未选（不加载，省积分）。已选再点 = 刷新（命中当天缓存 0 积分）
-    var topic by remember { mutableStateOf<DiscoverTopic?>(null) }
-    var scene by remember { mutableStateOf<String?>(null) }
-    var sheets by remember { mutableStateOf<List<CollectionCard>>(emptyList()) }
-    var loadingSheet by remember { mutableStateOf(false) }
-    var sheetError by remember { mutableStateOf<DiscoverRepository.DiscoverError?>(null) }
-    var sheetCached by remember { mutableStateOf(false) }
-
-    // 首次进入发现页：一句话积分提示（可不再提示）——说明各区块的积分消耗规则
-    val prefs = remember { ctx.getSharedPreferences("wx_ui", android.content.Context.MODE_PRIVATE) }
-    var showIntro by remember { mutableStateOf(!prefs.getBoolean("discover_tip_shown", false)) }
-
-    // 分类歌单 / 场景歌单：仅在用户点选后才加载（按天缓存到 24:00）
-    LaunchedEffect(topic, scene, reload) {
-        val t = topic
-        val sc = scene
-        if (t == null && sc == null) return@LaunchedEffect
-        loadingSheet = true; sheetError = null
-        try {
-            val r = if (t != null) app.discover.topicSheets(t) else app.discover.sceneSheets(sc!!)
-            sheets = r.value; sheetCached = r.fromCache
-            if (r.value.isEmpty()) sheetError = DiscoverRepository.DiscoverError("暂无歌单", "「${t?.label ?: sc}」暂时没有歌单，换个试试")
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: DiscoverRepository.DiscoverError) { sheetError = e; sheets = emptyList() } catch (e: Exception) { sheetError = DiscoverRepository.DiscoverError("加载失败", e.message ?: "请检查网络", offline = true); sheets = emptyList() }
-        loadingSheet = false
-    }
-
-    Box(modifier.fillMaxSize()) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = bottomContentPadding.calculateBottomPadding() + 16.dp)
-        ) {
-            item(key = "dHead") {
-                Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp)) {
-                    Spacer(Modifier.height(14.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Eyebrow("DISCOVER", Palette.Accent2, Modifier.weight(1f))
-                        RoundIconButton(size = 36.dp, background = Color(0x0FFFFFFF), border = Palette.Line, onClick = { reload++ }) {
-                            Icon(Icons.Rounded.Refresh, "刷新", tint = Palette.TextPrimary, modifier = Modifier.size(17.dp))
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Text("发现好音乐", style = MaterialTheme.typography.displayMedium, color = Palette.TextPrimary)
-                }
-            }
-
-            // ---------- 模块 1：每日推荐（猜你喜欢，保留来源徽标） ----------
-            item(key = "daily") { DailyModule(app = app, historyEntries = historyEntries, reloadKey = reload, active = active) }
-
-            // ---------- 模块 2：热门榜单（精选卡片 + 前 3 首预览；「更多」展开全部榜单分组） ----------
-            item(key = "hotCharts") { HotChartsModule(app = app, nav = nav, reloadKey = reload, active = active) }
-
-            // ---------- 模块 3：新歌速递（新歌榜前 10 首，点播即加入队列） ----------
-            item(key = "newSongs") { NewSongsModule(app = app, reloadKey = reload, active = active) }
-
-            // ---------- 模块 4：热门歌手（点开才查 id，当天缓存） ----------
-            item(key = "hotArtists") { HotArtistsModule(app = app, nav = nav, reloadKey = reload, active = active) }
-
-            // ---------- 分类 chips（点选才加载，首次约 0.5 积分 → 当天缓存） ----------
-            item(key = "topics") {
-                Column(Modifier.padding(top = 26.dp)) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Eyebrow("CATEGORY · 分类歌单", Palette.Accent2, Modifier.weight(1f))
-                        Text("每个分类首次约 0.5 积分 · 当天缓存", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp), maxLines = 1)
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(DiscoverTopics.LIST, key = { it.key }) { t ->
-                            val selected = topic?.key == t.key
-                            val shape = RoundedCornerShape(50)
-                            Box(
-                                Modifier.pressScale(0.93f, true) { if (topic?.key == t.key) reload++ else { topic = t; scene = null } }
-                                    .clip(shape).background(if (selected) Palette.TextPrimary else Color(0x0AFFFFFF)).border(1.dp, if (selected) Color.Transparent else Palette.LineStrong, shape).padding(horizontal = 14.dp, vertical = 8.dp)
-                            ) {
-                                Text(t.label, color = if (selected) Palette.Ink else Palette.TextPrimary, style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold))
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ---------- 场景 / 心情歌单（场景电台 chips） ----------
-            item(key = "scenes") {
-                Column(Modifier.padding(top = 18.dp)) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Eyebrow("SCENES · 场景电台", Palette.Accent2, Modifier.weight(1f))
-                        Text("0.5 积分/场景 · 当天缓存 · 0 积分复用", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp), maxLines = 1)
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(app.discover.SCENE_KEYWORDS, key = { "scene-$it" }) { kw ->
-                            val selected = scene == kw
-                            val shape = RoundedCornerShape(50)
-                            Box(
-                                Modifier.pressScale(0.93f, true) { if (scene == kw) reload++ else { scene = kw; topic = null } }
-                                    .clip(shape).background(if (selected) Palette.Accent else Color(0x0AFFFFFF)).border(1.dp, if (selected) Color.Transparent else Palette.LineStrong, shape).padding(horizontal = 14.dp, vertical = 8.dp)
-                            ) {
-                                Text("# $kw", color = if (selected) Palette.Ink else Palette.TextPrimary, style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold))
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ---------- 分类 / 场景 歌单结果（横向卡片） ----------
-            item(key = "topicSheets") {
-                Column(Modifier.padding(top = 16.dp)) {
-                    val t = topic
-                    val sc = scene
-                    val title = when { t != null -> "${t.label} · 精选歌单"; sc != null -> "# $sc · 场景歌单"; else -> "精选歌单" }
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-                        Text(title, style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary)
-                        Text(
-                            when {
-                                t == null && sc == null -> "点选上方分类或场景加载 · 首次约 0.5 积分 · 当天缓存（重复看 0 积分）"
-                                sheetCached -> "缓存命中 · 0 积分 · 当天缓存"
-                                else -> "首次加载约 0.5 积分 · 当天缓存"
-                            },
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp), color = if (sheetCached) Palette.Good else Palette.TextTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    when {
-                        t == null && sc == null -> LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(DiscoverTopics.LIST.take(6), key = { "sug-${it.key}" }) { tp ->
-                                Box(
-                                    Modifier.pressScale(0.95f, true) { topic = tp; scene = null }.clip(RoundedCornerShape(50)).background(Color(0x0DFFFFFF)).border(1.dp, Palette.Line, RoundedCornerShape(50)).padding(horizontal = 14.dp, vertical = 9.dp)
-                                ) { Text("${tp.label} · 0.5 分", color = Palette.TextSecondary, style = MaterialTheme.typography.labelMedium) }
-                            }
-                        }
-                        loadingSheet && sheets.isEmpty() -> LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(3) { ShimmerBox(Modifier.width(150.dp).height(150.dp), RoundedCornerShape(18.dp)) }
-                        }
-                        sheetError != null -> ErrorState(title = sheetError?.title ?: "加载失败", message = sheetError?.msg ?: "请检查网络后重试", onRetry = { reload++ }, offline = sheetError?.offline == true)
-                        else -> LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(sheets.take(12), key = { "ts-${it.source}-${it.id}" }) { c ->
-                                CollectionCardView(card = c, badge = (c.worksNum.takeIf { it > 0 }?.let { "${it} 首" } ?: c.playCount.takeIf { it.isNotBlank() }?.let { "▶ $it" }).orEmpty(), onClick = { nav.open(DetailTarget(DetailKind.SHEET, c, c.source.ifBlank { "kuwo" })) })
-                            }
-                        }
-                    }
-                }
-            }
-
-        }
-
-        // ---------- 首次进入发现页：一句话积分说明 ----------
-        if (showIntro) {
-            ConfirmDialog(
-                title = "发现页 · 积分说明",
-                message = "榜单与「缓存命中」的区块 0 积分；每日推荐首次约 0.5–1 积分、分类/场景歌单首次约 0.5 积分、点开热门歌手才查 id（约 0.5 积分），之后当天/1 小时内再看都是 0 积分。",
-                confirmText = "知道了", danger = false, dontShowAgain = true,
-                onConfirm = { prefs.edit().putBoolean("discover_tip_shown", true).apply(); showIntro = false },
-                onDismiss = { prefs.edit().putBoolean("discover_tip_shown", true).apply(); showIntro = false }
-            )
-        }
-    }
-}
-
-/** 为当前歌曲打开歌单选择（WxApp 上无此扩展时用 playlistPicker） */
-private fun WxApp.playlistPicker2(song: Song) { openPlaylistPicker(listOf(song)) }
 
 // ====================================================================== 详情页（专辑 / 歌单 / 榜单 / 歌手 / 本地歌单）—— 覆盖层，带返回
 
@@ -302,10 +130,7 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
             val r: DiscoverRepository.Fetched<CollectionDetail> = when (target.kind) {
                 DetailKind.ARTIST -> target.artist?.let { app.discover.artistWorks(it, 1) } ?: app.discover.detail(DetailKind.ARTIST, target.source, target.card, 1)
                 DetailKind.TOP -> app.discover.topDetail(target.source, target.card)
-                DetailKind.SHEET -> if (target.card.id.startsWith("topic:")) {
-                    val topic = DiscoverTopics.byKey(target.card.id.removePrefix("topic:"))
-                    DiscoverRepository.Fetched(CollectionDetail(card = target.card.copy(title = topic.label, worksNum = 0), songs = emptyList()), false)
-                } else app.discover.detail(DetailKind.SHEET, target.source, target.card, 1)
+                DetailKind.SHEET -> app.discover.detail(DetailKind.SHEET, target.source, target.card, 1)
                 DetailKind.ALBUM -> app.discover.detail(DetailKind.ALBUM, target.source, target.card, 1)
             }
             detail = r.value; songs = r.value.songs; isEnd = r.value.isEnd; page = 1

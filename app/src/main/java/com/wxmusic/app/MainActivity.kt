@@ -45,7 +45,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -90,7 +89,6 @@ import com.wxmusic.app.player.PlaybackService
 import com.wxmusic.app.ui.AmbientBackground
 import com.wxmusic.app.ui.ConfirmDialog
 import com.wxmusic.app.ui.DetailOverlay
-import com.wxmusic.app.ui.DiscoverPage
 import com.wxmusic.app.ui.PlaylistPickerDialog
 import com.wxmusic.app.ui.LibraryPage
 import com.wxmusic.app.ui.MiniPlayerBar
@@ -103,6 +101,7 @@ import com.wxmusic.app.ui.SettingsPage
 import com.wxmusic.app.ui.ToastData
 import com.wxmusic.app.ui.ToastHost
 import com.wxmusic.app.ui.WxTheme
+import com.wxmusic.app.ui.glassBar
 import com.wxmusic.app.ui.pressScale
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -222,17 +221,15 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val ctrl = remember { SearchController(app, scope) }
-    // 主界面 4 页：0 首页(搜索) / 1 发现 / 2 曲库 / 3 设置 —— HorizontalPager 支持左右滑动切换（v1.5.0）；
+    // 主界面 3 页：0 首页(搜索) / 1 曲库 / 2 设置 —— HorizontalPager 支持左右滑动切换（v1.9.0 移除发现 Tab）；
     // rememberPagerState 内部使用 rememberSaveable，旋转/进程重建后保留当前页。
-    val pagerState = rememberPagerState(pageCount = { 4 })
+    val pagerState = rememberPagerState(pageCount = { 3 })   // v1.9.0：发现 Tab 已移除 → 首页 / 曲库 / 设置
     // v1.8.0 性能：此处只读 currentPage（跨过半页阈值才变一次），不读 currentPageOffsetFraction ——
     // 连续偏移交给 BottomNav 内的 derivedStateOf + NavItem 各自读取，滑动时只有 Tab 栏重组，AppRoot 不每帧重组。
     val tab = pagerState.currentPage
-    // settledPage：滑动停稳后才变化，用于「进入发现页才加载」（预组合相邻页时不触发网络请求/耗积分）
-    val settledPage = pagerState.settledPage
     val tabJob = remember { TabJob() }
     val goTab: (Int) -> Unit = { i ->
-        if (i in 0..3 && !(i == pagerState.currentPage && !pagerState.isScrollInProgress)) {
+        if (i in 0..2 && !(i == pagerState.currentPage && !pagerState.isScrollInProgress)) {
             tabJob.job?.cancel()
             tabJob.job = scope.launch { pagerState.animateScrollToPage(i) }
         }
@@ -327,8 +324,8 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
                 state = pagerState,
                 modifier = Modifier.fillMaxSize().nestedScroll(edgeHaptic),
                 userScrollEnabled = !overlayOpen,
-                // v1.8.0：预组合相邻 1 页（开始滑动时下一屏已就绪 → 不再首帧现组合整页掉帧、感觉滑不动）；
-                // 发现页的数据加载由 settledPage==1（active）门控：预组合不触发任何网络请求/耗积分。
+                // v1.8.0：预组合相邻 1 页（开始滑动时下一屏已就绪 → 不再首帧现组合整页掉帧）；
+                // v1.9.0：发现页已移除，3 页均为本地/轻量页面，预组合无网络成本。
                 beyondViewportPageCount = 1,
                 // 吸附动画：临界阻尼弹簧（无过冲），一次最多滑 1 页，手感稳定
                 flingBehavior = PagerDefaults.flingBehavior(
@@ -342,11 +339,10 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
                 pageStateHolder.SaveableStateProvider(page) {
                     when (page) {
                         0 -> SearchPage(
-                            app = app, ctrl = ctrl, onNavigateSettings = { goTab(3) }, onNavigateLibrary = { goTab(2) },
+                            app = app, ctrl = ctrl, onNavigateSettings = { goTab(2) }, onNavigateLibrary = { goTab(1) },
                             bottomContentPadding = PaddingValues(0.dp), onRequestQqLogin = { qqLoginOpen = true }
                         )
-                        1 -> DiscoverPage(app = app, nav = dnav, bottomContentPadding = PaddingValues(0.dp), active = settledPage == 1)
-                        2 -> LibraryPage(app = app, bottomContentPadding = PaddingValues(0.dp), onGoSearch = { goTab(0) })
+                        1 -> LibraryPage(app = app, bottomContentPadding = PaddingValues(0.dp), onGoSearch = { goTab(0) })
                         else -> SettingsPage(app = app, bottomContentPadding = PaddingValues(0.dp))
                     }
                 }
@@ -446,19 +442,18 @@ private class TabJob { var job: Job? = null }
 
 @Composable
 private fun BottomNav(pagerState: PagerState, activeDownloads: Int, onTab: (Int) -> Unit) {
-    // 底部只保留 4 个等宽 Tab（首页/发现/曲库/设置）；播放模式按钮已移到迷你播放条（v1.5.0）
+    // 底部只保留 3 个等宽 Tab（首页/曲库/设置）；播放模式按钮在迷你播放条（v1.9.0 移除发现 Tab）
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(62.dp).clip(RoundedCornerShape(24.dp))
-            .background(Color(0xF213131B)).border(1.dp, Palette.LineStrong, RoundedCornerShape(24.dp)).padding(horizontal = 6.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(62.dp)
+            .glassBar(RoundedCornerShape(24.dp)).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // 连续位置 = currentPage + 偏移小数（0..3），只在 BottomNav 内 derivedStateOf：滑动时仅 Tab 栏重组
-        val pagePos = remember(pagerState) { derivedStateOf { (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 3f) } }
+        val pagePos = remember(pagerState) { derivedStateOf { (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 2f) } }
         val active: (Int) -> () -> Float = { i -> { (1f - kotlin.math.abs(pagePos.value - i)).coerceIn(0f, 1f) } }
         NavItem("首页", Icons.Rounded.Search, active(0), Palette.Accent, Modifier.weight(1f)) { onTab(0) }
-        NavItem("发现", Icons.Rounded.Explore, active(1), Palette.Accent, Modifier.weight(1f)) { onTab(1) }
-        NavItem("曲库", Icons.Rounded.LibraryMusic, active(2), Palette.Accent, Modifier.weight(1f), badge = if (activeDownloads > 0) "$activeDownloads" else null) { onTab(2) }
-        NavItem("设置", Icons.Rounded.Settings, active(3), Palette.Accent, Modifier.weight(1f)) { onTab(3) }
+        NavItem("曲库", Icons.Rounded.LibraryMusic, active(1), Palette.Accent, Modifier.weight(1f), badge = if (activeDownloads > 0) "$activeDownloads" else null) { onTab(1) }
+        NavItem("设置", Icons.Rounded.Settings, active(2), Palette.Accent, Modifier.weight(1f)) { onTab(2) }
     }
 }
 

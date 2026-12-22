@@ -7,19 +7,26 @@ package com.wxmusic.app.core
  * - 松手吸附：下拉超过 35% 高度（p < 0.65）或 向下速度 > 1200 px/s → 收起；否则回弹展开
  */
 object SheetMotion {
-    const val COLLAPSE_FRACTION = 0.65f
-    const val COLLAPSE_VELOCITY = 1200f
+    /** 松手时 p 低于该值（= 下拉超过 14% 屏高）即收起（v1.9.0：0.65 → 0.86，之前 35% 太高“很难划”） */
+    const val COLLAPSE_FRACTION = 0.86f
+    /** 快速下滑轻扫：向下速度达到 600px/s 即收起（v1.9.0：1200 → 600，短距离轻扫也能收） */
+    const val COLLAPSE_VELOCITY = 600f
+    /** 跟手增益：手指拖动 1px 对应 1.15px 位移（体感更灵敏） */
+    const val DRAG_GAIN = 1.15f
     const val MIN_SCALE = 0.93f
-    const val CORNER_DP = 26f
+    /** 下拉过程中圆角反馈（v1.9.0：26 → 32dp 更明显） */
+    const val CORNER_DP = 32f
     const val SWIPE_UP_TO_LYRICS_VELOCITY = -500f
+    /** 上滑切歌词要求页面几乎完全展开（未下拉过），避免稍微上滑就切歌词 */
+    const val SWIPE_UP_MIN_P = 0.98f
 
     fun clamp(p: Float): Float = if (p.isNaN()) 0f else p.coerceIn(0f, 1f)
-    /** 向下拖 dragPx（正=向下）后的新 p */
-    fun dragTo(p: Float, dragPx: Float, heightPx: Float): Float = clamp(p - dragPx / heightPx.coerceAtLeast(1f))
-    /** 松手：按位移比例或向下速度决定是否收起 */
-    fun shouldCollapse(p: Float, velocityY: Float): Boolean = clamp(p) < COLLAPSE_FRACTION || velocityY > COLLAPSE_VELOCITY
-    /** 上滑（较快）是否切到歌词 */
-    fun isSwipeUpToLyrics(velocityY: Float, p: Float): Boolean = velocityY < SWIPE_UP_TO_LYRICS_VELOCITY && clamp(p) > 0.9f
+    /** 向下拖 dragPx（正=向下）后的新 p（含 1.15 倍跟手增益） */
+    fun dragTo(p: Float, dragPx: Float, heightPx: Float): Float = clamp(p - dragPx * DRAG_GAIN / heightPx.coerceAtLeast(1f))
+    /** 松手：按位移比例或向下速度决定是否收起（轻扫速度达标时无论拖多短都收起） */
+    fun shouldCollapse(p: Float, velocityY: Float): Boolean = clamp(p) < COLLAPSE_FRACTION || velocityY >= COLLAPSE_VELOCITY
+    /** 上滑（较快且页面几乎未下拉）是否切到歌词 */
+    fun isSwipeUpToLyrics(velocityY: Float, p: Float): Boolean = velocityY < SWIPE_UP_TO_LYRICS_VELOCITY && clamp(p) > SWIPE_UP_MIN_P
     fun translationY(p: Float, heightPx: Float): Float = (1f - clamp(p)) * heightPx
     fun scale(p: Float): Float = 1f - (1f - clamp(p)) * (1f - MIN_SCALE)
     fun alpha(p: Float): Float = clamp(p)

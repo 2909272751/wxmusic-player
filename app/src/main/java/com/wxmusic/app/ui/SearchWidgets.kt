@@ -206,7 +206,7 @@ internal fun SearchBox(value: String, onValueChange: (String) -> Unit, onSearch:
     val shape = RoundedCornerShape(20.dp)
     val borderColor = if (glow > 0.5f) Palette.Accent.copy(alpha = 0.7f) else Palette.LineStrong
     Row(
-        modifier = Modifier.fillMaxWidth().clip(shape).background(Palette.Surface)
+        modifier = Modifier.fillMaxWidth().clip(shape).background(com.wxmusic.app.ui.GlassTokens.panelBrush)
             .border(1.dp, borderColor, shape)
             .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically

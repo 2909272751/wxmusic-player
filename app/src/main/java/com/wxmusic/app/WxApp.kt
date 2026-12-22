@@ -57,9 +57,9 @@ class WxApp : Application() {
     val recommender: RecommendRepository by lazy { RecommendRepository(api, ledger, store) }
     /** 听歌历史（最近 200 首，含完播/跳过；持久化；首次用到才读取） */
     val history: HistoryStore by lazy { HistoryStore(this) }
-    /** 发现页（榜单/分类歌单/专辑/歌手）仓库 */
+    /** 搜索分段 / 详情页（专辑/歌单/榜单/歌手）数据仓库（v1.9.0 发现页移除后仅保留搜索与详情所需） */
     val discover: com.wxmusic.app.data.DiscoverRepository by lazy { com.wxmusic.app.data.DiscoverRepository(api, ledger) }
-    /** 发现/搜索/曲库共用的详情页导航（专辑/歌单/榜单/歌手/本地歌单详情覆盖层） */
+    /** 搜索/曲库共用的详情页导航（专辑/歌单/榜单/歌手/本地歌单详情覆盖层） */
     val discoverNav = com.wxmusic.app.ui.DiscoverNav()
     /** 逐曲首选音质（song.key → quality）：播放页「切换音质」或下载时选定后写入，在线播放与下载都优先使用；持久化到本机 */
     val songPrefs = java.util.concurrent.ConcurrentHashMap<String, String>()

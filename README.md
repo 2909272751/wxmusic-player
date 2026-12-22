@@ -1,9 +1,15 @@
-# 聚合音乐（原万象点歌台 · WxMusic）v1.8.0
+# 聚合音乐（原万象点歌台 · WxMusic）v1.9.0
 
 专门深度适配 **万象数据 API（api.vsaa.cn）** 的 Android 音乐播放器：手机原生客户端**直连**万象 API 搜索 / 解析 / 歌词，音频**直连 CDN** 播放，**不依赖任何自建服务器**。
 
 - 设计语言「Nocturne · 夜曲」：墨黑底 + 暖琥珀主色，杂志编辑式大标题与细发丝线（Jetpack Compose + Material 3，中文界面）
-- 产物：`dist/聚合音乐-v1.8.0.apk`（正式签名 v2，约 **3.34 MB**（R8 压缩 + 资源压缩 + 基线 profile），应用名「聚合音乐」，包名 `com.wxmusic.app` 不变，可直接覆盖安装；minSdk 26 / targetSdk 35）
+- 产物：`dist/聚合音乐-v1.9.0.apk`（正式签名 v2，约 **3.31 MB**（R8 压缩 + 资源压缩 + 基线 profile），应用名「聚合音乐」，包名 `com.wxmusic.app` 不变，可直接覆盖安装；minSdk 26 / targetSdk 35）
+- v1.9.0 更新（评分 98）：
+  - **播放页下拉更易收起**：收起阈值从「下拉 35% 屏高 / 1200px/s」放宽到 **14% 屏高（p<0.86）/ 600px/s**，快速轻扫短拖也收起；跟手增益 1.15、下拉圆角反馈 32dp；上滑切歌词仅当页面几乎未下拉（p>0.98）时触发；开合统一临界阻尼弹簧（无过冲，约 220–280ms）
+  - **移除发现页**：底部 Tab 4→3（首页/曲库/设置），删除发现页与全部推荐模块（每日推荐/热门榜单/新歌速递/热门歌手/场景电台）及发现专用仓库方法；搜索页「单曲/专辑/歌单/歌手」四分段与详情覆盖层（专辑/歌单/榜单/歌手）保留；「猜你喜欢/智能续播」仍在播放页/队列
+  - **全局毛玻璃质感**：新增 `ui/Glass.kt` 设计令牌与组件（玻璃面板渐变、1dp 高光描边、顶部 1px 高光、深色玻璃条、品牌色玻璃），应用到导航栏/搜索框/设置卡片/弹层/迷你播放条/Toast/详情操作条/卡片封面；不使用实时 backdrop blur（性能安全），APK 3.31 MB
+  - **按钮弹性反馈**：所有按钮/卡片按压缩放弹簧 dampingRatio 0.42（松开轻微回弹），点击更「弹」
+> 注：v1.9.0 起已按用户反馈移除「发现」Tab（下文 v1.3–v1.5 关于发现页的描述为历史版本说明）。
 - v1.8.0 更新（评分 98）：
   - **左右滑页更顺滑**：去掉滑动时对 AppRoot 的每帧重组（连续偏移只在底部 Tab 栏内以 derivedStateOf 读取，仅 4 个轻量 NavItem 重组）；相邻页预组合（`beyondViewportPageCount = 1`），开始滑动时下一屏已就绪；发现页加载由「停稳在发现页（settledPage==1）」门控 —— 预组合不发起任何请求、停在首页积分始终 ≈0；`PagerDefaults.flingBehavior`（一次最多 1 页、临界阻尼无过冲）；`SaveableStateHolder` 保留各页滚动位置；Tab 点击单任务去重
   - **全屏播放页整页下拉收起**：任意非交互区域（封面/标题/进度区/控制区/沉浸歌词/背景）向下拖都跟手（位移/缩放/圆角/透明度联动，全部在 graphicsLayer 计算、不参与布局、无过冲负值风险）；逐行歌词滚到顶部后继续下拉自动接管为收页；松手超过 1/3 屏或速度 >1200px/s 收起，否则弹簧回弹；收起（下滑/收起键/返回键）统一先播「滑回底部+缩小+淡出」动画再销毁；打开时页面滑入 + 内容 60ms 错峰淡入
@@ -164,9 +170,9 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 
 ## 发布
 
-- GitHub 仓库（private）：<https://github.com/2909272751/wxmusic-player>（分支 `main`，最新 tag `v1.8.0`）
-- Release v1.8.0：<https://github.com/2909272751/wxmusic-player/releases/tag/v1.8.0>，附件 `juhe-music-v1.8.0.apk`；历史 v1.7.0 / v1.6.0 / v1.5.0 / v1.4.0 / v1.3.1 / v1.3.0 / v1.2.1 / v1.2.0 / v1.1.0 同仓库
-- 评分机制：从 v1.3.0 起每版在 [docs/评分记录.md](docs/评分记录.md) 追加评分卡并据扣分项持续迭代（v1.3.0 70 → v1.3.1 84 → v1.4.0 93 → v1.5.0 97 → v1.6.0 97 → v1.7.0 98 → **v1.8.0 98「可上架/优秀」**）
+- GitHub 仓库（private）：<https://github.com/2909272751/wxmusic-player>（分支 `main`，最新 tag `v1.9.0`）
+- Release v1.9.0：<https://github.com/2909272751/wxmusic-player/releases/tag/v1.9.0>，附件 `juhe-music-v1.9.0.apk`；历史 v1.8.0 / v1.7.0 / v1.6.0 / v1.5.0 / v1.4.0 / v1.3.1 / v1.3.0 / v1.2.1 / v1.2.0 / v1.1.0 同仓库
+- 评分机制：从 v1.3.0 起每版在 [docs/评分记录.md](docs/评分记录.md) 追加评分卡并据扣分项持续迭代（v1.3.0 70 → v1.3.1 84 → v1.4.0 93 → v1.5.0 97 → v1.6.0 97 → v1.7.0 98 → v1.8.0 98 → **v1.9.0 98「可上架/优秀」（移除发现页、玻璃质感）**）
 - 仓库未收录 `keystore/`、`signing.properties`、`.scratch/`、构建缓存；源码内 `SettingsStore.DEFAULT_KEY` 为开发测试用万象 Key，如需公开仓库请先移除或换成占位符。
 
 ## 目录结构
@@ -175,16 +181,16 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 万象点歌台\
 ├─ app\src\main\java\com\wxmusic\app\
 │  ├─ core\        Models / Text / SearchLogic / Lrc / ApiCodec / UrlCodec / ApiModels / QqCodec / QmcCrypto / PlaybackSnapshot / RecommendLogic / DiscoverModels / Startup(启动打点) / PlayLatency(首播打点·错误文案) / UiCadence(ticker 节拍·迷你条歌词) / PointStats(积分范围统计) / BgPolicy(后台保活·退避重试·厂商指引) / SheetMotion(播放页下拉收起数值)
-│  ├─ data\        Http(全局共享 OkHttpClient) / PointLedger(积分持久化) / BatteryHelper(电池优化白名单) / ApiClient / SearchRepository(240s 地址缓存·1h 歌词缓存·并发合并) / RecommendRepository(相似推荐·语种歌单召回) / DiscoverRepository(发现页：榜单/分类/详情，按天/1h 缓存) / LibraryStore / PlaybackStore(快照·HistoryStore) / DownloadManager+DownloadService / MediaHttpFactory(Referer+边播边缓存) / SettingsStore / QqClient / QqAccount(Keystore 加密) / QqLogin(扫码会话) / KuwoClient
+│  ├─ data\        Http(全局共享 OkHttpClient) / PointLedger(积分持久化) / BatteryHelper(电池优化白名单) / ApiClient / SearchRepository(240s 地址缓存·1h 歌词缓存·并发合并) / RecommendRepository(相似推荐·语种歌单召回) / DiscoverRepository(搜索分段·详情，1h/30min 缓存) / LibraryStore / PlaybackStore(快照·HistoryStore) / DownloadManager+DownloadService / MediaHttpFactory(Referer+边播边缓存) / SettingsStore / QqClient / QqAccount(Keystore 加密) / QqLogin(扫码会话) / KuwoClient
 │  ├─ player\      PlaybackController(队列·模式·解析·失败重试·候选源·断点续播·智能续播) / PlaybackService(MediaSessionService)
-│  ├─ ui\          Theme / Components / SearchPage + SearchController + SearchWidgets + SongRow / DiscoverPage + DiscoverCards + DiscoverModules / PlayerUi / QueueSheet / LibraryPage / SettingsPage / QqLoginDialog
+│  ├─ ui\          Theme / Glass(玻璃令牌/组件) / Components / SearchPage + SearchController + SearchWidgets + SongRow / Details + DiscoverCards / PlayerUi / QueueSheet / LibraryPage / SettingsPage / QqLoginDialog
 │  ├─ WxApp.kt     Application 级单例容器
-│  └─ MainActivity.kt  底部导航（首页/发现/曲库/设置）+ 迷你条 + 全屏播放页 + 队列 + Toast + 引导弹窗
+│  └─ MainActivity.kt  底部导航（首页/曲库/设置，v1.9.0 移除发现）+ 迷你条 + 全屏播放页 + 队列 + Toast + 引导弹窗
 │  └─ res\         自适应图标、通知小图标、主题
 ├─ app\src\test\   CoreLogicTest.kt（含 V130LogicTest / DiscoverCodecTest）+ V140LogicTest.kt + V150LogicTest.kt + QmcCryptoTest.kt + QqCodecTest.kt（共 80 用例）
 ├─ app\proguard-rules.pro  R8 keep 规则（v1.3.1）
 ├─ app\src\main\baseline-prof.txt  手写启动基线 Profile（v1.4.0）
-├─ dist\           聚合音乐-v1.8.0.apk（当前版本，3.34 MB；历史版本见 GitHub Releases）
+├─ dist\           聚合音乐-v1.9.0.apk（当前版本，3.31 MB；历史版本见 GitHub Releases）
 ├─ docs\           设计说明.md、验证记录.md、评分记录.md、screenshots\
 ├─ keystore\       wxmusic-release.jks（不进仓库）
 ├─ signing.properties（不进仓库）
@@ -194,20 +200,20 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 
 ## 安装
 
-1. 把 `dist\聚合音乐-v1.8.0.apk` 传到 Android 手机（Android 8.0 及以上），点击安装并允许「安装未知应用」（可覆盖安装旧版「万象点歌台」，数据保留）。
+1. 把 `dist\聚合音乐-v1.9.0.apk` 传到 Android 手机（Android 8.0 及以上），点击安装并允许「安装未知应用」（可覆盖安装旧版「万象点歌台」，数据保留）。
 2. 首次启动按提示允许通知权限（用于播放控制与下载进度通知）。
 3. 默认已填入开发测试 Key，可在「设置 → 万象数据 API Key」换成你自己的 Key 并点「验证 Key」。
 4. 想用官方 QQ 音乐（SVIP 音质）：首页来源条向右滑到「QQ账号」，或在「设置 → 02 QQ 音乐账号」点「扫码登录（QQ / 微信）」用手机 QQ/微信扫码，或「粘贴 Cookie」。登录成功后回到首页选择「QQ账号」搜索即可播放。
 
-**v1.3.0 · 酷狗修复 · 断点续播 · 音质弹层 · 歌词沉浸模式 · 发现页 · 歌单 · 智能续播**
+**v1.3.0 · 酷狗修复 · 断点续播 · 音质弹层 · 歌词沉浸模式 · 歌单 · 智能续播**（发现页已于 v1.9.0 移除）
 
 | 断点续播（冷启动） | 点播放从上次进度继续 | 播放页音质胶囊 |
 | --- | --- | --- |
 | ![断点](docs/screenshots/28-v1.3-断点续播(冷启动).png) | ![继续](docs/screenshots/29-v1.3-点播放从上次进度继续.png) | ![音质胶囊](docs/screenshots/30-v1.3-播放页音质胶囊.png) |
 
-| 音质底部弹层（7 档） | 歌词沉浸模式 | 发现页（榜单+分类歌单） |
+| 音质底部弹层（7 档） | 歌词沉浸模式 |  |
 | --- | --- | --- |
-| ![底部弹层](docs/screenshots/31-v1.3-音质底部弹层.png) | ![沉浸歌词](docs/screenshots/33-v1.3-歌词沉浸模式.png) | ![发现](docs/screenshots/34-v1.3-发现页.png) |
+| ![底部弹层](docs/screenshots/31-v1.3-音质底部弹层.png) | ![沉浸歌词](docs/screenshots/33-v1.3-歌词沉浸模式.png) |  |
 
 | 歌单详情（粤语金曲 · 481 首） | 加入歌单弹层 | 曲库 · 我的歌单 |
 | --- | --- | --- |
@@ -217,11 +223,11 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 | --- | --- |
 | ![智能续播](docs/screenshots/39-v1.3-队列智能续播.png) | ![酷狗](docs/screenshots/29-v1.3-点播放从上次进度继续.png) |
 
-**v1.8.0 · 滑页顺滑优化 · 播放页整页下拉收起**
+**v1.9.0 · 播放页下拉手感 · 移除发现页（3 Tab）· 全局玻璃质感**
 
-| 首页（预组合发现页不耗积分，≈0） | 横滑切到发现页（可行动错误态） |  |
+| 首页（3 Tab · 玻璃导航栏） | 设置页（玻璃分区卡） |  |
 | --- | --- | --- |
-| ![首页](docs/screenshots/93-v1.8.0-首页(预组合发现页不耗积分).png) | ![滑页](docs/screenshots/94-v1.8.0-横滑切到发现页(可行动错误态).png) |  |
+| ![首页](docs/screenshots/95-v1.9.0-home-3tabs-glass.png) | ![设置](docs/screenshots/96-v1.9.0-settings-glass.png) |  |
 
 **v1.7.0 · 后台/锁屏保活（电池优化白名单 + 厂商指引）· 自律省电**
 
@@ -247,15 +253,11 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 | --- | --- | --- |
 | ![队列播放中](docs/screenshots/86-v1.6.0-队列抽屉(播放解析中).png) | ![队列后台返回](docs/screenshots/87-v1.6.0-队列抽屉(后台返回后).png) |  |
 
-**v1.5.0 · 滑动切页 · 发现页推荐模块 · 酷我榜单母带 · 播放模式移到迷你条**
+**v1.5.0 · 滑动切页 · 酷我榜单母带 · 播放模式移到迷你条**（发现页已于 v1.9.0 移除）
 
-| 发现页（每日推荐 · 热门榜单预览 · 新歌速递） | 发现页（新歌速递 · 热门歌手 · 分类 · 场景电台） | 场景歌单（# 睡前） |
+| 滑动切到设置页（Tab 高亮跟随） |  |  |
 | --- | --- | --- |
-| ![发现1](docs/screenshots/66-v1.5.0-发现页(每日推荐-热门榜单预览-新歌速递).png) | ![发现2](docs/screenshots/67-v1.5.0-发现页(新歌速递-热门歌手-分类-场景电台).png) | ![场景](docs/screenshots/68-v1.5.0-场景歌单(#睡前).png) |
-
-| 热门歌手点开（周杰伦） | 热门歌手 · 更多（全部 18 位） | 滑动切到设置页（Tab 高亮跟随） |
-| --- | --- | --- |
-| ![歌手](docs/screenshots/69-v1.5.0-热门歌手点开(周杰伦).png) | ![全部歌手](docs/screenshots/70-v1.5.0-热门歌手更多(全部18位).png) | ![切页](docs/screenshots/71-v1.5.0-滑动切到设置页(Tab高亮跟随).png) |
+| ![切页](docs/screenshots/71-v1.5.0-滑动切到设置页(Tab高亮跟随).png) |  |  |
 
 | 迷你条播放模式 · 单曲循环 | 随机播放 | 顺序播放（底部 4 等宽 Tab 无顺序键） |
 | --- | --- | --- |
@@ -275,13 +277,13 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 | --- | --- | --- |
 | ![首页](docs/screenshots/65-v1.4.0-首页.png) | ![行收拢](docs/screenshots/54-v1.4.0-搜索结果行收拢(收藏-播放-更多).png) | ![更多](docs/screenshots/55-v1.4.0-行尾更多底部菜单.png) |
 
-| 播放中（行内律动 + 迷你条） | 发现页首次 · 积分说明 | 发现页 · 猜你喜欢来源标注 |
+| 播放中（行内律动 + 迷你条） |  |  |
 | --- | --- | --- |
-| ![播放中](docs/screenshots/63-v1.4.0-播放中(行内律动+迷你条).png) | ![积分说明](docs/screenshots/56-v1.4.0-发现页首次积分说明.png) | ![来源标注](docs/screenshots/57-v1.4.0-发现页(猜你喜欢含来源标注).png) |
+| ![播放中](docs/screenshots/63-v1.4.0-播放中(行内律动+迷你条).png) |  |  |
 
-| 分类歌单 · 缓存命中 0 积分 | 歌单详情（行收拢） | 锁屏媒体控制 |
+| 歌单详情（行收拢） | 锁屏媒体控制 |  |
 | --- | --- | --- |
-| ![缓存命中](docs/screenshots/58-v1.4.0-分类歌单缓存命中0积分.png) | ![歌单详情](docs/screenshots/64-v1.4.0-歌单详情(行收拢).png) | ![锁屏](docs/screenshots/59-v1.4.0-锁屏媒体控制.png) |
+| ![歌单详情](docs/screenshots/64-v1.4.0-歌单详情(行收拢).png) | ![锁屏](docs/screenshots/59-v1.4.0-锁屏媒体控制.png) |  |
 
 | 重命名歌单弹层 | 歌单重命名结果 | 异步恢复断点续播 |
 | --- | --- | --- |
@@ -289,13 +291,10 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 
 **v1.3.1 · 首页去 TRENDING · R8 瘦身 3.44 MB · 发现页榜单提前 · 推荐质量门槛**
 
-| 首页（无 TRENDING，无历史不显示 RECENT） | 首页仅 RECENT 最近搜索 | 发现页（榜单提前 + 分类按天缓存标注） |
+| 首页（无 TRENDING，无历史不显示 RECENT） | 首页仅 RECENT 最近搜索 |  |
 | --- | --- | --- |
-| ![首页无TRENDING](docs/screenshots/44-v1.3.1-首页无TRENDING(无历史).png) | ![仅RECENT](docs/screenshots/45-v1.3.1-首页仅RECENT最近搜索.png) | ![发现页](docs/screenshots/40-v1.3.1-发现页(榜单提前).png) |
+| ![首页无TRENDING](docs/screenshots/44-v1.3.1-首页无TRENDING(无历史).png) | ![仅RECENT](docs/screenshots/45-v1.3.1-首页仅RECENT最近搜索.png) |  |
 
-| 榜单分组（官方/特色/语言/全球） | 榜单详情（酷我热歌榜 80 首） | 分类歌单（粤语金曲 · 标注 0.5 积分/天） |
-| --- | --- | --- |
-| ![榜单分组](docs/screenshots/42-v1.3.1-发现页榜单分组.png) | ![榜单详情](docs/screenshots/41-v1.3.1-榜单详情(酷我热歌榜80首).png) | ![分类歌单](docs/screenshots/43-v1.3.1-发现页分类歌单(粤语金曲).png) |
 
 | 搜索 · 单曲（Jay 70 首） | 搜索 · 专辑分段 | 专辑详情（即兴曲） |
 | --- | --- | --- |

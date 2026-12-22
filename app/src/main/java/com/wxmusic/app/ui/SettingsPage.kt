@@ -642,9 +642,8 @@ fun switchColors() = SwitchDefaults.colors(
 @Composable
 private fun SectionCard(modifier: Modifier = Modifier, index: String, title: String, subtitle: String?, content: @Composable () -> Unit) {
     Column(
-        modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
-            .background(Palette.Surface)
-            .border(1.dp, Palette.Line, RoundedCornerShape(26.dp)).padding(18.dp)
+        modifier = modifier.fillMaxWidth()
+            .glassSurface(RoundedCornerShape(26.dp)).glassHighlight(RoundedCornerShape(26.dp)).padding(18.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(index, color = Palette.Accent, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp, fontSize = 12.sp))

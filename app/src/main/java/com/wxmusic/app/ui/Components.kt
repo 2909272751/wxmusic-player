@@ -101,9 +101,10 @@ import kotlin.math.sin
 fun Modifier.pressScale(scaleDown: Float = 0.96f, enabled: Boolean = true, onClick: () -> Unit): Modifier {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
+    // v1.9.0：更「弹」的按压反馈——欠阻尼弹簧（dampingRatio 0.42），松开时轻微回弹过冲，轻点也有弹性
     val scale by animateFloatAsState(
         targetValue = if (pressed && enabled) scaleDown else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium), label = "pressScale"
+        animationSpec = spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessMedium, visibilityThreshold = 0.001f), label = "pressScale"
     )
     return this
         .graphicsLayer { scaleX = scale; scaleY = scale }
@@ -414,8 +415,9 @@ fun ToastHost(toast: ToastData?, onDismiss: (Long) -> Unit, modifier: Modifier =
             modifier = Modifier
                 .padding(horizontal = 20.dp)
                 .clip(RoundedCornerShape(18.dp))
-                .background(Color(0xF5181822))
-                .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(18.dp))
+                .background(Brush.verticalGradient(listOf(Color(0xF5222230), Color(0xF2151520))))
+                .border(1.dp, GlassTokens.borderBrush, RoundedCornerShape(18.dp))
+                .glassHighlight(RoundedCornerShape(18.dp))
                 .padding(start = 12.dp, end = 18.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -576,8 +578,9 @@ private fun BottomSheetHost(onDismiss: () -> Unit, content: @Composable () -> Un
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .graphicsLayer { translationY = (1f - progress.value.coerceIn(0f, 1f)) * 900f }
                     .clip(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
-                    .background(Brush.verticalGradient(listOf(Color(0xFF1C1915), Color(0xFF0E0D11))))
-                    .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
+                    .background(Brush.verticalGradient(listOf(Color(0xE61C1915), Color(0xF20E0D11), Color.White.copy(alpha = 0.02f))))
+                    .border(1.dp, GlassTokens.borderBrush, RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
+                    .glassHighlight(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
                     .navigationBarsPadding()
                     .pointerInput(Unit) {
                         detectVerticalDragGestures(

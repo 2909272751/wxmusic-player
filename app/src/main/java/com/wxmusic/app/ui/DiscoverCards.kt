@@ -54,8 +54,8 @@ import com.wxmusic.app.core.Sources
 import com.wxmusic.app.data.DiscoverRepository
 
 /**
- * 发现/搜索共用卡片与分段（v1.4.0 自 DiscoverPage.kt 拆出）：
- * SearchTypeTabs、SongCard180、CollectionCardView、CollectionGridRow、ArtistGridRow、DiscoverResults（专辑/歌单/歌手 搜索分段结果）。
+ * 搜索分段与结果卡片（v1.9.0：发现页移除后，仅保留搜索页「专辑/歌单/歌手」分段与详情页用到的卡片组件）：
+ * SearchTypeTabs、CollectionCardView、CollectionGridRow、ArtistGridRow、DiscoverResults、DiscoverCacheHint。
  */
 
 /** 搜索类型分段：单曲 / 专辑 / 歌单 / 歌手 */
@@ -78,37 +78,12 @@ fun SearchTypeTabs(current: Int, onSelect: (Int) -> Unit) {
     }
 }
 
-/** 180dp 歌曲卡片（猜你喜欢 / 歌手作品横向）；badge 可显示推荐来源标注（同歌手 / 同语种歌单 / 热门） */
-@Composable
-fun SongCard180(song: Song, subtitle: String = "", width: androidx.compose.ui.unit.Dp = 128.dp, badge: String = "", onClick: () -> Unit, onAdd: (() -> Unit)? = null) {
-    Column(Modifier.width(width).pressScale(0.96f, true, onClick)) {
-        Box(Modifier.size(width).clip(RoundedCornerShape(18.dp))) {
-            CoverImage(song, Modifier.fillMaxSize(), RoundedCornerShape(18.dp))
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000)))))
-            if (badge.isNotBlank()) {
-                Box(Modifier.align(Alignment.TopStart).padding(6.dp).clip(CircleShape).background(Color(0xB3000000)).padding(horizontal = 6.dp, vertical = 2.dp)) {
-                    Text(badge, color = Palette.Accent2, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 9.5.sp), maxLines = 1)
-                }
-            }
-            if (onAdd != null) {
-                Box(
-                    Modifier.align(Alignment.BottomEnd).padding(6.dp).size(26.dp).clip(CircleShape).background(Color(0xAA000000)).pressScale(0.9f, true, onAdd),
-                    contentAlignment = Alignment.Center
-                ) { Icon(Icons.Rounded.PlaylistAdd, "加入歌单", tint = Color.White, modifier = Modifier.size(15.dp)) }
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(song.title, color = Palette.TextPrimary, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(subtitle.ifBlank { song.artist }, color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
 /** 专辑/歌单/榜单 卡片（150dp 圆角封面 + 渐变遮罩 + 角标） */
 @Composable
 fun CollectionCardView(card: CollectionCard, badge: String = "", onClick: () -> Unit) {
     val ctx = LocalContext.current
     Column(Modifier.width(150.dp).pressScale(0.96f, true, onClick)) {
-        Box(Modifier.size(150.dp).clip(RoundedCornerShape(18.dp)).background(Brush.linearGradient(listOf(Color(0xFF2A2118), Color(0xFF141218))))) {
+        Box(Modifier.size(150.dp).clip(RoundedCornerShape(18.dp)).background(Brush.linearGradient(listOf(Color(0xFF2A2118), Color(0xFF141218)))).border(1.dp, GlassTokens.borderBrush, RoundedCornerShape(18.dp))) {
             if (card.artwork.isNotBlank()) {
                 SubcomposeAsyncImage(
                     model = ImageRequest.Builder(ctx).data(card.artwork).crossfade(220).size(300).build(),

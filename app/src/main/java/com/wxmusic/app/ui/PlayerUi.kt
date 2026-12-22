@@ -237,8 +237,9 @@ fun MiniPlayerBar(app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifie
                 .fillMaxWidth()
                 .pressScale(0.985f, true, onExpand)
                 .clip(RoundedCornerShape(24.dp))
-                .background(Brush.horizontalGradient(listOf(tuneColor(tint, 0.62f), Color(0xFF1A1712))))
-                .border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(24.dp))
+                .background(Brush.horizontalGradient(listOf(tuneColor(tint, 0.58f), Color.White.copy(alpha = 0.06f), Color(0xFF1A1712))))
+                .border(1.dp, GlassTokens.borderBrush, RoundedCornerShape(24.dp))
+                .glassHighlight(RoundedCornerShape(24.dp))
         ) {
             Column {
                 Row(
@@ -334,10 +335,9 @@ fun NowPlayingSheet(app: WxApp, visible: Boolean, onCollapse: () -> Unit, onOpen
     val motion = remember { MotionHandle() }
     val nestedSettle = remember { MotionHandle() }
 
-    // 临界阻尼弹簧（dampingRatio=1f，无过冲）：展开略缓、收起稍快
+    // 临界阻尼弹簧（dampingRatio=1f，无过冲）：开合都用 MediumLow（收起约 220–280ms）
     fun springFor(target: Float): androidx.compose.animation.core.SpringSpec<Float> =
-        if (target > 0.5f) spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.001f)
-        else spring(dampingRatio = 1f, stiffness = Spring.StiffnessMedium, visibilityThreshold = 0.0005f)
+        spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.0005f)
 
     fun launchTo(target: Float, after: (() -> Unit)? = null) {
         motion.job?.cancel()

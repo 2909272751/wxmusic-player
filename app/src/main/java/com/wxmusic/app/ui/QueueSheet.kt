@@ -117,8 +117,9 @@ fun QueueSheet(app: WxApp, visible: Boolean, onDismiss: () -> Unit) {
                 // 位移用 graphicsLayer（不参与布局；即便动画值过冲也不会出现负 padding）
                 .graphicsLayer { translationY = (1f - progress.value) * heightPx }
                 .clip(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
-                .background(Brush.verticalGradient(listOf(Color(0xFF1A1712), Color(0xFF0D0C10))))
-                .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
+                .background(Brush.verticalGradient(listOf(Color(0xE61A1712), Color(0xF20D0C10), Color.White.copy(alpha = 0.02f))))
+                .border(1.dp, GlassTokens.borderBrush, RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
+                .glassHighlight(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
                 .navigationBarsPadding()
         ) {
             Column(

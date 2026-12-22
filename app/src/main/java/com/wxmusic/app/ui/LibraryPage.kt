@@ -493,7 +493,7 @@ private fun StatusTag(t: DownloadTask) {
 fun ConfirmDialog(title: String, message: String, confirmText: String, danger: Boolean = false, dontShowAgain: Boolean = false, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Palette.SurfaceHigh).border(1.dp, Palette.LineStrong, RoundedCornerShape(28.dp)).padding(22.dp)
+            Modifier.fillMaxWidth().glassSurface(RoundedCornerShape(28.dp)).glassHighlight(RoundedCornerShape(28.dp)).padding(22.dp)
         ) {
             Text(title, style = MaterialTheme.typography.headlineSmall, color = Palette.TextPrimary)
             Spacer(Modifier.height(10.dp))
