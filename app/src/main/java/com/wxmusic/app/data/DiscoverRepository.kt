@@ -5,6 +5,8 @@ import com.wxmusic.app.core.ArtistCard
 import com.wxmusic.app.core.CollectionCard
 import com.wxmusic.app.core.CollectionDetail
 import com.wxmusic.app.core.DetailKind
+import com.wxmusic.app.core.QqDiscoverCodec
+import com.wxmusic.app.core.SearchType
 import com.wxmusic.app.core.Src
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -17,7 +19,13 @@ import java.util.concurrent.ConcurrentHashMap
  * - 榜单/专辑/歌单/歌手详情与歌手作品分页（30 分钟–1 小时缓存）
  * - 失败抛出可行动错误 [DiscoverError]；返回值附带是否命中缓存 [Fetched]，UI 据此提示「缓存命中 · 0 积分」。
  */
-class DiscoverRepository(private val api: ApiClient, val ledger: PointLedger) {
+class DiscoverRepository(
+    private val api: ApiClient,
+    val ledger: PointLedger,
+    /** QQ 账号音源（官方直连，0 积分）：专辑/歌单/歌手分段走 QQ 官方接口适配（v2.0.3） */
+    private val qq: QqClient? = null,
+    private val qqAccount: QqAccount? = null
+) {
 
     /** 可行动错误：message 直接给用户看；offline / auth / points 供 UI 选择提示语气 */
     class DiscoverError(val title: String, val msg: String, val auth: Boolean = false, val offline: Boolean = false, val cause2: Throwable? = null) : Exception(msg, cause2)
@@ -86,12 +94,23 @@ class DiscoverRepository(private val api: ApiClient, val ledger: PointLedger) {
         Fetched(d, false)
     }
 
-    /** 专辑/歌单搜索（先酷我 0.5 分，结果为空再网易云 1 分）；1h 缓存 */
-    suspend fun searchCollections(keyword: String, type: String, page: Int = 1): Fetched<List<CollectionCard>> = withContext(Dispatchers.IO) {
-        val key = "col|$type|$page|$keyword"
+    /** 专辑/歌单搜索（按用户选中的音源；自动=酷我→网易云）；1h 缓存 */
+    suspend fun searchCollections(keyword: String, type: String, page: Int = 1, source: String = com.wxmusic.app.core.Sources.AUTO): Fetched<List<CollectionCard>> = withContext(Dispatchers.IO) {
+        val key = "col|$type|$source|$page|$keyword"
         get(key)?.let { return@withContext Fetched(it as List<CollectionCard>, true) }
+        if (source == Src.QQ_ACCT) {
+            val out = try {
+                qqCollections(keyword, type)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                fail(e, if (type == SearchType.ALBUM) "搜索 QQ 专辑" else "搜索 QQ 歌单")
+            }
+            if (out.isNotEmpty()) put(key, out)
+            return@withContext Fetched(out, false)
+        }
         val label = if (type == "album") "专辑" else "歌单"
-        val res = trySources("搜索$label", listOf(Src.KUWO, Src.WANGYI)) { src ->
+        val res = trySources("搜索$label", collectionSources(source)) { src ->
             ledger.addSearch(src)
             api.searchCollections(src, keyword, type, page)
         }
@@ -99,11 +118,22 @@ class DiscoverRepository(private val api: ApiClient, val ledger: PointLedger) {
         Fetched(res, false)
     }
 
-    /** 歌手搜索（酷我 → 网易云）；1h 缓存 */
-    suspend fun searchArtists(keyword: String, page: Int = 1): Fetched<List<ArtistCard>> = withContext(Dispatchers.IO) {
-        val key = "artist|$page|$keyword"
+    /** 歌手搜索（按用户选中的音源；自动=酷我→网易云）；1h 缓存 */
+    suspend fun searchArtists(keyword: String, page: Int = 1, source: String = com.wxmusic.app.core.Sources.AUTO): Fetched<List<ArtistCard>> = withContext(Dispatchers.IO) {
+        val key = "artist|$source|$page|$keyword"
         get(key)?.let { return@withContext Fetched(it as List<ArtistCard>, true) }
-        val res = trySources("搜索歌手", listOf(Src.KUWO, Src.WANGYI)) { src ->
+        if (source == Src.QQ_ACCT) {
+            val out = try {
+                qqArtists(keyword)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                fail(e, "搜索 QQ 歌手")
+            }
+            if (out.isNotEmpty()) put(key, out)
+            return@withContext Fetched(out, false)
+        }
+        val res = trySources("搜索歌手", collectionSources(source)) { src ->
             ledger.addSearch(src)
             api.searchArtists(src, keyword, page)
         }
@@ -111,20 +141,102 @@ class DiscoverRepository(private val api: ApiClient, val ledger: PointLedger) {
         Fetched(res, false)
     }
 
+    /**
+     * 专辑/歌单/歌手搜索的来源选择（策略见 core/SegmentedSearchSource）：
+     * - 自动 → 酷我、网易云依次尝试；具体音源 → 只用该源；QQ账号 → 明确报错引导切换
+     */
+    private fun collectionSources(source: String): List<String> =
+        com.wxmusic.app.core.SegmentedSearchSource.sourcesFor(source)
+            ?: throw DiscoverError("该音源不支持", com.wxmusic.app.core.SegmentedSearchSource.QQ_ACCT_UNSUPPORTED_MSG)
+
     /** 专辑 / 歌单 / 榜单 详情（缓存 30 分钟，命中 0 积分） */
     suspend fun detail(kind: DetailKind, source: String, card: CollectionCard, page: Int = 1): Fetched<CollectionDetail> = withContext(Dispatchers.IO) {
         val key = "detail|${kind.name}|$source|${card.id}|$page"
         get(key)?.let { return@withContext Fetched(it as CollectionDetail, true) }
         val what = when (kind) { DetailKind.ALBUM -> "加载专辑《${card.title}》"; DetailKind.SHEET -> "加载歌单《${card.title}》"; DetailKind.TOP -> "加载榜单《${card.title}》"; DetailKind.ARTIST -> "加载歌手页" }
+        if (source == Src.QQ_ACCT) {
+            val d = try {
+                when (kind) {
+                    DetailKind.ALBUM -> qqAlbum(card)
+                    DetailKind.SHEET -> qqSheet(card, page)
+                    DetailKind.ARTIST -> qqArtistWorks(card.id, card.title, page)
+                    DetailKind.TOP -> throw DiscoverError("QQ 账号音源暂无榜单", "QQ 账号音源没有榜单入口，可切换到酷我/网易云/咪咕查看榜单")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                fail(e, what)
+            }
+            if (d.songs.isNotEmpty()) put(key, d, detailTtl)
+            return@withContext Fetched(d, false)
+        }
         val d = try { api.collectionDetail(source, kind, card.id, card, page) } catch (e: CancellationException) { throw e } catch (e: Throwable) { fail(e, what) }
         if (d.songs.isNotEmpty()) put(key, d, detailTtl)
         Fetched(d, false)
+    }
+
+    // ------------------------------------------------------------ QQ 账号分段搜索/详情适配（v2.0.3）
+
+    private fun requireQq(): QqClient = qq ?: throw DiscoverError("QQ 账号音源不可用", "QQ 账号模块未初始化，请重启应用后重试")
+
+    /**
+     * QQ 专辑搜索：单曲搜索结果的 album 聚合 + smartbox 联想专辑（QQ 官方已关闭匿名专辑搜索接口）。
+     * 返回的卡片 id 是 albumMid，点开走 GetAlbumSongList（匿名可用，完整曲目）。
+     */
+    private suspend fun qqCollections(keyword: String, type: String): List<CollectionCard> {
+        val q = requireQq()
+        val sm = runCatching { q.searchSmartbox(keyword) }.getOrNull()?.let { QqDiscoverCodec.parseSmartbox(it) }
+        if (type == SearchType.ALBUM) {
+            val out = LinkedHashMap<String, CollectionCard>()
+            sm?.first?.forEach { out[it.id] = it }
+            val songs = runCatching { q.search(keyword, 1) }.getOrNull()
+            if (songs != null) for (c in QqDiscoverCodec.albumsFromSongSearch(songs)) out.putIfAbsent(c.id, c)
+            return out.values.toList()
+        }
+        // 歌单：QQ 关键词搜索不可用 → 歌单广场（热门）按名称筛选；未命中时展示热门榜
+        val square = q.dissSquare().let { QqDiscoverCodec.parseDissSquare(it) }
+        if (keyword.isBlank()) return square
+        val hit = square.filter { it.title.contains(keyword, ignoreCase = true) }
+        return hit.ifEmpty { square }
+    }
+
+    /** QQ 歌手搜索：单曲搜索结果聚合 + smartbox 歌手联想 */
+    private suspend fun qqArtists(keyword: String): List<ArtistCard> {
+        val q = requireQq()
+        val out = LinkedHashMap<String, ArtistCard>()
+        runCatching { q.searchSmartbox(keyword) }.getOrNull()?.let { root -> QqDiscoverCodec.parseSmartbox(root).second.forEach { out[it.id] = it } }
+        runCatching { q.search(keyword, 1) }.getOrNull()?.let { root -> QqDiscoverCodec.artistsFromSongSearch(root).forEach { out.putIfAbsent(it.id, it) } }
+        return out.values.toList()
+    }
+
+    private suspend fun qqAlbum(card: CollectionCard): CollectionDetail {
+        val root = requireQq().albumDetail(card.id)
+        return QqDiscoverCodec.parseAlbumDetail(root, card)
+    }
+
+    private suspend fun qqSheet(card: CollectionCard, page: Int): CollectionDetail {
+        val root = requireQq().dissInfo(card.id, page, 100)
+        return QqDiscoverCodec.parseDissInfo(root, card, page, 100)
+    }
+
+    /** QQ 歌手作品：按歌手名搜单曲，只保留演唱者 mid 匹配的曲目（官方未开放匿名歌手歌曲列表接口） */
+    private suspend fun qqArtistWorks(singerMid: String, singerName: String, page: Int): CollectionDetail {
+        val root = requireQq().search(singerName, page)
+        val songs = QqDiscoverCodec.songsBySinger(root, singerMid)
+        val card = CollectionCard(id = singerMid, title = singerName, artist = "歌手", artwork = QqDiscoverCodec.singerArt(singerMid), source = Src.QQ_ACCT)
+        val isEnd = songs.isEmpty() || page >= 5
+        return CollectionDetail(card = card, songs = songs, isEnd = isEnd, page = page)
     }
 
     /** 歌手作品分页（30 分钟缓存） */
     suspend fun artistWorks(artist: ArtistCard, page: Int): Fetched<CollectionDetail> = withContext(Dispatchers.IO) {
         val key = "works|${artist.source}|${artist.id}|$page"
         get(key)?.let { return@withContext Fetched(it as CollectionDetail, true) }
+        if (artist.source == Src.QQ_ACCT) {
+            val d = try { qqArtistWorks(artist.id, artist.name, page) } catch (e: CancellationException) { throw e } catch (e: Throwable) { fail(e, "加载歌手「${artist.name}」的作品") }
+            if (d.songs.isNotEmpty()) put(key, d, detailTtl)
+            return@withContext Fetched(d, false)
+        }
         val card = CollectionCard(id = artist.id, title = artist.name, artist = "歌手", artwork = artist.avatar, worksNum = artist.worksNum, source = artist.source)
         val d = try { api.collectionDetail(artist.source, DetailKind.ARTIST, artist.id, card, page) } catch (e: CancellationException) { throw e } catch (e: Throwable) { fail(e, "加载歌手「${artist.name}」的作品") }
         if (d.songs.isNotEmpty()) put(key, d, detailTtl)

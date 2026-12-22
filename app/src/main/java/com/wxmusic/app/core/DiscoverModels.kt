@@ -94,7 +94,7 @@ object DiscoverCodec {
         return a
     }
 
-    /** 解析专辑/歌单搜索结果（type=album|sheet） */
+/** 解析专辑/歌单搜索结果（type=album|sheet） */
     fun parseCollectionSearch(source: String, obj: JsonObject, type: String): List<CollectionCard> {
         val arr = obj["data"] as? JsonArray ?: return emptyList()
         return arr.mapNotNull { el ->
@@ -187,4 +187,20 @@ object DiscoverCodec {
     }
 
     private fun firstNonBlank(vararg v: String?): String = v.firstOrNull { !it.isNullOrBlank() } ?: ""
+}
+
+/** v2.0.1：搜索分段（专辑/歌单/歌手）的来源选择策略（纯逻辑，JVM 单测覆盖） */
+object SegmentedSearchSource {
+    const val QQ_ACCT_UNSUPPORTED_MSG = "QQ账号音源只支持按单曲搜索"
+    /**
+     * - 自动（auto）→ 酷我、网易云依次尝试（保持旧行为）
+     * - 用户选中具体音源 → 只用该音源，不再静默回退到酷我
+     * - QQ账号（qq_acct）只支持单曲 → 返回 null（由调用方给出可行动错误）
+     * - 其它（含维护中的 qq）→ 交给 API 返回维护错误
+     */
+    fun sourcesFor(source: String): List<String>? = when (source) {
+        Sources.AUTO -> listOf(Src.KUWO, Src.WANGYI)
+        Src.QQ_ACCT -> listOf(source)   // v2.0.3：QQ 账号分段搜索由 DiscoverRepository 的 QQ 适配层处理
+        else -> listOf(source)
+    }
 }

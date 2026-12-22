@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -143,8 +144,10 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
     }
     LaunchedEffect(tick) { refreshStats() }
 
+    val listState = rememberLazyListState()
     LazyColumn(
-        modifier = modifier.fillMaxSize().imePadding(),
+        state = listState,
+        modifier = modifier.fillMaxSize().verticalStretchOverscroll(listState).imePadding(),
         contentPadding = PaddingValues(bottom = bottomContentPadding.calculateBottomPadding() + 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {

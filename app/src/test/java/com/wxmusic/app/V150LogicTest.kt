@@ -13,8 +13,10 @@ import com.wxmusic.app.core.PointRange
 import com.wxmusic.app.core.PointRecord
 import com.wxmusic.app.core.PointStats
 import com.wxmusic.app.core.SheetMotion
+import com.wxmusic.app.core.SegmentedSearchSource
 import com.wxmusic.app.core.Sources
 import com.wxmusic.app.core.Src
+import com.wxmusic.app.core.StretchOverscroll
 import com.wxmusic.app.core.UiCadence
 import kotlinx.serialization.json.JsonArray
 import org.junit.Assert.assertEquals
@@ -241,6 +243,53 @@ class V150LogicTest {
         assertEquals("auto", Sources.effectiveDefaultSource("kugou", listOf("auto", "kuwo", "wangyi")))   // 被关闭 → 回落自动
         assertEquals("kuwo", Sources.effectiveDefaultSource("kuwo", enabled))
         assertEquals("auto", Sources.effectiveDefaultSource("bogus", enabled))
+    }
+
+    // ---------------- v2.0.2：垂直列表 rubber-band 拉扯（StretchOverscroll）+ 分段搜索来源映射
+    @Test fun stretchOverscroll_rubberBand() {
+        val max = 200f
+        assertEquals(72f * 2.5f, StretchOverscroll.maxPx(2.5f), 1e-4f)   // 72dp * density
+        // 从 0 拉 100px：0 + 100*0.5/(1+0) = 50
+        val s1 = StretchOverscroll.accumulate(0f, 100f, max)
+        assertEquals(50f, s1, 1e-3f)
+        // 继续拉：越过阈值后越拉越难（同样的 100px 增量小于第一次）
+        val s2 = StretchOverscroll.accumulate(s1, 100f, max)
+        assertTrue(s2 > s1); assertTrue(s2 - s1 < s1 - 0f)
+        // 越拉越难：反复拉收敛到渐近线、始终不超过 ±max（rubber-band 渐近阻尼，不会到顶硬停）
+        var s = 0f; var last = 0f; repeat(80) { last = s; s = StretchOverscroll.accumulate(s, 500f, max) }
+        assertTrue(s <= max + 1e-3f && s > max * 0.7f)
+        assertTrue(s - last < 0.5f)                  // 已收敛（增量趋近 0）
+        // 单次超大位移直接 clamp 到 ±max
+        assertEquals(max, StretchOverscroll.accumulate(max * 0.9f, 100000f, max), 1e-3f)
+        assertEquals(-max, StretchOverscroll.accumulate(-max * 0.9f, -100000f, max), 1e-3f)
+        var sn = 0f; repeat(80) { sn = StretchOverscroll.accumulate(sn, -500f, max) }
+        assertTrue(sn < -max * 0.7f && sn >= -max - 1e-3f)
+        // NaN 防护
+        assertEquals(50f, StretchOverscroll.accumulate(Float.NaN, 100f, max), 1e-3f)   // 旧值 NaN 视为 0
+        assertEquals(0f, StretchOverscroll.accumulate(0f, Float.NaN, max), 1e-3f)
+        // 视觉派生：位移 = stretch*0.5；缩放 1→1.06；边缘微光 0→0.08；比例单调
+        assertEquals(25f, StretchOverscroll.translationY(50f), 1e-4f)
+        assertEquals(1f, StretchOverscroll.scaleY(0f, max, 2000f), 1e-4f)
+        assertEquals(1.06f, StretchOverscroll.scaleY(max, max, 2000f), 1e-4f)
+        assertEquals(1.03f, StretchOverscroll.scaleY(max / 2f, max, 2000f), 1e-3f)
+        assertEquals(1f, StretchOverscroll.scaleY(50f, max, 0f))   // 高度 0 不除零
+        assertEquals(0.04f, StretchOverscroll.edgeGlowAlpha(max / 2f, max), 1e-4f)
+        assertEquals(0.08f, StretchOverscroll.edgeGlowAlpha(max * 3f, max), 1e-4f)  // clamp 后最多 8%
+        // 触觉：仅从阈值下跨到阈值上那一步触发一次
+        assertFalse(StretchOverscroll.crossedHaptic(0f, max * 0.5f, max))
+        assertTrue(StretchOverscroll.crossedHaptic(max * 0.9f, max * 0.95f, max))
+        assertFalse(StretchOverscroll.crossedHaptic(max * 0.95f, max, max))   // 已过阈值不重复震
+    }
+
+    @Test fun segmentedSearchSourcesMapping() {
+        // v2.0.1：专辑/歌单/歌手搜索的来源映射（core.SegmentedSearchSource，DiscoverRepository.collectionSources 直接调用它）
+        assertEquals(listOf("kuwo", "wangyi"), SegmentedSearchSource.sourcesFor(Sources.AUTO))
+        assertEquals(listOf("migu"), SegmentedSearchSource.sourcesFor("migu"))
+        assertEquals(listOf("wangyi"), SegmentedSearchSource.sourcesFor("wangyi"))
+        assertEquals(listOf("kugou"), SegmentedSearchSource.sourcesFor("kugou"))
+        assertEquals(listOf("kuwo"), SegmentedSearchSource.sourcesFor("kuwo"))
+        assertEquals(listOf("qq"), SegmentedSearchSource.sourcesFor("qq"))   // 维护中的 qq → 仅用 qq（交给 API 返回维护错误）
+        assertEquals(listOf("qq_acct"), SegmentedSearchSource.sourcesFor("qq_acct"))   // v2.0.3：QQ账号分段搜索由 QQ 适配层处理
     }
 
     @Test fun otherSources_emptyQualitiesUnchanged() {

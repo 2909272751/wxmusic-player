@@ -139,6 +139,58 @@ class QqClient(
         QqCodec.parseVkey(root)
     }
 
+    // ------------------------------------------------------------ 专辑 / 歌单 / 歌手（v2.0.3，官方账号分段搜索适配；匿名可用）
+
+    private fun getJson(url: String, referer: String = "https://y.qq.com/"): JsonObject {
+        val req = Request.Builder().url(url).header("User-Agent", UA).header("Referer", referer).get().build()
+        return ApiCodec.parseObject(execute(req))
+    }
+
+    /** smartbox 联想：返回专辑（2 张）与歌手（2 位）候选，动态转专辑/自由度最高的匿名接口 */
+    suspend fun searchSmartbox(keyword: String): JsonObject = withContext(Dispatchers.IO) {
+        getJson("https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?_=${System.currentTimeMillis()}&key=${com.wxmusic.app.core.UrlCodec.encode(keyword)}&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=yqq&needNewCode=0")
+    }
+
+    /** 专辑详情：req_0 = GetAlbumSongList（全部曲目），req_1 = GetAlbumDetail（名称/发行日期/简介/歌手） */
+    suspend fun albumDetail(albumMid: String): JsonObject = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject {
+            put("comm", buildJsonObject { put("ct", 24); put("cv", 4747474); put("platform", "yqq.json"); put("uin", "0"); put("format", "json"); put("g_tk", 5381) })
+            putJsonObject("req_0") {
+                put("module", "music.musichallAlbum.AlbumSongList"); put("method", "GetAlbumSongList")
+                put("param", buildJsonObject { put("albumMid", albumMid); put("begin", 0); put("num", 500); put("order", 2) })
+            }
+            putJsonObject("req_1") {
+                put("module", "music.musichallAlbum.AlbumInfoServer"); put("method", "GetAlbumDetail")
+                put("param", buildJsonObject { put("albumMid", albumMid) })
+            }
+        }
+        postMusicu(payload)
+    }
+
+    /** 歌单广场（分类热门歌单，匿名可用；QQ 官方已关闭歌单关键词搜索，这里按名称在本地筛选） */
+    suspend fun dissSquare(categoryId: Int = 10000000, sortId: Int = 5, sin: Int = 0, ein: Int = 60): JsonObject = withContext(Dispatchers.IO) {
+        getJson("https://c.y.qq.com/splcloud/fcgi-bin/fcg_get_diss_by_tag.fcg?picmid=1&rnd=${System.currentTimeMillis() / 1000.0}&g_tk=5381&loginUin=0&hostUin=0&format=json&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0&categoryId=$categoryId&sortId=$sortId&sin=$sin&ein=$ein")
+    }
+
+    /** 歌单详情（uniform_get_Dissinfo，分页；disstid 为数字 id 字符串） */
+    suspend fun dissInfo(disstid: String, page: Int = 1, pageSize: Int = 100): JsonObject = withContext(Dispatchers.IO) {
+        val id = disstid.toLongOrNull() ?: 0L
+        val payload = buildJsonObject {
+            put("comm", buildJsonObject { put("ct", 24); put("cv", 4747474); put("platform", "yqq.json"); put("uin", "0"); put("format", "json"); put("g_tk", 5381) })
+            putJsonObject("req_0") {
+                put("module", "music.srfDissInfo.aiDissInfo"); put("method", "uniform_get_Dissinfo")
+                put("param", buildJsonObject {
+                    put("disstid", id)
+                    put("disstid_list", buildJsonArray { add(JsonPrimitive(id)) })
+                    put("onlysonglist", 0); put("userinfo", 1); put("tag", 1)
+                    put("song_begin", ((page - 1).coerceAtLeast(0)) * pageSize)
+                    put("song_num", pageSize)
+                })
+            }
+        }
+        postMusicu(payload)
+    }
+
     // ------------------------------------------------------------ 歌词
 
     suspend fun lyric(mid: String): String = withContext(Dispatchers.IO) {

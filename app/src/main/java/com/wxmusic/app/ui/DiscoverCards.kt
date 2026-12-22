@@ -165,15 +165,21 @@ fun DiscoverResults(app: WxApp, type: Int, query: String, source: String) {
     var cols by remember { mutableStateOf<List<CollectionCard>>(emptyList()) }
     var artists by remember { mutableStateOf<List<ArtistCard>>(emptyList()) }
     var tick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(type, query, tick) {
+    LaunchedEffect(type, query, tick, source) {
         if (query.isBlank()) { cols = emptyList(); artists = emptyList(); st = DiscoverResultState.Ok(false); return@LaunchedEffect }
-        val cachedBefore = app.discover.peekCached(when (type) { 1 -> "col|${SearchType.ALBUM}|1|$query"; 2 -> "col|${SearchType.SHEET}|1|$query"; else -> "artist|1|$query" })
+        val cachedBefore = app.discover.peekCached(
+            when (type) {
+                1 -> "col|${SearchType.ALBUM}|$source|1|$query"
+                2 -> "col|${SearchType.SHEET}|$source|1|$query"
+                else -> "artist|$source|1|$query"
+            }
+        )
         st = DiscoverResultState.Loading(cachedBefore)
         try {
             val cached = when (type) {
-                1 -> { val r = app.discover.searchCollections(query, SearchType.ALBUM); cols = r.value; r.fromCache }
-                2 -> { val r = app.discover.searchCollections(query, SearchType.SHEET); cols = r.value; r.fromCache }
-                else -> { val r = app.discover.searchArtists(query); artists = r.value; r.fromCache }
+                1 -> { val r = app.discover.searchCollections(query, SearchType.ALBUM, 1, source); cols = r.value; r.fromCache }
+                2 -> { val r = app.discover.searchCollections(query, SearchType.SHEET, 1, source); cols = r.value; r.fromCache }
+                else -> { val r = app.discover.searchArtists(query, 1, source); artists = r.value; r.fromCache }
             }
             st = DiscoverResultState.Ok(cached)
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -200,14 +206,21 @@ fun DiscoverResults(app: WxApp, type: Int, query: String, source: String) {
             is DiscoverResultState.Ok -> when {
                 query.isBlank() -> StateMessage(title = "输入关键词搜索", subtitle = if (type == 1) "例如：叶惠美 / 陈奕迅" else if (type == 2) "例如：粤语金曲 / 周杰伦" else "例如：周杰伦 / 林俊杰", icon = { Icon(Icons.Rounded.PlaylistAdd, null, tint = Palette.Accent2, modifier = Modifier.size(26.dp)) }, accent = Palette.Accent2)
                 type == 3 -> if (artists.isEmpty()) StateMessage(title = "没有找到相关歌手", icon = { Icon(Icons.Rounded.PlaylistAdd, null, tint = Palette.Accent2, modifier = Modifier.size(26.dp)) }) else Column {
-                    DiscoverCacheHint(s.cached)
+                    DiscoverCacheHint(s.cached, source)
                     ArtistGridRow(artists) { a ->
                         app.discoverNav.open(DetailTarget(DetailKind.ARTIST, CollectionCard(id = a.id, title = a.name, artist = "歌手", artwork = a.avatar, worksNum = a.worksNum, source = a.source.ifBlank { "kuwo" }), a.source.ifBlank { "kuwo" }, artist = a))
                     }
                 }
                 cols.isEmpty() -> StateMessage(title = "没有找到相关${if (type == 1) "专辑" else "歌单"}", subtitle = "换个关键词试试", icon = { Icon(Icons.Rounded.PlaylistAdd, null, tint = Palette.Accent2, modifier = Modifier.size(26.dp)) })
                 else -> Column {
-                    DiscoverCacheHint(s.cached)
+                    DiscoverCacheHint(s.cached, source)
+                    if (source == com.wxmusic.app.core.Src.QQ_ACCT && type == 2) {
+                        Text(
+                            "QQ 账号音源：官方已关闭歌单关键词搜索，这里按名称从「歌单广场 · 热门」筛选（未命中时展示热门榜）",
+                            color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
+                        )
+                    }
                     CollectionGridRow(cards = cols, badgeOf = { c -> if (type == 1) c.date.takeIf { it.length >= 4 } ?: "" else c.worksNum.takeIf { it > 0 }?.let { "$it 首" } ?: "" }) { c -> app.discoverNav.open(target(c)) }
                 }
             }
@@ -215,11 +228,16 @@ fun DiscoverResults(app: WxApp, type: Int, query: String, source: String) {
     }
 }
 
-/** 缓存命中提示（v1.4.0）：命中 1 小时/30 分钟/按天缓存时显示「0 积分」 */
+/** 缓存命中提示（v2.0.3）：命中缓存显示「0 积分」；未命中时标注实际使用的音源（QQ 账号标注官方直连 0 积分） */
 @Composable
-internal fun DiscoverCacheHint(cached: Boolean, modifier: Modifier = Modifier) {
+internal fun DiscoverCacheHint(cached: Boolean, source: String = "auto", modifier: Modifier = Modifier) {
+    val srcLabel = when (source) {
+        com.wxmusic.app.core.Sources.AUTO -> "自动（酷我/网易云）"
+        com.wxmusic.app.core.Src.QQ_ACCT -> "QQ 音乐官方（账号直连 · 0 积分）"
+        else -> com.wxmusic.app.core.Sources.label(source)
+    }
     Text(
-        if (cached) "缓存命中 · 0 积分" else "来自酷我（0.5 积分/次）· 1 小时内再看 0 积分",
+        if (cached) "缓存命中 · 0 积分" else if (source == com.wxmusic.app.core.Src.QQ_ACCT) "来自${srcLabel}" else "来自${srcLabel} · 1 小时内再看 0 积分",
         color = if (cached) Palette.Good else Palette.TextTertiary,
         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
         modifier = modifier.padding(horizontal = 20.dp, vertical = 4.dp)

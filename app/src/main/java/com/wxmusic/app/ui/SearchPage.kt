@@ -175,7 +175,7 @@ fun SearchPage(
 
     LazyColumn(
         state = listState,
-        modifier = modifier.fillMaxSize().imePadding(),
+        modifier = modifier.fillMaxSize().verticalStretchOverscroll(listState).imePadding(),
         contentPadding = PaddingValues(bottom = bottomContentPadding.calculateBottomPadding() + 12.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp)
     ) {
