@@ -155,6 +155,15 @@ class QqAccount(app: Context, private val client: QqClient) {
         return false
     }
 
+    /**
+     * v2.0.5：导出当前登录凭据为可粘贴导入的 Cookie 文本（换机免扫码）。
+     * 返回 null 表示未登录；调用方负责只在用户主动展开时展示（明文凭据，不写日志）。
+     */
+    fun exportCookie(): String? {
+        val c = _credential.value?.takeIf { it.isValid } ?: return null
+        return QqCodec.exportCookie(c)
+    }
+
     /** 解析用户粘贴的 Cookie 并保存；失败返回错误文案 */
     fun importCookie(text: String): String? {
         val c = QqCodec.parseCookie(text) ?: return "没有识别到 uin 和 qqmusic_key（或 p_skey / skey）。请在 y.qq.com 登录后，从开发者工具 Application → Cookies 复制完整 Cookie。"

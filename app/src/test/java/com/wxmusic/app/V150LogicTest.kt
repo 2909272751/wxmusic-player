@@ -9,6 +9,9 @@ import com.wxmusic.app.core.QualityPlan
 import com.wxmusic.app.core.Song
 import com.wxmusic.app.core.BgPolicy
 import com.wxmusic.app.core.MediaExtrasCodec
+import com.wxmusic.app.core.QqArtistPager
+import com.wxmusic.app.core.QqCodec
+import com.wxmusic.app.core.QqCredential
 import com.wxmusic.app.core.MiniLyric
 import com.wxmusic.app.core.PointRange
 import com.wxmusic.app.core.PointRecord
@@ -19,6 +22,8 @@ import com.wxmusic.app.core.Sources
 import com.wxmusic.app.core.Src
 import com.wxmusic.app.core.StretchOverscroll
 import com.wxmusic.app.core.UiCadence
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -322,6 +327,91 @@ class V150LogicTest {
         assertTrue(MediaExtrasCodec.hasLyric("[00:01.00]x", ""))
         assertTrue(MediaExtrasCodec.hasLyric("", "纯文本"))
         assertFalse(MediaExtrasCodec.hasLyric("", "  "))
+    }
+
+    // ---------------- v2.0.5：P0 回归守卫 —— PlaybackController 中对 player.* 的访问必须受主线程保护
+    @Test fun playbackController_playerAccessGuarded() {
+        val src = java.io.File("app/src/main/java/com/wxmusic/app/player/PlaybackController.kt").readText()
+        // 1) 必须存在 onPlayerThread 线程守卫，且 refreshMetadataForCurrent 在其内
+        assertTrue("缺少 onPlayerThread 守卫", src.contains("private inline fun onPlayerThread"))
+        val refreshStart = src.indexOf("private fun refreshMetadataForCurrent()")
+        assertTrue("缺少 refreshMetadataForCurrent", refreshStart > 0)
+        val refreshBody = src.substring(refreshStart, src.indexOf("private fun setMedia(", refreshStart))
+        assertTrue("refreshMetadataForCurrent 必须在 onPlayerThread 内访问 player", refreshBody.contains("onPlayerThread {"))
+        assertTrue("refresh 中 currentMediaItemIndex 必须在 onPlayerThread 内", refreshBody.indexOf("onPlayerThread {") < refreshBody.indexOf("currentMediaItemIndex"))
+        // 2) 歌词加载（IO/Default 线程）不得直接触碰 player.*
+        val lyricStart = src.indexOf("private suspend fun loadLyric(")
+        val lyricBody = src.substring(lyricStart, src.indexOf("fun retryCurrent()", lyricStart))
+        assertTrue("loadLyric 不得直接访问 player.*", !Regex("\\bplayer\\.[a-zA-Z]").containsMatchIn(lyricBody.replace("refreshMetadataForCurrent()", "")))
+        assertTrue("loadLyric 末尾应调用 refreshMetadataForCurrent()", lyricBody.contains("refreshMetadataForCurrent()"))
+        // 3) ticker 协程必须在主线程启动
+        assertTrue("ticker 应使用 Dispatchers.Main.immediate", src.contains("tickerJob = scope.launch(Dispatchers.Main.immediate)"))
+        // 4) play()/release() 必须有非主线程切回
+        assertTrue("play() 缺少主线程守卫", src.contains("onPlayerThread { play() }; return"))
+        assertTrue("release() 缺少主线程守卫", src.contains("onPlayerThread { release() }; return"))
+        // 5) 入口一致性：player. 只在主线程 scope / Main.immediate / onPlayerThread 块内出现
+        //    这里做静态冒烟：统计 player.<member> 访问次数，防止未来有人把新逻辑加到 IO 协程里（阈值随代码演进可调）
+        val directPlayerAccess = Regex("\\bplayer\\.[a-zA-Z]").findAll(src).count()
+        assertTrue("player.* 访问点异常增多（$directPlayerAccess），请复查线程归属", directPlayerAccess in 1..80)
+    }
+
+    // ---------------- v2.0.5：QQ Cookie 导出/导入往返 + 歌手页 cursor 分页
+    @Test fun qqCookie_exportImportRoundTrip() {
+        val cred = QqCredential(
+            musicid = "123456789", musickey = "Q_H_L_abcDEF123", refreshKey = "rk_1",
+            refreshToken = "rt_2", accessToken = "at_3", openid = "oid_4", unionid = "uid_5",
+            loginType = 2, loginAt = 1_700_000_000L, keyExpiresIn = 3600L, expiredAt = 1_700_003_600L
+        )
+        val text = QqCodec.exportCookie(cred)
+        assertTrue(text.contains("uin=123456789"))
+        assertTrue(text.contains("qqmusic_key=Q_H_L_abcDEF123"))
+        assertTrue(text.contains("refresh_key=rk_1"))
+        val back = QqCodec.parseCookie(text)
+        assertTrue("应能解析导出的 Cookie", back != null)
+        back!!
+        assertEquals(cred.musicid, back.musicid)
+        assertEquals(cred.musickey, back.musickey)
+        assertEquals(cred.refreshKey, back.refreshKey)
+        assertEquals(cred.refreshToken, back.refreshToken)
+        assertEquals(cred.accessToken, back.accessToken)
+        assertEquals(cred.openid, back.openid)
+        assertEquals(cred.unionid, back.unionid)
+        assertEquals(cred.loginType, back.loginType)
+        assertEquals(cred.loginAt, back.loginAt)
+        assertEquals(cred.keyExpiresIn, back.keyExpiresIn)
+        assertEquals(cred.expiredAt, back.expiredAt)
+        // 普通浏览器 Cookie 仍按手动导入（无额外字段时）
+        val manual = QqCodec.parseCookie("uin=o12345; qqmusic_key=Q_H_L_x; p_skey=y")
+        assertTrue(manual != null && manual.musicid == "12345" && manual.refreshToken.isBlank())
+        // 缺少 key 不可解析
+        assertNull(QqCodec.parseCookie("uin=12345"))
+    }
+
+    @Test fun qqArtistPager_mergeSliceIsEnd() {
+        fun s(id: String) = Song(source = "qq_acct", id = id, title = "t$id")
+        val p1 = listOf(s("a"), s("b"))
+        val merged = QqArtistPager.merge(p1, listOf(s("b"), s("c"), s("a"), s("d")))
+        assertEquals(listOf("a", "b", "c", "d"), merged.map { it.id })   // 去重保序
+        assertTrue(QqArtistPager.merge(emptyList(), emptyList()).isEmpty())
+        assertEquals(2, QqArtistPager.merge(p1, emptyList()).size)   // 无新增时保持原列表
+
+        val all = (1..45).map { s("x$it") }
+        assertEquals(20, QqArtistPager.slice(all, 1).size)
+        assertEquals("x21", QqArtistPager.slice(all, 2).first().id)
+        assertEquals(5, QqArtistPager.slice(all, 3).size)
+        assertTrue(QqArtistPager.slice(all, 4).isEmpty())
+
+        // isEnd：未到底 false；到底且结果不足当前页末 true
+        assertFalse(QqArtistPager.isEnd(all, 1, exhausted = false))
+        assertTrue(QqArtistPager.isEnd(all, 3, exhausted = true))     // 45 <= 60
+        assertFalse(QqArtistPager.isEnd(all, 2, exhausted = true))    // 45 > 40（第 3 页还有）
+        // cursor 耗尽判定
+        assertTrue(QqArtistPager.isExhausted(0, null))
+        assertTrue(QqArtistPager.isExhausted(3, null))
+        assertTrue(QqArtistPager.isExhausted(3, Json.parseToJsonElement("{}") as JsonObject))
+        assertFalse(QqArtistPager.isExhausted(3, Json.parseToJsonElement("{\"song\":30}") as JsonObject))
+        assertEquals(3, QqArtistPager.nextPageId(3, 1))
+        assertEquals(2, QqArtistPager.nextPageId(0, 1))
     }
 
     @Test fun otherSources_emptyQualitiesUnchanged() {

@@ -342,7 +342,55 @@ object QqCodec {
         }
         val key = pick("qqmusic_key", "qm_keyst", "musickey", "p_skey", "skey")
         if (key.isBlank()) return null
-        return QqCredential(musicid = uin, musickey = key, loginType = 0, loginAt = System.currentTimeMillis() / 1000)
+        // v2.0.5：「导出 Cookie」会额外带上刷新凭据与登录元信息；普通浏览器 Cookie 没有这些字段时按手动导入处理
+        fun pickLong(vararg keys: String): Long = pick(*keys).toLongOrNull() ?: 0L
+        val refreshKey = pick("refresh_key", "wx_refresh_key")
+        val refreshToken = pick("refresh_token", "wx_refresh_token")
+        val accessToken = pick("access_token", "wx_access_token")
+        val openid = pick("openid", "wx_openid")
+        val unionid = pick("unionid", "wx_unionid")
+        val loginType = pick("login_type", "wx_login_type").toIntOrNull() ?: 0
+        val loginAt = pickLong("login_at", "wx_login_at")
+        val keyExpiresIn = pickLong("key_expires_in", "wx_key_expires_in")
+        val expiredAt = pickLong("expired_at", "wx_expired_at")
+        return QqCredential(
+            musicid = uin, musickey = key,
+            refreshKey = refreshKey, refreshToken = refreshToken, accessToken = accessToken,
+            openid = openid, unionid = unionid,
+            loginType = loginType,
+            loginAt = loginAt.takeIf { it > 0 } ?: (System.currentTimeMillis() / 1000),
+            keyExpiresIn = keyExpiresIn, expiredAt = expiredAt
+        )
+    }
+
+    /**
+     * v2.0.5：导出「可直接导入」的 Cookie 文本（自包含，含可刷新凭据的字段）。
+     * 与 [parseCookie] 严格往返：exportCookie(c) → parseCookie(...) 得到同一份凭据（nickname/vipText 除外）。
+     * 格式沿用 y.qq.com Cookie 的 `k=v; k2=v2`，额外带 refresh_key/refresh_token/access_token/openid/unionid/login_type/login_at/key_expires_in/expired_at。
+     * 注意：这是明文凭据，UI 只在用户主动展开时显示并提示不要转发；不做任何日志输出。
+     */
+    fun exportCookie(c: QqCredential): String {
+        val sb = StringBuilder()
+        fun kv(k: String, v: String) {
+            if (v.isBlank()) return
+            if (sb.isNotEmpty()) sb.append("; ")
+            sb.append(k).append('=').append(v)
+        }
+        kv("uin", c.musicid)
+        kv("qqmusic_uin", c.musicid)
+        kv("musicid", c.musicid)
+        kv("qqmusic_key", c.musickey)
+        kv("qm_keyst", c.musickey)
+        kv("refresh_key", c.refreshKey)
+        kv("refresh_token", c.refreshToken)
+        kv("access_token", c.accessToken)
+        kv("openid", c.openid)
+        kv("unionid", c.unionid)
+        if (c.loginType > 0) kv("login_type", c.loginType.toString())
+        if (c.loginAt > 0) kv("login_at", c.loginAt.toString())
+        if (c.keyExpiresIn > 0) kv("key_expires_in", c.keyExpiresIn.toString())
+        if (c.expiredAt > 0) kv("expired_at", c.expiredAt.toString())
+        return sb.toString()
     }
 
     /** 解析 GetLoginUserInfo 响应：code==0 视为登录态有效；尽量带出昵称/VIP 文案 */

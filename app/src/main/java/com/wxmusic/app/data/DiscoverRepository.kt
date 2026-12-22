@@ -7,9 +7,11 @@ import com.wxmusic.app.core.CollectionDetail
 import com.wxmusic.app.core.DetailKind
 import com.wxmusic.app.core.QqDiscoverCodec
 import com.wxmusic.app.core.SearchType
+import com.wxmusic.app.core.Song
 import com.wxmusic.app.core.Src
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
@@ -233,12 +235,42 @@ class DiscoverRepository(
     }
 
     /** QQ 歌手作品：按歌手名搜单曲，只保留演唱者 mid 匹配的曲目（官方未开放匿名歌手歌曲列表接口） */
+    private class QqArtistCursor {
+        val songs = ArrayList<Song>()
+        var nextPageId = 1
+        var nextPageStart: kotlinx.serialization.json.JsonObject? = null
+        var exhausted = false
+    }
+    private val qqArtistCursors = ConcurrentHashMap<String, QqArtistCursor>()
+    private val qqArtistMutex = kotlinx.coroutines.sync.Mutex()
+
+    /**
+     * QQ 歌手作品（v2.0.5）：沿 `nextpage_start` cursor 翻页，按 `singer.mid` 过滤后去重累计，
+     * 每次返回一页（[com.wxmusic.app.core.QqArtistPager.PAGE_SIZE] 首）；如过滤后不足会继续向后扫描（最多 8 页）。
+     */
     private suspend fun qqArtistWorks(singerMid: String, singerName: String, page: Int): CollectionDetail {
-        val root = requireQq().search(singerName, page)
-        val songs = QqDiscoverCodec.songsBySinger(root, singerMid)
-        val card = CollectionCard(id = singerMid, title = singerName, artist = "歌手", artwork = QqDiscoverCodec.singerArt(singerMid), source = Src.QQ_ACCT)
-        val isEnd = songs.isEmpty() || page >= 5
-        return CollectionDetail(card = card, songs = songs, isEnd = isEnd, page = page)
+        val q = requireQq()
+        val key = "$singerMid|$singerName"
+        val st = qqArtistCursors.getOrPut(key) { QqArtistCursor() }
+        qqArtistMutex.withLock {
+            var guard = 0
+            val target = page * com.wxmusic.app.core.QqArtistPager.PAGE_SIZE
+            while (!st.exhausted && st.songs.size < target && guard < com.wxmusic.app.core.QqArtistPager.MAX_SCAN_PAGES) {
+                guard++
+                val root = q.search(singerName, st.nextPageId, st.nextPageStart)
+                val pg = com.wxmusic.app.core.QqCodec.parseSearch(root)
+                val found = QqDiscoverCodec.songsBySinger(root, singerMid)
+                val merged = com.wxmusic.app.core.QqArtistPager.merge(st.songs, found)
+                st.songs.clear(); st.songs.addAll(merged)
+                st.nextPageId = com.wxmusic.app.core.QqArtistPager.nextPageId(pg.nextPage, st.nextPageId)
+                st.nextPageStart = pg.nextPageStart
+                st.exhausted = com.wxmusic.app.core.QqArtistPager.isExhausted(pg.nextPage, pg.nextPageStart)
+            }
+        }
+        val slice = com.wxmusic.app.core.QqArtistPager.slice(st.songs, page)
+        val card = CollectionCard(id = singerMid, title = singerName, artist = "歌手", artwork = QqDiscoverCodec.singerArt(singerMid), worksNum = st.songs.size, source = Src.QQ_ACCT)
+        val isEnd = slice.isEmpty() || com.wxmusic.app.core.QqArtistPager.isEnd(st.songs, page, st.exhausted)
+        return CollectionDetail(card = card, songs = slice, isEnd = isEnd, page = page)
     }
 
     /** 歌手作品分页（30 分钟缓存） */

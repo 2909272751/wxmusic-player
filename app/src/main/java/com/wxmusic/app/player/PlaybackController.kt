@@ -62,8 +62,21 @@ class PlaybackController(private val app: WxApp) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
+    /**
+     * v2.0.5 P0 修复：ExoPlayer 创建于主线程，任何 `player.*` 访问必须在主线程（否则
+     * `IllegalStateException: Player is accessed on the wrong thread`）。
+     * 后台协程（歌词 IO、withContext(Default) 之后等）统一走 [onPlayerThread] 切回主线程。
+     * 注意：这里用 Looper.getMainLooper() 判定，不先触碰 `player`（避免懒创建落在错误线程）。
+     */
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private inline fun onPlayerThread(crossinline block: () -> Unit) {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) block()
+        else mainHandler.post { block() }
+    }
+
     init {
         // v2.0.4：入库（收藏）状态变化时刷新媒体元数据（ColorOS 心形），只在变化时触发、不每帧
+        // （collect 在 scope = Main 上；refreshMetadataForCurrent 自身再做线程保护）
         scope.launch {
             app.store.records.collect {
                 if (_current.value != null) refreshMetadataForCurrent()
@@ -203,7 +216,8 @@ class PlaybackController(private val app: WxApp) {
 
     private fun attachTicker(p: ExoPlayer) {
         tickerJob?.cancel()
-        tickerJob = scope.launch {
+        // v2.0.5：确保 ticker 协程一定在主线程启动（player 只在主线程访问）
+        tickerJob = scope.launch(Dispatchers.Main.immediate) {
             while (true) {
                 val playing = p.isPlaying
                 if (playing || p.playbackState == Player.STATE_BUFFERING) {
@@ -297,7 +311,8 @@ class PlaybackController(private val app: WxApp) {
             if (recent.isNotEmpty()) _recent.value = recent
             _recentLoaded.value = true
             com.wxmusic.app.core.Startup.mark("playback_recent_loaded")
-            restoreFromDisk()
+            // v2.0.5：恢复只写 StateFlow；若其中任何路径触碰 player（懒创建）也必须在主线程 → 切回主线程执行
+            onPlayerThread { restoreFromDisk() }
             com.wxmusic.app.core.Startup.mark("playback_restore_done")
         }
     }
@@ -674,7 +689,7 @@ class PlaybackController(private val app: WxApp) {
     // ------------------------------------------------------------------ transport
 
     /** 当前是否处于「冷启动还原、尚未真正加载」状态 */
-    fun isPendingRestore(): Boolean = _restored.value && player.playbackState == Player.STATE_IDLE
+    fun isPendingRestore(): Boolean = _restored.value && runCatching { player.playbackState == Player.STATE_IDLE }.getOrDefault(false)
 
     /** 从断点续播状态开始播放：上次未播完 → 从上次位置继续（startAtMs）；上次已播完 → 从队列下一首开始 */
     private fun resumeFromRestore() {
@@ -720,6 +735,8 @@ class PlaybackController(private val app: WxApp) {
     }
 
     fun play() {
+        // v2.0.5：若从非主线程（通知/深链/协程）触发，统一切回主线程访问 player
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) { onPlayerThread { play() }; return }
         if (_current.value == null) return
         if (isPendingRestore()) { resumeFromRestore(); return }
         val p = player
@@ -840,7 +857,7 @@ class PlaybackController(private val app: WxApp) {
         // 热切保持当前进度：不强制作废地址缓存 —— 若目标档位 240s 内解析过（如刚切走又切回）则 0 积分直接命中；
         // 否则按新档位解析（仅当目标档位未缓存时才会请求），并从原位置继续
         val keepAt = _positionMs.value
-        startLoad(song, autoPlay = isPlaying.value || player.playWhenReady, force = false, startAtMs = keepAt)
+        startLoad(song, autoPlay = isPlaying.value || runCatching { player.playWhenReady }.getOrDefault(false), force = false, startAtMs = keepAt)
     }
 
     /** 恢复跟随默认音质 */
@@ -850,7 +867,7 @@ class PlaybackController(private val app: WxApp) {
         _songQuality.value = null
         if (isPendingRestore()) return
         val keepAt = _positionMs.value
-        startLoad(song, autoPlay = isPlaying.value || player.playWhenReady, force = false, startAtMs = keepAt)
+        startLoad(song, autoPlay = isPlaying.value || runCatching { player.playWhenReady }.getOrDefault(false), force = false, startAtMs = keepAt)
     }
 
     private fun startLoad(song: Song, autoPlay: Boolean, force: Boolean, startAtMs: Long = 0L) {
@@ -1009,21 +1026,25 @@ class PlaybackController(private val app: WxApp) {
     /**
      * 刷新当前曲目的 metadata（入库状态变化 / 歌词加载完成时调用；不要每帧调用）：
      * 用 replaceMediaItem 原位替换当前 MediaItem，保持播放；若个别机型导致位置跳变则回 seek 到原位置。
+     * v2.0.5：整个函数体（含所有 player.* 读取）都在主线程执行 —— 歌词加载完成时调用方在 IO/Default 线程。
      */
     private fun refreshMetadataForCurrent() {
-        val p = player
-        val song = _current.value ?: return
-        val idx = p.currentMediaItemIndex
-        if (idx < 0) return
-        val item = runCatching { p.getMediaItemAt(idx) }.getOrNull() ?: return
-        if (MediaIds.decode(item.mediaId ?: "") != song.key) return
-        val pos = p.currentPosition
-        val newItem = item.buildUpon()
-            .setMediaMetadata(buildMetadata(song))
-            .setRequestMetadata(requestMetadataFor(song))
-            .build()
-        runCatching { p.replaceMediaItem(idx, newItem) }
-        if (kotlin.math.abs(p.currentPosition - pos) > 1000L) runCatching { p.seekTo(pos) }
+        onPlayerThread {
+            val song = _current.value ?: return@onPlayerThread
+            val p = runCatching { player }.getOrNull() ?: return@onPlayerThread
+            val idx = runCatching { p.currentMediaItemIndex }.getOrNull() ?: return@onPlayerThread
+            if (idx < 0) return@onPlayerThread
+            val item = runCatching { p.getMediaItemAt(idx) }.getOrNull() ?: return@onPlayerThread
+            if (MediaIds.decode(item.mediaId ?: "") != song.key) return@onPlayerThread
+            val pos = runCatching { p.currentPosition }.getOrDefault(0L)
+            val newItem = item.buildUpon()
+                .setMediaMetadata(buildMetadata(song))
+                .setRequestMetadata(requestMetadataFor(song))
+                .build()
+            runCatching { p.replaceMediaItem(idx, newItem) }
+            val nowPos = runCatching { p.currentPosition }.getOrDefault(pos)
+            if (kotlin.math.abs(nowPos - pos) > 1000L) runCatching { p.seekTo(pos) }
+        }
     }
 
     private fun setMedia(uri: String, song: Song, isLocal: Boolean) {
@@ -1164,6 +1185,7 @@ class PlaybackController(private val app: WxApp) {
 
     /** 测试/退出用 */
     fun release() {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) { onPlayerThread { release() }; return }
         loadJob?.cancel()
         lyricJob?.cancel()
         tickerJob?.cancel()

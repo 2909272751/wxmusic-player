@@ -30,6 +30,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -66,6 +71,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -311,6 +317,48 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                             app.qqAccount.logout(); app.showToast("已退出 QQ 音乐账号并清除本机凭证")
                         }
                     }
+                    // v2.0.5：换机免扫码 —— 导出当前登录 Cookie（默认折叠，点开才显示明文；不在日志输出）
+                    Spacer(Modifier.height(12.dp))
+                    var showOwnCookie by remember(cred.musicid) { mutableStateOf(false) }
+                    val ownCookie = remember(cred.musicid, cred.musickey) { app.qqAccount.exportCookie().orEmpty() }
+                    val clipboard = LocalClipboardManager.current
+                    Row(
+                        Modifier.fillMaxWidth().pressScale(0.98f, true) { showOwnCookie = !showOwnCookie }
+                            .clip(RoundedCornerShape(14.dp)).background(Color(0x0AFFFFFF))
+                            .border(1.dp, Palette.LineStrong, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Key, null, tint = Palette.Accent2, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(9.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(if (showOwnCookie) "登录 Cookie（点击收起）" else "查看 / 复制登录 Cookie", color = Palette.TextPrimary, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                            Text("换机后粘贴导入即可免扫码登录", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall)
+                        }
+                        Icon(if (showOwnCookie) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = Palette.TextSecondary, modifier = Modifier.size(18.dp))
+                    }
+                    AnimatedVisibility(visible = showOwnCookie, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                        Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                            Text("⚠ 这段文本等同于你的 QQ 音乐登录凭据，请勿发给他人；仅用于你自己的另一台手机导入。", color = Palette.Warn, style = MaterialTheme.typography.labelSmall, lineHeight = 15.sp)
+                            Spacer(Modifier.height(6.dp))
+                            SelectionContainer {
+                                Text(
+                                    ownCookie.ifBlank { "（未登录或凭据不完整）" },
+                                    color = Palette.TextSecondary,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, lineHeight = 15.sp),
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0x14FFFFFF)).padding(10.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                GradientButton(if (ownCookie.isBlank()) "无可复制内容" else "复制 Cookie", enabled = ownCookie.isNotBlank()) {
+                                    clipboard.setText(AnnotatedString(ownCookie))
+                                    app.showToast("已复制，可在另一台手机「设置 → QQ 音乐账号 → 粘贴 Cookie」导入")
+                                }
+                                GhostButton("收起") { showOwnCookie = false }
+                            }
+                        }
+                    }
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(42.dp).clip(CircleShape).background(Color(0x0FFFFFFF)).border(1.dp, Palette.LineStrong, CircleShape), contentAlignment = Alignment.Center) {
@@ -523,7 +571,10 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                     Text(guide.second, color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, lineHeight = 18.sp)
                 }
                 Spacer(Modifier.height(12.dp))
-                Text("自律省电：仅播放/缓冲时持有网络唤醒锁与进度轮询；暂停/停止后立即释放并停止轮询，后台不常驻联网。锁屏被冻结后恢复时自动静默重试（1s→2s→4s，最多 3 次，不重复花积分）。", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp))
+                CollapsibleNote(
+                    title = "自律省电说明",
+                    text = "仅播放/缓冲时持有网络唤醒锁与进度轮询；暂停/停止后立即释放并停止轮询，后台不常驻联网。锁屏被冻结后恢复时自动静默重试（1s→2s→4s，最多 3 次，不重复花积分）。"
+                )
                 // v2.0.0：玻璃性能模式（关闭实时模糊 Haze，回退静态玻璃）
                 Spacer(Modifier.height(12.dp))
                 Hairline()
@@ -610,9 +661,9 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    "· 修改后下次启动生效（播放过程中不热切换上限，避免缓存中断）\n· 只限制在线播放音频 / 封面 / 歌词缓存；下载到手机的音乐不受此上限限制（下载空间不设上限）",
-                    color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp)
+                CollapsibleNote(
+                    title = "缓存规则说明",
+                    text = "· 修改后下次启动生效（播放过程中不热切换上限，避免缓存中断）\n· 只限制在线播放音频 / 封面 / 歌词缓存；下载到手机的音乐不受此上限限制（下载空间不设上限）"
                 )
                 Spacer(Modifier.height(10.dp))
                 Hairline()
@@ -788,6 +839,25 @@ private fun PointRow(label: String, value: String, color: Color) {
         Spacer(Modifier.width(9.dp))
         Text(label, color = Palette.TextPrimary, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.width(118.dp))
         Text(value, color = color, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+    }
+}
+
+/** v2.0.5：默认折叠的长说明（点开才展开，避免设置页一进来就被大段文字干扰） */
+@Composable
+private fun CollapsibleNote(title: String, text: String) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().pressScale(0.985f, true) { open = !open }.padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(if (open) "收起${title}" else title, color = Palette.TextSecondary, style = MaterialTheme.typography.labelMedium)
+            Spacer(Modifier.width(4.dp))
+            Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = Palette.TextTertiary, modifier = Modifier.size(15.dp))
+        }
+        AnimatedVisibility(visible = open, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            Text(text, color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp))
+        }
     }
 }
 
