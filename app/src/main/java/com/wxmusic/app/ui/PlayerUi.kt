@@ -120,6 +120,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -305,24 +306,75 @@ fun MiniPlayerBar(app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifie
     }
 }
 
-// ====================================================================== 全屏播放页（上滑展开、下拉收起，follow finger + spring 回弹）
+// ====================================================================== 全屏播放页（整页可下拉收起；v1.8.0 重做：任意位置跟手 + 歌词 overscroll 接管 + 先动画后销毁）
 
+/**
+ * 全屏播放页（v1.8.0 重做下拉收起与开合过渡）：
+ * - 整页任何非交互区域（顶部栏/封面/标题/进度区背景/控制区/沉浸歌词）向下拖即跟随手指：p ∈ [0,1]（1=完全展开，0=完全在屏幕下方），
+ *   位移/缩放/圆角/透明度全部在 graphicsLayer 里读 p（不进组合读取 → 拖拽与动画不触发内容重组，不参与布局，无负 padding 风险）；
+ * - 逐行歌词列表（LazyColumn）滚到顶部后继续下拉：由 nestedScroll 的 onPostScroll 把剩余位移转给 p（列表先滚，到顶再带出页面）；
+ * - 松手吸附：下拉超过 1/3 屏高 或 速度 > 1200px/s → 滑回底部后 onCollapse()；否则临界阻尼弹簧（无过冲）回弹到展开；
+ * - 收起（下滑/收起键/返回键）都先播完「滑回底部 + 缩小 + 淡出」动画再通知销毁（onHidden），底下的迷你播放条始终在原位；
+ * - 向上滑（较快）仍切换封面/歌词（保留原交互）；打开时内容区 60ms 后淡入上移（错峰）。
+ */
 @Composable
 fun NowPlayingSheet(app: WxApp, visible: Boolean, onCollapse: () -> Unit, onOpenQueue: () -> Unit, onHidden: () -> Unit = {}) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val progress = remember { Animatable(0f) }
-    var rendered by remember { mutableStateOf(false) }
     val screenH = LocalConfiguration.current.screenHeightDp.dp
     val heightPx = with(density) { screenH.toPx() }
+    val haptic = LocalHapticFeedback.current
 
+    // p：0 = 收起（屏幕下方）… 1 = 展开。只在 graphicsLayer / 手势里读取，不进组合（避免每帧重组）
+    var p by remember { mutableFloatStateOf(0f) }
+    var rendered by remember { mutableStateOf(false) }
+    var closing by remember { mutableStateOf(false) }
+    val showLyrics = remember { mutableStateOf(false) }
+    var dragVel by remember { mutableFloatStateOf(0f) }
+    val motion = remember { MotionHandle() }
+    val nestedSettle = remember { MotionHandle() }
+
+    // 临界阻尼弹簧（dampingRatio=1f，无过冲）：展开略缓、收起稍快
+    fun springFor(target: Float): androidx.compose.animation.core.SpringSpec<Float> =
+        if (target > 0.5f) spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.001f)
+        else spring(dampingRatio = 1f, stiffness = Spring.StiffnessMedium, visibilityThreshold = 0.0005f)
+
+    fun launchTo(target: Float, after: (() -> Unit)? = null) {
+        motion.job?.cancel()
+        val spec = springFor(target)
+        motion.job = scope.launch {
+            androidx.compose.animation.core.animate(initialValue = p, targetValue = target, animationSpec = spec) { v, _ -> p = v }
+            p = target
+            after?.invoke()
+        }
+    }
+
+    fun settle(velocityY: Float) {
+        if (closing) return
+        val cur = p
+        if (cur <= 0.002f) { onCollapse(); return }
+        if (com.wxmusic.app.core.SheetMotion.shouldCollapse(cur, velocityY)) {
+            closing = true
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            launchTo(0f) { onCollapse() }
+        } else {
+            launchTo(1f)
+        }
+    }
+
+    // visible 驱动：打开动画 / 外部收起（返回键、收起按钮）先动画再销毁
     LaunchedEffect(visible) {
         if (visible) {
-            if (!rendered) { rendered = true; progress.snapTo(0f) }
-            progress.animateTo(1f, spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.001f))
+            if (!rendered) { rendered = true; p = 0f }
+            closing = false
+            launchTo(1f)
         } else if (rendered) {
-            progress.animateTo(0f, spring(dampingRatio = 1f, stiffness = Spring.StiffnessMedium, visibilityThreshold = 0.001f))
+            closing = true
+            nestedSettle.job?.cancel()
+            if (p > 0.001f) launchTo(0f)
+            motion.job?.join()
             rendered = false
+            closing = false
             onHidden()
         }
     }
@@ -335,46 +387,94 @@ fun NowPlayingSheet(app: WxApp, visible: Boolean, onCollapse: () -> Unit, onOpen
 
     if (!rendered && !visible) return
 
-    val p = progress.value
-    val haptic = LocalHapticFeedback.current
+    // 歌词列表 overscroll：列表已到顶仍继续下拉 → 剩余位移转给页面下拉；列表未到顶时先滚列表（列表自己消费，不经过这里）
+    val nestedConn = remember(heightPx) {
+        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+            override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                // 页面被半拉下时向上拖：先把页面推回展开（优先级高于列表本身继续滚动）
+                if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput && available.y < -0.5f && p < 1f && !closing) {
+                    p = com.wxmusic.app.core.SheetMotion.dragTo(p, available.y, heightPx)
+                    return androidx.compose.ui.geometry.Offset(0f, available.y)
+                }
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+            override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput && available.y > 0.5f && !closing) {
+                    p = com.wxmusic.app.core.SheetMotion.dragTo(p, available.y, heightPx)
+                    dragVel = available.y * 60f
+                    // 手指停止 140ms 仍无新位移 → 视为松手，按位移/速度吸附（与 onPostFling 双保险）
+                    nestedSettle.job?.cancel()
+                    nestedSettle.job = scope.launch {
+                        delay(140)
+                        val v = dragVel
+                        dragVel = 0f
+                        settle(v)
+                    }
+                    return androidx.compose.ui.geometry.Offset(0f, available.y)
+                }
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                val pc = progress.value.coerceIn(0f, 1f)
+                val pc = p.coerceIn(0f, 1f)
                 translationY = (1f - pc) * heightPx
-                val s = 1f - (1f - pc) * 0.05f
-                scaleX = s; scaleY = s
+                val sc = 1f - (1f - pc) * 0.07f
+                scaleX = sc; scaleY = sc
+                alpha = pc
+                val radiusPx = (1f - pc) * 26.dp.toPx()
+                shape = RoundedCornerShape(radiusPx)
+                clip = pc < 0.999f
             }
-            .clipToBounds()
+            .nestedScroll(nestedConn)
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragStart = { dragVel = 0f },
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        dragVel = dragAmount * 60f
+                        // 向下拖 dragAmount > 0 → p 减小（页面跟手向下离开）；向上拖 → p 增大（最多到 1）
+                        p = com.wxmusic.app.core.SheetMotion.dragTo(p, dragAmount, heightPx)
+                    },
+                    onDragEnd = {
+                        val v = dragVel
+                        dragVel = 0f
+                        when {
+                            com.wxmusic.app.core.SheetMotion.isSwipeUpToLyrics(v, p) -> showLyrics.value = true   // 上滑：切到歌词（保留原交互）
+                            v > 0f || p < 0.999f -> settle(v)
+                            else -> Unit
+                        }
+                    },
+                    onDragCancel = {
+                        dragVel = 0f
+                        if (p < 0.999f) settle(0f)
+                    }
+                )
+            }
             .background(Palette.BgDeep)
     ) {
         NowPlayingContent(
             app = app,
-            onDragBy = { dy ->
-                scope.launch { progress.snapTo((progress.value + dy / heightPx).coerceIn(0f, 1f)) }
-            },
-            onDragEnd = { velocityY ->
-                scope.launch {
-                    if (progress.value < 0.60f || velocityY > 1200f) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onCollapse()
-                    } else {
-                        progress.animateTo(1f, spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow))
-                    }
-                }
-            },
+            showLyrics = showLyrics.value,
+            onShowLyrics = { showLyrics.value = it },
             onCollapse = onCollapse,
             onOpenQueue = onOpenQueue
         )
     }
 }
 
+/** 动画任务持有者（避免把 Job 写进 Compose State 触发额外重组） */
+private class MotionHandle { var job: kotlinx.coroutines.Job? = null }
+
 @Composable
 private fun NowPlayingContent(
     app: WxApp,
-    onDragBy: (Float) -> Unit,
-    onDragEnd: (Float) -> Unit,
+    showLyrics: Boolean,
+    onShowLyrics: (Boolean) -> Unit,
     onCollapse: () -> Unit,
     onOpenQueue: () -> Unit
 ) {
@@ -406,12 +506,17 @@ private fun NowPlayingContent(
         green = (albumColor.green * 0.85f + Palette.Accent.green * 0.15f).coerceIn(0f, 1f),
         blue = (albumColor.blue * 0.85f + Palette.Accent.blue * 0.15f).coerceIn(0f, 1f)
     )
-    var showLyrics by remember { mutableStateOf(false) }
     var fullLyrics by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
-    var dragVel by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(song?.key) { showLyrics = false; fullLyrics = false }
+    // 打开过渡：内容区在页面滑入后 60ms 错峰淡入 + 轻微上移（只在 layer 读动画值，不重组）
+    val reveal = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        delay(60)
+        reveal.animateTo(1f, tween(320, easing = FastOutSlowInEasing))
+    }
+
+    LaunchedEffect(song?.key) { onShowLyrics(false); fullLyrics = false }
     BackHandler(enabled = fullLyrics) { fullLyrics = false }
 
     Box(Modifier.fillMaxSize()) {
@@ -444,23 +549,13 @@ private fun NowPlayingContent(
             return@Box
         }
 
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-            // ---------- 顶部栏（下拉手势区域） ----------
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .pointerInput(Unit) {
-                        detectVerticalDragGestures(
-                            onVerticalDrag = { change, dragAmount ->
-                                change.consume()
-                                dragVel = dragAmount * 60f
-                                onDragBy(dragAmount)
-                            },
-                            onDragEnd = { onDragEnd(dragVel) },
-                            onDragCancel = { dragVel = 0f }
-                        )
-                    }
-            ) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().graphicsLayer {
+            val rv = reveal.value
+            alpha = rv
+            translationY = (1f - rv) * 18.dp.toPx()
+        }) {
+            // ---------- 顶部栏（下拉手势由整页 NowPlayingSheet 根布局统一处理） ----------
+            Column(Modifier.fillMaxWidth()) {
                 Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp), contentAlignment = Alignment.Center) {
                     Box(Modifier.width(38.dp).height(4.dp).clip(CircleShape).background(Color(0x55FFFFFF)))
                 }
@@ -483,8 +578,8 @@ private fun NowPlayingContent(
                         Text(sub, color = Color(0xB3FFFFFF), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Row(modifier = Modifier.clip(CircleShape).background(Color(0x1FFFFFFF)).border(1.dp, Color(0x1FFFFFFF), CircleShape).padding(3.dp), verticalAlignment = Alignment.CenterVertically) {
-                        ViewModePill("封面", !showLyrics) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); showLyrics = false }
-                        ViewModePill("歌词", showLyrics) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); showLyrics = true }
+                        ViewModePill("封面", !showLyrics) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onShowLyrics(false) }
+                        ViewModePill("歌词", showLyrics) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onShowLyrics(true) }
                     }
                     Spacer(Modifier.width(8.dp))
                     RoundIconButton(size = 40.dp, background = Color(0x1FFFFFFF), border = Color(0x1FFFFFFF), onClick = onOpenQueue) {
@@ -498,24 +593,12 @@ private fun NowPlayingContent(
                 Crossfade(targetState = showLyrics, animationSpec = tween(320), label = "coverLyrics") { lyricsMode ->
                     if (!lyricsMode) {
                         Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .pointerInput(Unit) {
-                                    detectVerticalDragGestures(
-                                        // 下拉：跟随手指下移（松手后按距离/速度决定收起或 spring 回弹）；上滑：松手切到歌词
-                                        onDragEnd = {
-                                            if (dragVel < -500f) showLyrics = true
-                                            else onDragEnd(dragVel)
-                                        },
-                                        onVerticalDrag = { change, dragAmount -> change.consume(); dragVel = dragAmount * 60f; onDragBy(dragAmount) },
-                                        onDragCancel = { dragVel = 0f; onDragEnd(0f) }
-                                    )
-                                },
+                            modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center
                         ) {
                             AlbumCover(song = song, isPlaying = isPlaying, tint = albumColor, busy = resolving || buffering, resolved = resolved, playingLocal = playingLocal, onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                showLyrics = !showLyrics
+                                onShowLyrics(!showLyrics)
                             })
                         }
                     } else {

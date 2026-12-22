@@ -120,7 +120,9 @@ private fun ModuleHeader(eyebrow: String, sub: String = "", subColor: Color = Pa
 // ====================================================================== 1. 每日推荐（猜你喜欢，保留来源徽标）
 
 @Composable
-internal fun DailyModule(app: WxApp, historyEntries: List<HistoryEntry>, reloadKey: Int) {
+internal fun DailyModule(app: WxApp, historyEntries: List<HistoryEntry>, reloadKey: Int, active: Boolean = true) {
+    // 未停稳在发现页时不组合任何内容（不跑 shimmer 动画、不发请求）
+    if (!active) return
     var forYou by remember { mutableStateOf<List<Song>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var cached by remember { mutableStateOf(false) }
@@ -181,7 +183,8 @@ internal fun DailyModule(app: WxApp, historyEntries: List<HistoryEntry>, reloadK
 // ====================================================================== 2. 热门榜单（精选卡片 + 前 3 首预览；更多 → 全部榜单分组）
 
 @Composable
-internal fun HotChartsModule(app: WxApp, nav: DiscoverNav, reloadKey: Int) {
+internal fun HotChartsModule(app: WxApp, nav: DiscoverNav, reloadKey: Int, active: Boolean = true) {
+    if (!active) return
     var charts by remember { mutableStateOf<List<CollectionCard>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<DiscoverRepository.DiscoverError?>(null) }
@@ -295,7 +298,8 @@ private fun ChartPreviewCard(app: WxApp, card: CollectionCard, onClick: () -> Un
 // ====================================================================== 3. 新歌速递（新歌榜前 10 首，点播即加入队列）
 
 @Composable
-internal fun NewSongsModule(app: WxApp, reloadKey: Int) {
+internal fun NewSongsModule(app: WxApp, reloadKey: Int, active: Boolean = true) {
+    if (!active) return
     var songs by remember { mutableStateOf<List<Song>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<DiscoverRepository.DiscoverError?>(null) }
@@ -339,7 +343,8 @@ internal fun NewSongsModule(app: WxApp, reloadKey: Int) {
 // ====================================================================== 4. 热门歌手（头像占位不发请求；点开才查 id 并进入歌手页）
 
 @Composable
-internal fun HotArtistsModule(app: WxApp, nav: DiscoverNav, reloadKey: Int) {
+internal fun HotArtistsModule(app: WxApp, nav: DiscoverNav, reloadKey: Int, active: Boolean = true) {
+    if (!active) return
     val scope = rememberCoroutineScope()
     val all = app.discover.HOT_ARTISTS
     var expanded by remember { mutableStateOf(false) }

@@ -106,7 +106,9 @@ class DiscoverNav {
 // ====================================================================== 发现页（v1.5.0：每日推荐 / 热门榜单 / 新歌速递 / 热门歌手 / 分类歌单 / 场景电台）
 
 @Composable
-fun DiscoverPage(app: WxApp, nav: DiscoverNav, bottomContentPadding: PaddingValues, modifier: Modifier = Modifier) {
+fun DiscoverPage(app: WxApp, nav: DiscoverNav, bottomContentPadding: PaddingValues, modifier: Modifier = Modifier, active: Boolean = true) {
+    // v1.8.0：active = pager 已停稳在发现页（settledPage == 1）。预组合相邻页时 active=false，各模块不发起任何网络请求/不耗积分；
+    // 停稳后再按需加载（模块本身仍在 LazyColumn 内滚动到可视区才组合 → 懒加载）。
     val ctx = LocalContext.current
     var reload by remember { mutableIntStateOf(0) }
     val historyEntries by app.history.entries.collectAsStateWithLifecycle()
@@ -157,16 +159,16 @@ fun DiscoverPage(app: WxApp, nav: DiscoverNav, bottomContentPadding: PaddingValu
             }
 
             // ---------- 模块 1：每日推荐（猜你喜欢，保留来源徽标） ----------
-            item(key = "daily") { DailyModule(app = app, historyEntries = historyEntries, reloadKey = reload) }
+            item(key = "daily") { DailyModule(app = app, historyEntries = historyEntries, reloadKey = reload, active = active) }
 
             // ---------- 模块 2：热门榜单（精选卡片 + 前 3 首预览；「更多」展开全部榜单分组） ----------
-            item(key = "hotCharts") { HotChartsModule(app = app, nav = nav, reloadKey = reload) }
+            item(key = "hotCharts") { HotChartsModule(app = app, nav = nav, reloadKey = reload, active = active) }
 
             // ---------- 模块 3：新歌速递（新歌榜前 10 首，点播即加入队列） ----------
-            item(key = "newSongs") { NewSongsModule(app = app, reloadKey = reload) }
+            item(key = "newSongs") { NewSongsModule(app = app, reloadKey = reload, active = active) }
 
             // ---------- 模块 4：热门歌手（点开才查 id，当天缓存） ----------
-            item(key = "hotArtists") { HotArtistsModule(app = app, nav = nav, reloadKey = reload) }
+            item(key = "hotArtists") { HotArtistsModule(app = app, nav = nav, reloadKey = reload, active = active) }
 
             // ---------- 分类 chips（点选才加载，首次约 0.5 积分 → 当天缓存） ----------
             item(key = "topics") {

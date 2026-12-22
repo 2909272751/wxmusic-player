@@ -15,6 +15,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,6 +25,9 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerSnapDistance
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +53,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -97,6 +104,7 @@ import com.wxmusic.app.ui.ToastData
 import com.wxmusic.app.ui.ToastHost
 import com.wxmusic.app.ui.WxTheme
 import com.wxmusic.app.ui.pressScale
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -217,10 +225,18 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
     // 主界面 4 页：0 首页(搜索) / 1 发现 / 2 曲库 / 3 设置 —— HorizontalPager 支持左右滑动切换（v1.5.0）；
     // rememberPagerState 内部使用 rememberSaveable，旋转/进程重建后保留当前页。
     val pagerState = rememberPagerState(pageCount = { 4 })
+    // v1.8.0 性能：此处只读 currentPage（跨过半页阈值才变一次），不读 currentPageOffsetFraction ——
+    // 连续偏移交给 BottomNav 内的 derivedStateOf + NavItem 各自读取，滑动时只有 Tab 栏重组，AppRoot 不每帧重组。
     val tab = pagerState.currentPage
-    val goTab: (Int) -> Unit = { i -> if (i in 0..3 && i != pagerState.currentPage) { scope.launch { pagerState.animateScrollToPage(i) } } }
-    // Tab 指示器：currentPage + 偏移小数 → 0..3 的连续位置，高亮/下划线随拖动平滑过渡
-    val pagePos = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 3f)
+    // settledPage：滑动停稳后才变化，用于「进入发现页才加载」（预组合相邻页时不触发网络请求/耗积分）
+    val settledPage = pagerState.settledPage
+    val tabJob = remember { TabJob() }
+    val goTab: (Int) -> Unit = { i ->
+        if (i in 0..3 && !(i == pagerState.currentPage && !pagerState.isScrollInProgress)) {
+            tabJob.job?.cancel()
+            tabJob.job = scope.launch { pagerState.animateScrollToPage(i) }
+        }
+    }
     val dnav = app.discoverNav
     val pickerSongs by app.playlistPicker.collectAsStateWithLifecycle()
     var queueOpen by remember { mutableStateOf(false) }
@@ -289,6 +305,7 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
     Box(Modifier.fillMaxSize().background(Palette.BgDeep)) {
         AmbientBackground()
         val bottomPad = 134.dp
+        val pageStateHolder = rememberSaveableStateHolder()
         // 滑动到页边界（首页继续右滑 / 设置页继续左滑）时给一次轻微触觉反馈（400ms 节流，避免连续震动）
         val edgeHaptic = remember(pagerState) {
             var lastAt = 0L
@@ -310,16 +327,28 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
                 state = pagerState,
                 modifier = Modifier.fillMaxSize().nestedScroll(edgeHaptic),
                 userScrollEnabled = !overlayOpen,
-                beyondViewportPageCount = 0   // 只组合当前页（+滑动中的相邻页），进入发现页才加载其首屏，不提前耗积分
+                // v1.8.0：预组合相邻 1 页（开始滑动时下一屏已就绪 → 不再首帧现组合整页掉帧、感觉滑不动）；
+                // 发现页的数据加载由 settledPage==1（active）门控：预组合不触发任何网络请求/耗积分。
+                beyondViewportPageCount = 1,
+                // 吸附动画：临界阻尼弹簧（无过冲），一次最多滑 1 页，手感稳定
+                flingBehavior = PagerDefaults.flingBehavior(
+                    state = pagerState,
+                    pagerSnapDistance = PagerSnapDistance.atMost(1),
+                    snapAnimationSpec = spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow)
+                ),
+                key = { it }
             ) { page ->
-                when (page) {
-                    0 -> SearchPage(
-                        app = app, ctrl = ctrl, onNavigateSettings = { goTab(3) }, onNavigateLibrary = { goTab(2) },
-                        bottomContentPadding = PaddingValues(0.dp), onRequestQqLogin = { qqLoginOpen = true }
-                    )
-                    1 -> DiscoverPage(app = app, nav = dnav, bottomContentPadding = PaddingValues(0.dp))
-                    2 -> LibraryPage(app = app, bottomContentPadding = PaddingValues(0.dp), onGoSearch = { goTab(0) })
-                    else -> SettingsPage(app = app, bottomContentPadding = PaddingValues(0.dp))
+                // SaveableStateHolder：页面滑出组合区（超出相邻 1 页）后被回收时保留其 rememberSaveable 状态（滚动位置等）
+                pageStateHolder.SaveableStateProvider(page) {
+                    when (page) {
+                        0 -> SearchPage(
+                            app = app, ctrl = ctrl, onNavigateSettings = { goTab(3) }, onNavigateLibrary = { goTab(2) },
+                            bottomContentPadding = PaddingValues(0.dp), onRequestQqLogin = { qqLoginOpen = true }
+                        )
+                        1 -> DiscoverPage(app = app, nav = dnav, bottomContentPadding = PaddingValues(0.dp), active = settledPage == 1)
+                        2 -> LibraryPage(app = app, bottomContentPadding = PaddingValues(0.dp), onGoSearch = { goTab(0) })
+                        else -> SettingsPage(app = app, bottomContentPadding = PaddingValues(0.dp))
+                    }
                 }
             }
         }
@@ -329,8 +358,8 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
             MiniPlayerBar(app = app, onExpand = { if (current != null) openNowPlaying.value = true })
             Spacer(Modifier.height(8.dp))
             BottomNav(
-                pagePos = pagePos, activeDownloads = activeCount,
-                onTab = { i -> if (i != pagerState.currentPage || pagerState.isScrollInProgress) goTab(i) }
+                pagerState = pagerState, activeDownloads = activeCount,
+                onTab = { i -> goTab(i) }
             )
             Spacer(Modifier.height(6.dp))
         }
@@ -412,15 +441,20 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
     }
 }
 
+/** Tab 点击动画任务持有者（避免把 Job 放进 Compose State） */
+private class TabJob { var job: Job? = null }
+
 @Composable
-private fun BottomNav(pagePos: Float, activeDownloads: Int, onTab: (Int) -> Unit) {
+private fun BottomNav(pagerState: PagerState, activeDownloads: Int, onTab: (Int) -> Unit) {
     // 底部只保留 4 个等宽 Tab（首页/发现/曲库/设置）；播放模式按钮已移到迷你播放条（v1.5.0）
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(62.dp).clip(RoundedCornerShape(24.dp))
             .background(Color(0xF213131B)).border(1.dp, Palette.LineStrong, RoundedCornerShape(24.dp)).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        val active: (Int) -> Float = { i -> (1f - kotlin.math.abs(pagePos - i)).coerceIn(0f, 1f) }
+        // 连续位置 = currentPage + 偏移小数（0..3），只在 BottomNav 内 derivedStateOf：滑动时仅 Tab 栏重组
+        val pagePos = remember(pagerState) { derivedStateOf { (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 3f) } }
+        val active: (Int) -> () -> Float = { i -> { (1f - kotlin.math.abs(pagePos.value - i)).coerceIn(0f, 1f) } }
         NavItem("首页", Icons.Rounded.Search, active(0), Palette.Accent, Modifier.weight(1f)) { onTab(0) }
         NavItem("发现", Icons.Rounded.Explore, active(1), Palette.Accent, Modifier.weight(1f)) { onTab(1) }
         NavItem("曲库", Icons.Rounded.LibraryMusic, active(2), Palette.Accent, Modifier.weight(1f), badge = if (activeDownloads > 0) "$activeDownloads" else null) { onTab(2) }
@@ -429,9 +463,11 @@ private fun BottomNav(pagePos: Float, activeDownloads: Int, onTab: (Int) -> Unit
 }
 
 @Composable
-private fun NavItem(label: String, icon: ImageVector, active: Float, color: Color, modifier: Modifier = Modifier, badge: String? = null, onClick: () -> Unit) {
-    // active ∈ [0,1]：随 pager 拖动连续变化 —— 图标颜色从暖灰过渡到琥珀、下划线宽度 4→16dp、文字淡入
+private fun NavItem(label: String, icon: ImageVector, activeProvider: () -> Float, color: Color, modifier: Modifier = Modifier, badge: String? = null, onClick: () -> Unit) {
+    // active ∈ [0,1]：随 pager 拖动连续变化 —— 图标颜色从暖灰过渡到琥珀、下划线宽度 4→18dp、文字淡入
     // v1.5.1：图标放大（21→28dp，选中态再放大到 31dp），Tab 栏 4 个等宽项不再显得空；未选中也保留小圆点下划线位
+    // v1.8.0：active 通过 provider 在 NavItem 自己的组合作用域读取 → 每帧只有 4 个轻量 NavItem 重组，不波及 AppRoot / 页面内容
+    val active = activeProvider()
     val tint = lerp(Palette.TextSecondary, color, active)
     val selected = active > 0.5f
     val iconSize = 28.dp + 3.dp * active

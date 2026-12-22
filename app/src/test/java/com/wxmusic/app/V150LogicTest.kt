@@ -12,6 +12,7 @@ import com.wxmusic.app.core.MiniLyric
 import com.wxmusic.app.core.PointRange
 import com.wxmusic.app.core.PointRecord
 import com.wxmusic.app.core.PointStats
+import com.wxmusic.app.core.SheetMotion
 import com.wxmusic.app.core.Src
 import com.wxmusic.app.core.UiCadence
 import kotlinx.serialization.json.JsonArray
@@ -188,6 +189,31 @@ class V150LogicTest {
         assertTrue(BgPolicy.vendorGuide("Xiaomi").second.contains("省电策略")); assertTrue(BgPolicy.vendorGuide("HUAWEI").second.contains("启动管理"))
         assertTrue(BgPolicy.vendorGuide("vivo").second.contains("后台")); assertTrue(BgPolicy.vendorGuide("samsung").second.contains("后台使用限制"))
         assertTrue(BgPolicy.vendorGuide(null).first == "通用"); assertTrue(BgPolicy.vendorGuide("").second.contains("电池"))
+    }
+
+    // ---------------- v1.8.0：全屏播放页整页下拉收起 / 开合过渡纯数值逻辑
+    @Test fun sheetMotion_dragSettleAndTransforms() {
+        val h = 2400f
+        // 跟手位移：向下拖 dragPx>0 → p 减小（页面向下离开）；向上拖 → p 增大并夹在 1
+        assertEquals(1f, SheetMotion.dragTo(1f, 0f, h))
+        assertEquals(0.75f, SheetMotion.dragTo(1f, 0.25f * h, h), 1e-4f)
+        assertEquals(0f, SheetMotion.dragTo(1f, 2f * h, h))          // 拖过头夹到 0（完全收起）
+        assertEquals(1f, SheetMotion.dragTo(0.6f, -0.9f * h, h))     // 向上拖夹到 1（完全展开）
+        assertEquals(0.5f, SheetMotion.dragTo(0.5f, 0f, 0f), 1e-4f)  // 高度 0 不除零/不 NaN
+        assertEquals(0f, SheetMotion.dragTo(Float.NaN, 0f, h))
+        // 松手吸附：下拉超过 35% 高度（p<0.65）或向下速度 > 1200px/s → 收起；否则回弹展开
+        assertTrue(SheetMotion.shouldCollapse(0.64f, 0f)); assertFalse(SheetMotion.shouldCollapse(0.66f, 0f))
+        assertTrue(SheetMotion.shouldCollapse(0.95f, 1300f)); assertFalse(SheetMotion.shouldCollapse(0.95f, 1100f))
+        assertTrue(SheetMotion.shouldCollapse(0.3f, -800f))          // 已经拉很下，即使往回甩也收起
+        assertFalse(SheetMotion.shouldCollapse(1f, 0f))
+        // 上滑切歌词：速度 < -500 且页面基本展开
+        assertTrue(SheetMotion.isSwipeUpToLyrics(-600f, 1f)); assertFalse(SheetMotion.isSwipeUpToLyrics(-400f, 1f))
+        assertFalse(SheetMotion.isSwipeUpToLyrics(-600f, 0.5f))
+        // 视觉派生值：对 p clamp，任何过冲输入都合法（位移非负、缩放 ∈ [0.93,1]、alpha ∈ [0,1]、圆角非负）
+        assertEquals(0f, SheetMotion.translationY(1f, h)); assertEquals(h, SheetMotion.translationY(0f, h)); assertEquals(0f, SheetMotion.translationY(1.4f, h)); assertEquals(h, SheetMotion.translationY(-0.3f, h))
+        assertEquals(1f, SheetMotion.scale(1f)); assertEquals(SheetMotion.MIN_SCALE, SheetMotion.scale(0f)); assertEquals(SheetMotion.MIN_SCALE, SheetMotion.scale(-1f)); assertTrue(SheetMotion.scale(1.5f) == 1f)
+        assertEquals(1f, SheetMotion.alpha(1f)); assertEquals(0f, SheetMotion.alpha(0f)); assertEquals(1f, SheetMotion.alpha(2f)); assertEquals(0f, SheetMotion.alpha(-2f))
+        assertEquals(0f, SheetMotion.cornerDp(1f)); assertEquals(26f, SheetMotion.cornerDp(0f)); assertEquals(26f, SheetMotion.cornerDp(-0.5f))
     }
 
     @Test fun otherSources_emptyQualitiesUnchanged() {
