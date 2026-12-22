@@ -1,9 +1,12 @@
-# 聚合音乐（原万象点歌台 · WxMusic）v2.1.4
+# 聚合音乐（原万象点歌台 · WxMusic）v2.1.5
 
 专门深度适配 **万象数据 API（api.vsaa.cn）** 的 Android 音乐播放器：手机原生客户端**直连**万象 API 搜索 / 解析 / 歌词，音频**直连 CDN** 播放，**不依赖任何自建服务器**。
 
 - 设计语言「Nocturne · 夜曲」：墨黑底 + 暖琥珀主色，杂志编辑式大标题与细发丝线（Jetpack Compose + Material 3，中文界面）
-- 产物：`dist/聚合音乐-v2.1.4.apk`（正式签名 v2，约 **3.41 MB**（R8 压缩 + 资源压缩 + 基线 profile），应用名「聚合音乐」，包名 `com.wxmusic.app` 不变，可直接覆盖安装；minSdk 26 / targetSdk 35）
+- 产物：`dist/聚合音乐-v2.1.5.apk`（正式签名 v2，约 **3.41 MB**（R8 压缩 + 资源压缩 + 基线 profile），应用名「聚合音乐」，包名 `com.wxmusic.app` 不变，可直接覆盖安装；minSdk 26 / targetSdk 35）
+- v2.1.5 更新（评分 98，最终 QA）：
+  - **功耗收尾**：播放中按需 30fps 时钟切换到最后一处跳动音柱（`PlayingBars`，封面/列表/队列共用）；此刻代码里已无任何 `rememberInfiniteTransition`，暂停/不可见时装饰动画零帧
+  - **最终 QA**：回归 97 项单测全过、Release 干净构建；同步设计说明/目录导航/评分记录/验证记录 §28；仍只构建未跑真机（手势、进度条观感、GPU 占用待真机复测）
 - v2.1.4 更新（评分 98）：
   - **性能/稳定性回归**：播放页进度（100ms ticker）订阅收敛到进度条/歌词面板/全屏歌词底栏三个子组件，不再每 100ms 重组整页（封面/标题/按钮）；JVM 单测 97 项全过
 - v2.1.3 更新（评分 98）：
@@ -203,8 +206,8 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 
 ## 发布
 
-- GitHub 仓库（private）：<https://github.com/2909272751/wxmusic-player>（分支 `main`，最新 tag `v2.0.5`）
-- Release v2.0.5：<https://github.com/2909272751/wxmusic-player/releases/tag/v2.0.5>，附件 `juhe-music-v2.0.5.apk`；历史 v2.0.4 / v2.0.3 / v2.0.2 / v2.0.0 / v1.9.0 / v1.8.0 / v1.7.0 / v1.6.0 / v1.5.0 / v1.4.0 / v1.3.1 / v1.3.0 / v1.2.1 / v1.2.0 / v1.1.0 同仓库
+- GitHub 仓库（private）：<https://github.com/2909272751/wxmusic-player>（分支 `main`，最新 tag `v2.1.5`）
+- Release v2.1.5：<https://github.com/2909272751/wxmusic-player/releases/tag/v2.1.5>，附件 `juhe-music-v2.1.5.apk`；历史 v2.1.4 / v2.1.3 / v2.1.2 / v2.1.1 / v2.1.0 / v2.0.5 / v2.0.4 / v2.0.3 / v2.0.2 / v2.0.0 / v1.9.0 / v1.8.0 / v1.7.0 / v1.6.0 / v1.5.0 / v1.4.0 / v1.3.1 / v1.3.0 / v1.2.1 / v1.2.0 / v1.1.0 同仓库
 - 评分机制：从 v1.3.0 起每版在 [docs/评分记录.md](docs/评分记录.md) 追加评分卡并据扣分项持续迭代（v1.3.0 70 → v1.3.1 84 → v1.4.0 93 → v1.5.0 97 → v1.6.0 97 → v1.7.0 98 → v1.8.0 98 → v1.9.0 98 → v2.0.0 98 → v2.0.2 98 → v2.0.3 98 → v2.0.4 98 → **v2.0.5 98「可上架/优秀」（P0 播放崩溃热修、Cookie 导出、歌手作品翻页）**）
 - 仓库未收录 `keystore/`、`signing.properties`、`.scratch/`、构建缓存；源码内 `SettingsStore.DEFAULT_KEY` 为开发测试用万象 Key，如需公开仓库请先移除或换成占位符。
 
@@ -213,7 +216,7 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 ```
 万象点歌台\
 ├─ app\src\main\java\com\wxmusic\app\
-│  ├─ core\        Models / Text / SearchLogic / Lrc / ApiCodec / UrlCodec / ApiModels / QqCodec / QmcCrypto / PlaybackSnapshot / RecommendLogic / DiscoverModels / Startup(启动打点) / PlayLatency(首播打点·错误文案) / UiCadence(ticker 节拍·迷你条歌词) / PointStats(积分范围统计) / BgPolicy(后台保活·退避重试·厂商指引) / SheetMotion(播放页下拉收起数值) / BgPolicy; ui/Glass(Haze 实时模糊 + 玻璃令牌)
+│  ├─ core\        Models / Text / SearchLogic / Lrc / ApiCodec / UrlCodec / ApiModels / QqCodec / QmcCrypto / PlaybackSnapshot / RecommendLogic / DiscoverModels / Startup(启动打点) / PlayLatency(首播打点·错误文案) / UiCadence(ticker 节拍·迷你条歌词) / PointStats(积分范围统计) / BgPolicy(后台保活·退避重试·厂商指引) / SheetMotion(播放页下拉收起数值) / BgPolicy; ui/Glass(Haze 实时模糊 + 玻璃令牌) / ColorOSProgress(进度条令牌·细轨道·光点) / AmbientMotion(30fps 按需动画时钟)
 │  ├─ data\        Http(全局共享 OkHttpClient) / PointLedger(积分持久化) / BatteryHelper(电池优化白名单) / ApiClient / SearchRepository(240s 地址缓存·1h 歌词缓存·并发合并) / RecommendRepository(相似推荐·语种歌单召回) / DiscoverRepository(搜索分段·详情，1h/30min 缓存) / LibraryStore / PlaybackStore(快照·HistoryStore) / DownloadManager+DownloadService / MediaHttpFactory(Referer+边播边缓存) / SettingsStore / QqClient / QqAccount(Keystore 加密) / QqLogin(扫码会话) / KuwoClient
 │  ├─ player\      PlaybackController(队列·模式·解析·失败重试·候选源·断点续播·智能续播) / PlaybackService(MediaSessionService)
 │  ├─ ui\          Theme / Glass(玻璃令牌/组件) / Components / SearchPage + SearchController + SearchWidgets + SongRow / Details + DiscoverCards / PlayerUi / QueueSheet / LibraryPage / SettingsPage / QqLoginDialog
@@ -223,7 +226,7 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 ├─ app\src\test\   CoreLogicTest.kt（含 V130LogicTest / DiscoverCodecTest）+ V140LogicTest.kt + V150LogicTest.kt + QmcCryptoTest.kt + QqCodecTest.kt + QqDiscoverCodecTest.kt（共 97 用例）
 ├─ app\proguard-rules.pro  R8 keep 规则（v1.3.1）
 ├─ app\src\main\baseline-prof.txt  手写启动基线 Profile（v1.4.0）
-├─ dist\           聚合音乐-v2.0.5.apk（当前版本，3.41 MB；历史版本见 GitHub Releases）
+├─ dist\           聚合音乐-v2.1.5.apk（当前版本，3.41 MB；历史版本见 GitHub Releases）
 ├─ docs\           设计说明.md、验证记录.md、评分记录.md、screenshots\
 ├─ keystore\       wxmusic-release.jks（不进仓库）
 ├─ signing.properties（不进仓库）
@@ -233,7 +236,7 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 
 ## 安装
 
-1. 把 `dist\聚合音乐-v2.0.5.apk` 传到 Android 手机（Android 8.0 及以上），点击安装并允许「安装未知应用」（可覆盖安装旧版「万象点歌台」，数据保留）。
+1. 把 `dist\聚合音乐-v2.1.5.apk` 传到 Android 手机（Android 8.0 及以上），点击安装并允许「安装未知应用」（可覆盖安装旧版「万象点歌台」，数据保留）。
 2. 首次启动按提示允许通知权限（用于播放控制与下载进度通知）。
 3. 默认已填入开发测试 Key，可在「设置 → 万象数据 API Key」换成你自己的 Key 并点「验证 Key」。
 4. 想用官方 QQ 音乐（SVIP 音质）：首页来源条向右滑到「QQ账号」，或在「设置 → 02 QQ 音乐账号」点「扫码登录（QQ / 微信）」用手机 QQ/微信扫码，或「粘贴 Cookie」。登录成功后回到首页选择「QQ账号」搜索即可播放。

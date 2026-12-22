@@ -2,13 +2,8 @@ package com.wxmusic.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -396,13 +391,16 @@ fun PlayingBars(color: Color = Palette.Accent2, playing: Boolean = true, modifie
         }
         return
     }
-    val t = rememberInfiniteTransition(label = "bars")
+    // v2.1.5：最后一处 rememberInfiniteTransition 改为按需 30fps 时钟（仅播放中运行，节拍与原来一致）
+    val phase = rememberAmbientPhase(active = true, periodMs = 520, fps = 30)
+    val bars = listOf(
+        (0.35f + 0.65f * waveOf(phase)).coerceIn(0.35f, 1f),
+        (1f - 0.70f * waveOf(phase * (520f / 430f))).coerceIn(0.3f, 1f),
+        (0.5f + 0.45f * waveOf(phase * (520f / 610f))).coerceIn(0.5f, 0.95f),
+        (0.85f - 0.45f * waveOf(phase * (520f / 480f))).coerceIn(0.4f, 0.85f),
+    )
     Row(modifier = modifier.height(18.dp), horizontalArrangement = Arrangement.spacedBy(2.5.dp), verticalAlignment = Alignment.CenterVertically) {
-        val h0 by t.animateFloat(0.35f, 1f, infiniteRepeatable(tween(520, easing = LinearEasing), RepeatMode.Reverse), label = "b0")
-        val h1 by t.animateFloat(1f, 0.3f, infiniteRepeatable(tween(430, easing = LinearEasing), RepeatMode.Reverse), label = "b1")
-        val h2 by t.animateFloat(0.5f, 0.95f, infiniteRepeatable(tween(610, easing = LinearEasing), RepeatMode.Reverse), label = "b2")
-        val h3 by t.animateFloat(0.85f, 0.4f, infiniteRepeatable(tween(480, easing = LinearEasing), RepeatMode.Reverse), label = "b3")
-        for (h in listOf(h0, h1, h2, h3)) {
+        for (h in bars) {
             Box(Modifier.width(3.dp).height(18.dp * h).clip(CircleShape).background(color))
         }
     }
