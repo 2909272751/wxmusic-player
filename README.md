@@ -1,9 +1,12 @@
-# 聚合音乐（原万象点歌台 · WxMusic）v2.0.5
+# 聚合音乐（原万象点歌台 · WxMusic）v2.1.0
 
 专门深度适配 **万象数据 API（api.vsaa.cn）** 的 Android 音乐播放器：手机原生客户端**直连**万象 API 搜索 / 解析 / 歌词，音频**直连 CDN** 播放，**不依赖任何自建服务器**。
 
 - 设计语言「Nocturne · 夜曲」：墨黑底 + 暖琥珀主色，杂志编辑式大标题与细发丝线（Jetpack Compose + Material 3，中文界面）
-- 产物：`dist/聚合音乐-v2.0.5.apk`（正式签名 v2，约 **3.41 MB**（R8 压缩 + 资源压缩 + 基线 profile），应用名「聚合音乐」，包名 `com.wxmusic.app` 不变，可直接覆盖安装；minSdk 26 / targetSdk 35）
+- 产物：`dist/聚合音乐-v2.1.0.apk`（正式签名 v2，约 **3.41 MB**（R8 压缩 + 资源压缩 + 基线 profile），应用名「聚合音乐」，包名 `com.wxmusic.app` 不变，可直接覆盖安装；minSdk 26 / targetSdk 35）
+- v2.1.0 更新（评分 98）：
+  - **ColorOS 风格进度条**：新增 `ui/ColorOSProgress.kt`（统一 token）——2.5dp 白 14% 细轨道 / 92% 已播放、拖动时才出现 5.5dp 白点、头部柔和光点（无大 thumb）、11sp 灰白时间；播放中 220ms 线性平滑跟随，暂停不空转动画；播放页与迷你条统一
+  - **极简文案第一轮**：设置分区副标题精简/移除 6 处、来源营销描述删除、积分规则压成一句、积分弹窗一句化
 - v2.0.5 更新（评分 98，P0 热修）：
   - **修复 v2.0.4 真机「一点播放就崩溃」**：根因是歌词加载（IO 线程）结束时调用元数据刷新，在后台线程直接访问 ExoPlayer → `IllegalStateException: Player is accessed on the wrong thread`；现统一 `onPlayerThread {}` 主线程守卫（refresh/ticker/restore/play/release），并加静态回归单测防再犯
   - **QQ 音乐账号 Cookie 导出/导入（换机免扫码）**：设置 02 区块新增默认折叠的「查看 / 复制登录 Cookie」，自包含刷新凭据字段（refresh_key/refresh_token/access_token/openid/unionid 等），复制后可在另一台手机粘贴导入；与 `parseCookie` 严格往返单测；明文仅在主动展开时显示并提示勿转发、不写日志

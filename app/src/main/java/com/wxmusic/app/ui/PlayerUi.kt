@@ -297,12 +297,8 @@ fun MiniPlayerBar(app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifie
                         Icon(Icons.Rounded.SkipNext, "下一首", tint = Color.White, modifier = Modifier.size(26.dp))
                     }
                 }
-                // 细进度条
-                Canvas(Modifier.fillMaxWidth().height(2.5.dp).padding(horizontal = 14.dp)) {
-                    val r = CornerRadius(size.height / 2, size.height / 2)
-                    drawRoundRect(Color(0x26FFFFFF), Offset.Zero, size, r)
-                    drawRoundRect(Brush.horizontalGradient(listOf(Color(0xFFFF9A3C), Color(0xFFFFD08A))), Offset.Zero, Size(size.width * frac, size.height), r)
-                }
+                // 细进度条（v2.1.0：与 ColorOS 系统媒体卡一致的白色细线，无 thumb）
+                ColorOSProgressTrack(frac, Modifier.padding(horizontal = 14.dp))
                 Spacer(Modifier.height(5.dp))
             }
         }
@@ -1016,58 +1012,16 @@ private fun SmallPill(text: String, color: Color) {
 
 @Composable
 private fun SeekBar(positionMs: Long, durationMs: Long, bufferedMs: Long, enabled: Boolean, onSeek: (Long) -> Unit, modifier: Modifier = Modifier) {
-    var dragging by remember { mutableStateOf(false) }
-    var dragMs by remember { mutableFloatStateOf(0f) }
-    val shown = if (dragging) dragMs.toLong() else positionMs
-    val dur = durationMs.coerceAtLeast(1L)
-    val frac = (shown.toFloat() / dur).coerceIn(0f, 1f)
-    val bufFrac = (bufferedMs.toFloat() / dur).coerceIn(0f, 1f)
-    val thumbScale by animateFloatAsState(if (dragging) 1.8f else 1f, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium), label = "thumb")
-    Column(modifier = modifier.fillMaxWidth()) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(34.dp)
-                .pointerInput(enabled, durationMs) {
-                    if (!enabled) return@pointerInput
-                    detectHorizontalDragGestures(
-                        onDragStart = { off ->
-                            dragging = true
-                            dragMs = (off.x / size.width).coerceIn(0f, 1f) * dur
-                        },
-                        onDragEnd = {
-                            if (dragging) { onSeek(dragMs.toLong()); dragging = false }
-                        },
-                        onDragCancel = { dragging = false },
-                        onHorizontalDrag = { change, _ ->
-                            change.consume()
-                            dragMs = (change.position.x / size.width).coerceIn(0f, 1f) * dur
-                        }
-                    )
-                }
-                .pointerInput(enabled, durationMs) {
-                    if (!enabled) return@pointerInput
-                    detectTapGestures { off -> onSeek(((off.x / size.width).coerceIn(0f, 1f) * dur).toLong()) }
-                }
-        ) {
-            val cy = size.height / 2
-            val trackH = 4.dp.toPx()
-            val r = CornerRadius(trackH / 2, trackH / 2)
-            drawRoundRect(Color(0x33FFFFFF), Offset(0f, cy - trackH / 2), Size(size.width, trackH), r)
-            if (bufFrac > 0.01f) drawRoundRect(Color(0x4DFFFFFF), Offset(0f, cy - trackH / 2), Size(size.width * bufFrac, trackH), r)
-            val w = size.width * frac
-            drawRoundRect(Brush.horizontalGradient(listOf(Color(0xFFFF8A2B), Color(0xFFFFC46B))), Offset(0f, cy - trackH / 2), Size(w.coerceAtLeast(trackH), trackH), r)
-            val tx = w.coerceIn(trackH / 2, size.width - trackH / 2)
-            val tr = 6.5.dp.toPx() * thumbScale
-            drawCircle(Color(0x44FF9A3C), radius = tr * 2f, center = Offset(tx, cy))
-            drawCircle(Color(0xFFFFF4E0), radius = tr, center = Offset(tx, cy))
-        }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(Text.fmtTime((shown / 1000L).toInt()), color = if (dragging) Palette.Accent2 else Color(0xE6FFFFFF), style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
-            if (dragging) Text("-" + Text.fmtTime(((dur - shown) / 1000L).coerceAtLeast(0).toInt()), color = Palette.Accent2, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
-            else Text(Text.fmtTime((dur / 1000L).toInt()), color = Color(0x99FFFFFF), style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
-        }
-    }
+    // v2.1.0：统一 ColorOS 风格（细轨道 + 柔和光点 + 平滑跟随）；双击左/右快退/快进在 v2.1.1 由开关控制
+    ColorOSSeekBar(
+        positionMs = positionMs,
+        durationMs = durationMs,
+        bufferedMs = bufferedMs,
+        enabled = enabled,
+        playing = true,
+        onSeek = onSeek,
+        modifier = modifier
+    )
 }
 
 // ====================================================================== 音量滑块

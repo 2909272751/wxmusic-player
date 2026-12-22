@@ -173,7 +173,7 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
 
         // ============ API Key ============
         item(key = "apiKey") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "01", title = "万象数据 API Key", subtitle = "api.vsaa.cn → 令牌管理（sk- 开头）") {
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "01", title = "万象数据 API Key", subtitle = null) {
                 val shape = RoundedCornerShape(16.dp)
                 val valid = keyInput.trim().startsWith("sk-") && keyInput.trim().length >= 16
                 val savedOk = keyInput.trim() == s.apiKey.trim()
@@ -271,7 +271,7 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
             var showQr by remember { mutableStateOf(false) }
             var showCookie by remember { mutableStateOf(false) }
             var checking by remember { mutableStateOf(false) }
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "02", title = "QQ 音乐账号 · 0 积分", subtitle = "官方直连，可用 SVIP 音质；凭证仅加密保存在本机") {
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "02", title = "QQ 音乐账号 · 0 积分", subtitle = null) {
                 val cred = qqCred
                 if (cred != null && cred.isValid) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -391,7 +391,7 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
 
         // ============ 音源管理（v2.0.0：首页显示哪些来源 + 排序 + 默认音源） ============
         item(key = "src") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "03", title = "音源管理", subtitle = "首页只显示打开的来源 · 上下移排序 · 点击行设为默认音源") {
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "03", title = "音源管理", subtitle = "首页显示与排序") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val order = remember(s.sourceOrder) { Sources.normalizeSourceOrder(s.sourceOrder) }
                     for ((i, key) in order.withIndex()) {
@@ -467,7 +467,7 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
 
         // ============ 默认播放音质 ============
         item(key = "qual") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "04", title = "默认播放音质", subtitle = "源或歌曲不支持时自动降级") {
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "04", title = "默认播放音质", subtitle = null) {
                 QualityChoices(selected = s.defaultQuality) { key ->
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     app.settings.update { it.copy(defaultQuality = key) }
@@ -497,7 +497,7 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                 // 统计本地文件里实际降级下载的比例提示（有 320K/128K 本地文件时提示）
                 local.count { it.localQuality.isNotBlank() && !Quality.isLossless(it.localQuality) }
             }
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "05", title = "默认下载音质", subtitle = "保存到 Music/$LibraryStore_ALBUM/ · 不支持时自动降级") {
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "05", title = "默认下载音质", subtitle = null) {
                 QualityChoices(selected = s.downloadQuality) { key ->
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     app.settings.update { it.copy(downloadQuality = key) }
@@ -541,7 +541,7 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
 
         // ============ 后台播放（保活设置：电池优化白名单 + 厂商后台管理指引 + 自律省电说明） ============
         item(key = "background") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "07", title = "后台播放", subtitle = "锁屏持续播放不被系统冻结") {
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "07", title = "后台播放", subtitle = null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(9.dp).clip(CircleShape).background(if (batteryExempt) Palette.Good else Palette.Warn))
                     Spacer(Modifier.width(8.dp))
@@ -630,7 +630,7 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
 
         // ============ 缓存与存储（v2.0.3：播放缓存上限可调；下载不设上限） ============
         item(key = "cache") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "09", title = "缓存与存储", subtitle = "播放缓存上限可调 · 下载空间不设上限") {
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "09", title = "缓存与存储", subtitle = null) {
                 CacheRow("播放缓存", Text.fmtSize(mediaCacheBytes).ifBlank { "0 KB" } + " / 上限 " + MediaCachePolicy.label(s.maxCacheMb), Palette.Accent2) { confirmClear = "media" }
                 CacheRow("封面缓存", Text.fmtSize(coverCacheBytes).ifBlank { "0 KB" }, Palette.Gold) { confirmClear = "cover" }
                 CacheRow("歌词缓存", Text.fmtSize(lyricCacheBytes).ifBlank { "0 KB" }, Palette.Good) { confirmClear = "lyric" }

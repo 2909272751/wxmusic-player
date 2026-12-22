@@ -160,7 +160,8 @@ internal fun PointsPill(app: WxApp) {
                         MiniStat("缓存/本地省下", "≈${saved.fmtPts()}", Palette.Good, Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(14.dp))
-                    Text("自动搜索 ≈1.5–2 分/次 · 单源 0.5–1 分/次 · 解析 0.5–1 分/首\n入库、命中入库记录、本地文件：0 积分 · 统计已持久化，重启不清零", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary, lineHeight = 19.sp)
+                    // v2.1.0：极简文案（积分规则压成一句，细节留在各来源 chips 上）
+                    Text("搜索 1.5–2 分/次 · 解析 0.5–1 分/首 · 入库/本地 0 积分", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary, lineHeight = 18.sp)
                     if (history.isNotEmpty()) {
                         Spacer(Modifier.height(14.dp))
                         Hairline()

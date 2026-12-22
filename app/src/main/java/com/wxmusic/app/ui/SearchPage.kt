@@ -270,16 +270,10 @@ fun SearchPage(
                 Spacer(Modifier.height(10.dp))
                 val def = Sources.def(source)
                 if (def != null && !def.maintaining) {
+                    // v2.1.0：只保留必要信息（来源计价），去掉营销式描述
                     val desc = when (def.key) {
-                        Sources.AUTO -> "酷我 + 网易云 + 咪咕 合并去重"
-                        Src.KUWO -> "速度快 · 曲库全"
-                        Src.WANGYI -> "华语新歌 · 无损"
-                        Src.MIGU -> "正版无损"
-                        Src.JOOX -> "港台海外曲库"
-                        Src.KUGOU -> "酷狗曲库"
-                        Src.SODA -> "抖音热歌"
-                        Src.BILI -> "视频音轨"
-                        Src.QQ_ACCT -> "官方直连 · 0 积分 · 母带 / 全景声 / Hi-Res / FLAC"
+                        Sources.AUTO -> "酷我 + 网易云 + 咪咕"
+                        Src.QQ_ACCT -> "官方直连 · 0 积分"
                         else -> ""
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
