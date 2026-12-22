@@ -612,6 +612,14 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
+                        Text("播放页手势", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
+                        Text("双击封面播放/暂停 · 封面左右滑切歌 · 双击进度条 ±10 秒", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                    }
+                    androidx.compose.material3.Switch(checked = s.gesturesEnabled, onCheckedChange = { v -> app.settings.setGesturesEnabled(v) }, colors = switchColors())
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
                         Text("沉浸式歌词", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
                         Text("上一句 / 当前句大字 / 下一句·句内进度；关闭为逐行长列表", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
                     }

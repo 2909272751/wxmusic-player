@@ -594,10 +594,27 @@ private fun NowPlayingContent(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center
                         ) {
-                            AlbumCover(song = song, isPlaying = isPlaying, tint = albumColor, busy = resolving || buffering, resolved = resolved, playingLocal = playingLocal, onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onShowLyrics(!showLyrics)
-                            })
+                            AlbumCover(
+                                song = song, isPlaying = isPlaying, tint = albumColor, busy = resolving || buffering,
+                                resolved = resolved, playingLocal = playingLocal,
+                                gesturesEnabled = app.settings.state.value.gesturesEnabled,
+                                onTogglePlay = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    if (isPlaying) app.playback.pause() else app.playback.play()
+                                },
+                                onSwipeNext = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    app.playback.next()
+                                },
+                                onSwipePrev = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    app.playback.previous()
+                                },
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onShowLyrics(!showLyrics)
+                                }
+                            )
                         }
                     } else {
                         Box(Modifier.fillMaxSize()) {
@@ -704,6 +721,12 @@ private fun NowPlayingContent(
                 onSeek = { ms ->
                     app.playback.seekTo(ms)
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                },
+                onDoubleTapSeek = { delta ->
+                    if (app.settings.state.value.gesturesEnabled) {
+                        app.playback.seekBy(delta)
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
                 },
                 modifier = Modifier.padding(horizontal = 24.dp)
             )
@@ -818,7 +841,11 @@ private fun ViewModePill(text: String, selected: Boolean, onClick: () -> Unit) {
  * 暂停时轻微上浮回弹；解析/缓冲时中心显示进度环。点击可切到歌词。
  */
 @Composable
-private fun AlbumCover(song: Song, isPlaying: Boolean, tint: Color, busy: Boolean, resolved: ResolvedUrl?, playingLocal: Boolean, onClick: () -> Unit) {
+private fun AlbumCover(
+    song: Song, isPlaying: Boolean, tint: Color, busy: Boolean, resolved: ResolvedUrl?, playingLocal: Boolean,
+    gesturesEnabled: Boolean, onTogglePlay: () -> Unit, onSwipeNext: () -> Unit, onSwipePrev: () -> Unit,
+    onClick: () -> Unit
+) {
     val breath by rememberInfiniteTransition(label = "breath").animateFloat(1f, 1.018f, infiniteRepeatable(tween(2600, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "breathA")
     val glow by rememberInfiniteTransition(label = "glow").animateFloat(0.35f, 1f, infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "glowA")
     val lift by animateFloatAsState(if (isPlaying) 1f else 0.985f, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessLow), label = "lift")
@@ -846,7 +873,29 @@ private fun AlbumCover(song: Song, isPlaying: Boolean, tint: Color, busy: Boolea
                         val s = lift * appear.value * (if (isPlaying) breath else 1f)
                         scaleX = s; scaleY = s
                     }
-                    .pressScale(0.97f, true, onClick)
+                    .pressScale(
+                        0.97f, true,
+                        onDoubleClick = if (gesturesEnabled) onTogglePlay else null,
+                        onClick = onClick
+                    )
+                    .pointerInput(gesturesEnabled, song.key) {
+                        if (!gesturesEnabled) return@pointerInput
+                        // v2.1.1：封面区左右滑→上一首/下一首（水平方向识别；垂直下拉收起由父层处理）
+                        var acc = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { acc = 0f },
+                            onDragCancel = { acc = 0f },
+                            onDragEnd = {
+                                val threshold = 56.dp.toPx()
+                                if (acc <= -threshold) onSwipeNext() else if (acc >= threshold) onSwipePrev()
+                                acc = 0f
+                            },
+                            onHorizontalDrag = { change, drag ->
+                                change.consume()
+                                acc += drag
+                            }
+                        )
+                    }
                     .clip(RoundedCornerShape(28.dp))
                     .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(28.dp))
             ) {
@@ -1011,8 +1060,8 @@ private fun SmallPill(text: String, color: Color) {
 // ====================================================================== 进度条（拖动时显示预览时间与剩余时间，松手 seek）
 
 @Composable
-private fun SeekBar(positionMs: Long, durationMs: Long, bufferedMs: Long, enabled: Boolean, onSeek: (Long) -> Unit, modifier: Modifier = Modifier) {
-    // v2.1.0：统一 ColorOS 风格（细轨道 + 柔和光点 + 平滑跟随）；双击左/右快退/快进在 v2.1.1 由开关控制
+private fun SeekBar(positionMs: Long, durationMs: Long, bufferedMs: Long, enabled: Boolean, onSeek: (Long) -> Unit, modifier: Modifier = Modifier, onDoubleTapSeek: ((Long) -> Unit)? = null) {
+    // v2.1.0：统一 ColorOS 风格（细轨道 + 柔和光点 + 平滑跟随）；v2.1.1：双击左/右快退/快进（由设置开关控制）
     ColorOSSeekBar(
         positionMs = positionMs,
         durationMs = durationMs,
@@ -1020,6 +1069,7 @@ private fun SeekBar(positionMs: Long, durationMs: Long, bufferedMs: Long, enable
         enabled = enabled,
         playing = true,
         onSeek = onSeek,
+        onDoubleTapSeek = onDoubleTapSeek,
         modifier = modifier
     )
 }

@@ -30,6 +30,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -98,7 +99,17 @@ import kotlin.math.sin
 
 /** 按下的弹性缩放点击修饰（列表行、按钮共用） */
 @Composable
-fun Modifier.pressScale(scaleDown: Float = 0.96f, enabled: Boolean = true, onClick: () -> Unit): Modifier {
+fun Modifier.pressScale(scaleDown: Float = 0.96f, enabled: Boolean = true, onClick: () -> Unit): Modifier =
+    pressScaleImpl(scaleDown, enabled, null, onClick)
+
+/** v2.1.1：可选双击回调（如播放页封面双击播放/暂停）；onClick 仍是单击 */
+@Composable
+fun Modifier.pressScale(scaleDown: Float, enabled: Boolean, onDoubleClick: (() -> Unit)?, onClick: () -> Unit): Modifier =
+    pressScaleImpl(scaleDown, enabled, onDoubleClick, onClick)
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun Modifier.pressScaleImpl(scaleDown: Float, enabled: Boolean, onDoubleClick: (() -> Unit)?, onClick: () -> Unit): Modifier {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     // v1.9.0：更「弹」的按压反馈——欠阻尼弹簧（dampingRatio 0.42），松开时轻微回弹过冲，轻点也有弹性
@@ -108,7 +119,10 @@ fun Modifier.pressScale(scaleDown: Float = 0.96f, enabled: Boolean = true, onCli
     )
     return this
         .graphicsLayer { scaleX = scale; scaleY = scale }
-        .clickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick)
+        .then(
+            if (onDoubleClick != null) Modifier.combinedClickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick, onDoubleClick = onDoubleClick)
+            else Modifier.clickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick)
+        )
 }
 
 /**

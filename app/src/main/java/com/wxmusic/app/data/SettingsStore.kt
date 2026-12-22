@@ -32,7 +32,9 @@ data class AppSettings(
     /** v2.0.0：性能模式（关闭实时模糊 Haze，回退静态玻璃）；默认关闭（自动检测低端机见 WxApp） */
     val perfMode: Boolean = false,
     /** v2.0.3：最大播放缓存（MB），只限制在线播放/封面/歌词缓存，下载不受上限；修改后下次启动生效 */
-    val maxCacheMb: Int = com.wxmusic.app.core.MediaCachePolicy.DEFAULT_MB
+    val maxCacheMb: Int = com.wxmusic.app.core.MediaCachePolicy.DEFAULT_MB,
+    /** v2.1.1：播放页手势（双击封面播放/暂停、封面左右滑切歌、双击进度条 ±10s），默认开 */
+    val gesturesEnabled: Boolean = true
 )
 
 class SettingsStore(app: Context) {
@@ -64,7 +66,8 @@ class SettingsStore(app: Context) {
         sourceOrder = prefs.getString("sourceOrder", null)?.split(",")?.filter { it.isNotBlank() }?.let { Sources.normalizeSourceOrder(it) } ?: Sources.normalizeSourceOrder(emptyList()),
         enabledSources = prefs.getString("enabledSources", null)?.split(",")?.filter { it.isNotBlank() }?.toSet()?.toList() ?: Sources.DEFAULT_HOME_KEYS,
         perfMode = prefs.getBoolean("perfMode", false),
-        maxCacheMb = com.wxmusic.app.core.MediaCachePolicy.normalizeMb(prefs.getInt("maxCacheMb", com.wxmusic.app.core.MediaCachePolicy.DEFAULT_MB))
+        maxCacheMb = com.wxmusic.app.core.MediaCachePolicy.normalizeMb(prefs.getInt("maxCacheMb", com.wxmusic.app.core.MediaCachePolicy.DEFAULT_MB)),
+        gesturesEnabled = prefs.getBoolean("gesturesEnabled", true)
     )
 
     @Synchronized
@@ -88,6 +91,7 @@ class SettingsStore(app: Context) {
             .putString("enabledSources", next.enabledSources.joinToString(","))
             .putBoolean("perfMode", next.perfMode)
             .putInt("maxCacheMb", com.wxmusic.app.core.MediaCachePolicy.clampMb(next.maxCacheMb))
+            .putBoolean("gesturesEnabled", next.gesturesEnabled)
             .apply()
         _state.value = next
         return next
@@ -157,6 +161,9 @@ class SettingsStore(app: Context) {
     }
 
     fun setPerfMode(on: Boolean) = update { it.copy(perfMode = on) }
+
+    /** v2.1.1：播放页手势总开关 */
+    fun setGesturesEnabled(on: Boolean) = update { it.copy(gesturesEnabled = on) }
 
     /** v2.0.3：设置最大播放缓存（clamp 64MB–4GB）；SimpleCache 已创建时本次运行不热切换 → 下次启动生效 */
     fun setMaxCacheMb(mb: Int): Int {
