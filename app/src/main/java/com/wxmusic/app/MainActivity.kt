@@ -134,6 +134,25 @@ class MainActivity : ComponentActivity() {
 
     private val openNowPlaying = mutableStateOf(false)
 
+    /**
+     * v2.0.4：ColorOS 流体云深链。
+     * - wxmusic://media/like：系统心形按钮 → 只对**当前播放曲**切换入库（toggleRecord），随后记录流触发媒体元数据刷新；
+     * - wxmusic://media/lyrics：歌词入口 → 打开全屏播放页；无当前曲时忽略。
+     */
+    private fun handleDeepLink(intent: Intent?) {
+        val uri = intent?.data?.toString() ?: return
+        val app = application as? WxApp ?: return
+        when {
+            com.wxmusic.app.core.MediaExtrasCodec.isLikeDeepLink(uri) -> {
+                val song = app.playback.current.value ?: return
+                app.toggleRecord(song)
+            }
+            com.wxmusic.app.core.MediaExtrasCodec.isLyricsDeepLink(uri) -> {
+                if (app.playback.current.value != null) openNowPlaying.value = true
+            }
+        }
+    }
+
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -151,6 +170,7 @@ class MainActivity : ComponentActivity() {
             openNowPlaying.value = true
             intent.removeExtra(EXTRA_OPEN_NOW_PLAYING)
         }
+        if (savedInstanceState == null) handleDeepLink(intent)
         val app = application as WxApp
         com.wxmusic.app.core.Startup.mark("activity_setContent_enter")
         setContent {
@@ -184,6 +204,7 @@ class MainActivity : ComponentActivity() {
             openNowPlaying.value = true
             intent.removeExtra(EXTRA_OPEN_NOW_PLAYING)
         }
+        handleDeepLink(intent)
     }
 
     override fun onStart() {

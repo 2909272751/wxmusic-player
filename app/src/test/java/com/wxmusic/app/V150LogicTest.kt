@@ -8,6 +8,7 @@ import com.wxmusic.app.core.QualityChooser
 import com.wxmusic.app.core.QualityPlan
 import com.wxmusic.app.core.Song
 import com.wxmusic.app.core.BgPolicy
+import com.wxmusic.app.core.MediaExtrasCodec
 import com.wxmusic.app.core.MiniLyric
 import com.wxmusic.app.core.PointRange
 import com.wxmusic.app.core.PointRecord
@@ -290,6 +291,37 @@ class V150LogicTest {
         assertEquals(listOf("kuwo"), SegmentedSearchSource.sourcesFor("kuwo"))
         assertEquals(listOf("qq"), SegmentedSearchSource.sourcesFor("qq"))   // 维护中的 qq → 仅用 qq（交给 API 返回维护错误）
         assertEquals(listOf("qq_acct"), SegmentedSearchSource.sourcesFor("qq_acct"))   // v2.0.3：QQ账号分段搜索由 QQ 适配层处理
+    }
+
+    // ---------------- v2.0.4：ColorOS 流体云元数据 extras（ratingUri / lyricInfo JSON）
+    @Test fun mediaExtras_ratingUriAndLyricInfo() {
+        assertTrue(MediaExtrasCodec.isLikeDeepLink("wxmusic://media/like"))
+        assertTrue(MediaExtrasCodec.isLikeDeepLink("wxmusic://media/like?x=1"))
+        assertFalse(MediaExtrasCodec.isLikeDeepLink("wxmusic://media/lyrics"))
+        assertFalse(MediaExtrasCodec.isLikeDeepLink(null))
+        assertTrue(MediaExtrasCodec.isLyricsDeepLink("wxmusic://media/lyrics"))
+
+        val json = MediaExtrasCodec.lyricInfoJson(
+            songName = "饿狼传说", artist = "张学友 \"Jacky\"", songId = "abc/123",
+            lyric = "[00:12.30]第一句\n[00:15.00]第二句", noLyric = false
+        )
+        assertTrue(json.contains("\"songName\":\"饿狼传说\""))
+        assertTrue(json.contains("\"lyricType\":0"))
+        assertTrue(json.contains("\"noLyric\":false"))
+        // 换行/引号必须被 JSON 转义，不能破坏 payload
+        assertTrue(json.contains("\\n"))
+        assertTrue(json.contains("\\\""))
+        assertTrue(json.contains("[00:12.30]第一句"))
+        assertFalse(json.contains("\n[00:15.00]"))   // 原始换行不应出现
+
+        val none = MediaExtrasCodec.lyricInfoJson("A", "B", "id", lyric = "", noLyric = true, transLyric = "trans")
+        assertTrue(none.contains("\"noLyric\":true"))
+        assertTrue(none.contains("\"lyric\":\"\""))
+        assertTrue(none.contains("\"transLyric\":\"\""))
+
+        assertTrue(MediaExtrasCodec.hasLyric("[00:01.00]x", ""))
+        assertTrue(MediaExtrasCodec.hasLyric("", "纯文本"))
+        assertFalse(MediaExtrasCodec.hasLyric("", "  "))
     }
 
     @Test fun otherSources_emptyQualitiesUnchanged() {

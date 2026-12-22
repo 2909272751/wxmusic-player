@@ -1,10 +1,13 @@
 package com.wxmusic.app.player
 
 import android.net.Uri
+import android.os.Bundle
+import android.support.v4.media.RatingCompat
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.HeartRating
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -19,6 +22,7 @@ import com.wxmusic.app.core.LrcParser
 import com.wxmusic.app.core.PlayMode
 import com.wxmusic.app.core.PlaybackRestore
 import com.wxmusic.app.core.PlaybackSnapshot
+import com.wxmusic.app.core.MediaExtrasCodec
 import com.wxmusic.app.core.Quality
 import com.wxmusic.app.core.ResolvedUrl
 import com.wxmusic.app.core.Song
@@ -57,6 +61,15 @@ class PlaybackController(private val app: WxApp) {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    init {
+        // v2.0.4：入库（收藏）状态变化时刷新媒体元数据（ColorOS 心形），只在变化时触发、不每帧
+        scope.launch {
+            app.store.records.collect {
+                if (_current.value != null) refreshMetadataForCurrent()
+            }
+        }
+    }
 
     // ------------------------------------------------------------------ state
 
@@ -933,28 +946,96 @@ class PlaybackController(private val app: WxApp) {
         }
     }
 
-    private fun setMedia(uri: String, song: Song, isLocal: Boolean) {
-        val p = player
+    // ------------------------------------------------------------ ColorOS 流体云 / 系统心形元数据（v2.0.4）
+
+    private fun artUriFor(song: Song): String? {
         val localCover = app.store.coverFile(song)
-        val art: String? = when {
+        return when {
             song.artwork.isNotBlank() -> song.artwork
             localCover.exists() -> Uri.fromFile(localCover).toString()
             else -> null
         }
-        val meta = MediaMetadata.Builder()
+    }
+
+    /** 当前曲 metadata extras：ratingUri（心形深链）+ lyricInfo（JSON）+ 旧 RATING/USER_RATING 兼容 */
+    private fun extrasFor(song: Song): Bundle {
+        val recorded = app.store.isRecorded(song.source, song.id)
+        val lyr = _lyric.value
+        val has = MediaExtrasCodec.hasLyric(lyr.raw, lyr.plain)
+        return Bundle().apply {
+            putString(MediaExtrasCodec.KEY_RATING_URI, MediaExtrasCodec.RATING_URI_LIKE)
+            putString(
+                MediaExtrasCodec.KEY_LYRIC_INFO,
+                MediaExtrasCodec.lyricInfoJson(
+                    songName = song.title,
+                    artist = song.artist,
+                    songId = song.id,
+                    lyric = lyr.raw,
+                    noLyric = !has
+                )
+            )
+            // 兼容读取旧 key 的厂商系统（ColorOS 会读 RATING 决定心形实心/空心）
+            val rating = RatingCompat.newHeartRating(recorded)
+            putParcelable("android.media.metadata.RATING", rating)
+            putParcelable("android.media.metadata.USER_RATING", rating)
+        }
+    }
+
+    private fun buildMetadata(song: Song): MediaMetadata {
+        val recorded = app.store.isRecorded(song.source, song.id)
+        val durMs = when {
+            durationMs.value > 0 -> durationMs.value
+            song.duration > 0 -> song.duration * 1000L
+            else -> 0L
+        }
+        return MediaMetadata.Builder()
             .setTitle(song.title)
             .setArtist(song.artist)
             .setAlbumTitle(song.album.ifBlank { null })
-            .setArtworkUri(art?.let { Uri.parse(it) })
+            .setArtworkUri(artUriFor(song)?.let { Uri.parse(it) })
             .setIsBrowsable(false)
             .setIsPlayable(true)
+            .setUserRating(HeartRating(recorded))
+            .setDurationMs(if (durMs > 0) durMs else null)
+            .setExtras(extrasFor(song))
             .build()
+    }
+
+    private fun requestMetadataFor(song: Song): MediaItem.RequestMetadata =
+        MediaItem.RequestMetadata.Builder()
+            .setExtras(extrasFor(song))
+            .build()
+
+    /**
+     * 刷新当前曲目的 metadata（入库状态变化 / 歌词加载完成时调用；不要每帧调用）：
+     * 用 replaceMediaItem 原位替换当前 MediaItem，保持播放；若个别机型导致位置跳变则回 seek 到原位置。
+     */
+    private fun refreshMetadataForCurrent() {
+        val p = player
+        val song = _current.value ?: return
+        val idx = p.currentMediaItemIndex
+        if (idx < 0) return
+        val item = runCatching { p.getMediaItemAt(idx) }.getOrNull() ?: return
+        if (MediaIds.decode(item.mediaId ?: "") != song.key) return
+        val pos = p.currentPosition
+        val newItem = item.buildUpon()
+            .setMediaMetadata(buildMetadata(song))
+            .setRequestMetadata(requestMetadataFor(song))
+            .build()
+        runCatching { p.replaceMediaItem(idx, newItem) }
+        if (kotlin.math.abs(p.currentPosition - pos) > 1000L) runCatching { p.seekTo(pos) }
+    }
+
+    private fun setMedia(uri: String, song: Song, isLocal: Boolean) {
+        val p = player
+        val meta = buildMetadata(song)
         val startAt = resumeAtMs
         resumeAtMs = 0L
         val item = MediaItem.Builder()
             .setMediaId(MediaIds.encode(song.key))
             .setUri(Uri.parse(uri))
             .setMediaMetadata(meta)
+            .setRequestMetadata(requestMetadataFor(song))
             .build()
         if (startAt > 0L) {
             // 断点续播：带起始位置 prepare（在线重新解析地址后从该位置继续；本地文件同理）
@@ -971,6 +1052,7 @@ class PlaybackController(private val app: WxApp) {
         if (token != loadToken) return
         _lyric.value = LyricState(raw = raw, lines = parsed.lines, plain = parsed.plain, loading = false, error = if (raw.isBlank()) "暂无歌词" else "")
         _lyricIndex.value = LrcParser.indexAt(parsed.lines, _positionMs.value)
+        refreshMetadataForCurrent()   // 歌词加载完成更新 lyricInfo（每次切歌只更新一次，不随每句刷新）
     }
 
     /** 手动重试当前曲目（忽略地址缓存、歌词也重试） */
