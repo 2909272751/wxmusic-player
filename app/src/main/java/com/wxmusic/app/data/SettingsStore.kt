@@ -22,7 +22,9 @@ data class AppSettings(
     val starterPicks: List<String> = emptyList(),
     val pointsTipShown: Boolean = false,
     /** QQ 账号音源：首次切到该来源时是否已提示过登录方式 */
-    val qqTipShown: Boolean = false
+    val qqTipShown: Boolean = false,
+    /** 后台播放保活：首次启动的「允许后台运行」引导是否已提示（不再提示） */
+    val batteryTipShown: Boolean = false
 )
 
 class SettingsStore(app: Context) {
@@ -49,7 +51,8 @@ class SettingsStore(app: Context) {
         searchHistory = (prefs.getString("searchHistory", "") ?: "").split("\n").filter { it.isNotBlank() },
         starterPicks = (prefs.getString("starterPicks", "") ?: "").split("\n").filter { it.isNotBlank() },
         pointsTipShown = prefs.getBoolean("pointsTipShown", false),
-        qqTipShown = prefs.getBoolean("qqTipShown", false)
+        qqTipShown = prefs.getBoolean("qqTipShown", false),
+        batteryTipShown = prefs.getBoolean("batteryTipShown", false)
     )
 
     @Synchronized
@@ -68,6 +71,7 @@ class SettingsStore(app: Context) {
             .putString("starterPicks", next.starterPicks.joinToString("\n"))
             .putBoolean("pointsTipShown", next.pointsTipShown)
             .putBoolean("qqTipShown", next.qqTipShown)
+            .putBoolean("batteryTipShown", next.batteryTipShown)
             .apply()
         _state.value = next
         return next
@@ -89,4 +93,6 @@ class SettingsStore(app: Context) {
     }
 
     fun markPointsTipShown() { if (!_state.value.pointsTipShown) update { it.copy(pointsTipShown = true) } }
+
+    fun markBatteryTipShown() { if (!_state.value.batteryTipShown) update { it.copy(batteryTipShown = true) } }
 }

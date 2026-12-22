@@ -7,6 +7,7 @@ import com.wxmusic.app.core.Quality
 import com.wxmusic.app.core.QualityChooser
 import com.wxmusic.app.core.QualityPlan
 import com.wxmusic.app.core.Song
+import com.wxmusic.app.core.BgPolicy
 import com.wxmusic.app.core.MiniLyric
 import com.wxmusic.app.core.PointRange
 import com.wxmusic.app.core.PointRecord
@@ -164,6 +165,29 @@ class V150LogicTest {
         assertNull(MiniLyric.pick(emptyList(), "", -1, true))
         // 索引越界（不是有效行号）：退回第一句，不崩
         assertEquals("only", MiniLyric.pick(listOf("only", ""), "", 99, true))
+    }
+
+    // ---------------- v1.7.0：后台播放保活 / 自律省电纯逻辑
+    @Test fun bgPolicy_retryAndVendorGuide() {
+        // 网络类错误退避：1s → 2s → 4s，最多 3 次（不重新解析、不花积分）
+        assertEquals(1000L, BgPolicy.retryDelayMs(1)); assertEquals(2000L, BgPolicy.retryDelayMs(2)); assertEquals(4000L, BgPolicy.retryDelayMs(3))
+        assertEquals(4000L, BgPolicy.retryDelayMs(9)); assertEquals(1000L, BgPolicy.retryDelayMs(0))
+        // 网络冻结/断开/超时类错误才走静默退避；HTTP 4xx（地址失效）、解码错误不算
+        assertTrue(BgPolicy.isNetworkishError("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED", null))
+        assertTrue(BgPolicy.isNetworkishError("ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT", null))
+        assertTrue(BgPolicy.isNetworkishError("ERROR_CODE_IO_UNSPECIFIED", null))
+        assertFalse(BgPolicy.isNetworkishError("ERROR_CODE_IO_BAD_HTTP_STATUS", 403))
+        assertFalse(BgPolicy.isNetworkishError("ERROR_CODE_DECODING_FAILED", null))
+        assertFalse(BgPolicy.isNetworkishError("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED", 503))
+        // 地址过期类 HTTP 码
+        assertTrue(BgPolicy.isExpiredHttp(403)); assertTrue(BgPolicy.isExpiredHttp(404)); assertTrue(BgPolicy.isExpiredHttp(410))
+        assertFalse(BgPolicy.isExpiredHttp(500)); assertFalse(BgPolicy.isExpiredHttp(null))
+        // 厂商指引（ColorOS 为重点；大小写/空值容错）
+        assertTrue(BgPolicy.vendorGuide("OPPO").first.contains("ColorOS")); assertTrue(BgPolicy.vendorGuide("OPPO").second.contains("应用耗电管理")); assertTrue(BgPolicy.vendorGuide("OPPO").second.contains("允许完全后台行为"))
+        assertTrue(BgPolicy.vendorGuide("OnePlus").second.contains("应用耗电管理"))
+        assertTrue(BgPolicy.vendorGuide("Xiaomi").second.contains("省电策略")); assertTrue(BgPolicy.vendorGuide("HUAWEI").second.contains("启动管理"))
+        assertTrue(BgPolicy.vendorGuide("vivo").second.contains("后台")); assertTrue(BgPolicy.vendorGuide("samsung").second.contains("后台使用限制"))
+        assertTrue(BgPolicy.vendorGuide(null).first == "通用"); assertTrue(BgPolicy.vendorGuide("").second.contains("电池"))
     }
 
     @Test fun otherSources_emptyQualitiesUnchanged() {

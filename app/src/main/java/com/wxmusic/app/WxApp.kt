@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.Build
 import com.wxmusic.app.core.Song
 import com.wxmusic.app.data.ApiClient
 import com.wxmusic.app.data.DownloadManager
@@ -142,6 +143,37 @@ class WxApp : Application() {
 
     fun clearToast(id: Long) {
         if (_toast.value?.id == id) _toast.value = null
+    }
+
+    /**
+     * 后台播放保活提示通知（v1.7.0）：未加入电池优化白名单、正在播放时**只发一次**低优先级通知，
+     * 点击直达系统「忽略电池优化」授权（不可用则电池优化列表）。渠道 wx_bg_tip 可在系统里关闭；
+     * 已豁免 / 已发过 / 通知权限被拒时静默跳过，不打扰。
+     */
+    fun maybeNotifyBackgroundTip() {
+        runCatching {
+            if (com.wxmusic.app.data.BatteryHelper.isExempt(this)) return
+            val prefs = getSharedPreferences("wx_ui", Context.MODE_PRIVATE)
+            if (prefs.getBoolean("bg_tip_notified", false)) return
+            prefs.edit().putBoolean("bg_tip_notified", true).apply()
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val ch = android.app.NotificationChannel("wx_bg_tip", "后台播放提示", android.app.NotificationManager.IMPORTANCE_LOW)
+                ch.description = "锁屏持续播放提示（仅提醒一次，可关闭）"
+                nm.createNotificationChannel(ch)
+            }
+            val intent = com.wxmusic.app.data.BatteryHelper.requestIntent(this)
+            val pi = android.app.PendingIntent.getActivity(this, 101, intent, android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+            val n = androidx.core.app.NotificationCompat.Builder(this, "wx_bg_tip")
+                .setSmallIcon(R.drawable.ic_notification_music)
+                .setContentTitle("允许后台运行以避免锁屏被冻结")
+                .setContentText("点此把「聚合音乐」加入电池优化白名单")
+                .setPriority(androidx.core.app.NotificationCompat.PRIORITY_LOW)
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .build()
+            nm.notify(1003, n)
+        }
     }
 
     /** 入库（0 积分）：只保存歌曲信息；已入库则移除。返回操作后是否处于已入库状态 */

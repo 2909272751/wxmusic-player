@@ -56,6 +56,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -106,6 +107,14 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
+    // v1.7.0 后台播放保活：电池优化白名单状态（回到本页时重新检测）
+    var batteryExempt by remember { mutableStateOf(com.wxmusic.app.data.BatteryHelper.isExempt(ctx)) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, ev -> if (ev == androidx.lifecycle.Lifecycle.Event.ON_RESUME) batteryExempt = com.wxmusic.app.data.BatteryHelper.isExempt(ctx) }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
     var tick by remember { mutableIntStateOf(0) }
 
     var keyInput by remember(s.apiKey) { mutableStateOf(s.apiKey) }
@@ -428,9 +437,45 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
             }
         }
 
+        // ============ 后台播放（保活设置：电池优化白名单 + 厂商后台管理指引 + 自律省电说明） ============
+        item(key = "background") {
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "07", title = "后台播放", subtitle = "锁屏持续播放不被系统冻结") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(9.dp).clip(CircleShape).background(if (batteryExempt) Palette.Good else Palette.Warn))
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(if (batteryExempt) "已允许后台无限制" else "受系统限制 · 锁屏后可能被冻结", color = if (batteryExempt) Palette.Good else Palette.Warn, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                        Text(if (batteryExempt) "已加入电池优化白名单，锁屏/后台可继续播放" else "国产 ROM 省电策略可能冻结网络与 CPU 导致断流，建议加入白名单", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, lineHeight = 17.sp)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                if (!batteryExempt) {
+                    GradientButton("允许后台运行", Modifier.fillMaxWidth()) {
+                        if (com.wxmusic.app.data.BatteryHelper.openRequest(ctx)) app.showToast("请在系统弹窗中选「允许」/「不优化」") else app.showToast("未找到系统设置页，请手动添加到电池优化白名单", true)
+                        batteryExempt = com.wxmusic.app.data.BatteryHelper.isExempt(ctx)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GhostButton("电池优化列表", Modifier.weight(1f), color = Palette.TextPrimary, borderColor = Palette.LineStrong) { com.wxmusic.app.data.BatteryHelper.start(ctx, com.wxmusic.app.data.BatteryHelper.listIntent()) }
+                    GhostButton("应用信息", Modifier.weight(1f), color = Palette.TextPrimary, borderColor = Palette.LineStrong) { com.wxmusic.app.data.BatteryHelper.start(ctx, com.wxmusic.app.data.BatteryHelper.appDetailsIntent(ctx)) }
+                }
+                // 厂商后台管理 / 自启动指引（按 Build.MANUFACTURER 显示，简短 2 行；ColorOS 为重点）
+                val guide = remember { com.wxmusic.app.core.BgPolicy.vendorGuide(com.wxmusic.app.data.BatteryHelper.vendor()) }
+                Spacer(Modifier.height(12.dp))
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Accent.copy(alpha = 0.08f)).border(1.dp, Palette.Accent.copy(alpha = 0.28f), RoundedCornerShape(14.dp)).padding(12.dp)) {
+                    Text("${guide.first} · 自启动 / 后台管理", color = Palette.Accent2, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                    Spacer(Modifier.height(4.dp))
+                    Text(guide.second, color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, lineHeight = 18.sp)
+                }
+                Spacer(Modifier.height(12.dp))
+                Text("自律省电：仅播放/缓冲时持有网络唤醒锁与进度轮询；暂停/停止后立即释放并停止轮询，后台不常驻联网。锁屏被冻结后恢复时自动静默重试（1s→2s→4s，最多 3 次，不重复花积分）。", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp))
+            }
+        }
+
         // ============ 播放与歌词 ============
         item(key = "play") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "07", title = "播放 · 歌词", subtitle = null) {
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "08", title = "播放 · 歌词", subtitle = null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Lyrics, null, tint = Palette.Accent2, modifier = Modifier.size(19.dp))
                     Spacer(Modifier.width(10.dp))
@@ -469,7 +514,7 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
 
         // ============ 缓存管理 ============
         item(key = "cache") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "08", title = "缓存", subtitle = null) {
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "09", title = "缓存", subtitle = null) {
                 CacheRow("播放缓存", Text.fmtSize(mediaCacheBytes).ifBlank { "0 KB" }, Palette.Accent2) { confirmClear = "media" }
                 CacheRow("封面缓存", Text.fmtSize(coverCacheBytes).ifBlank { "0 KB" }, Palette.Gold) { confirmClear = "cover" }
                 CacheRow("歌词缓存", Text.fmtSize(lyricCacheBytes).ifBlank { "0 KB" }, Palette.Good) { confirmClear = "lyric" }
@@ -484,7 +529,7 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
 
         // ============ 关于（极简） ============
         item(key = "about") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "09", title = "关于", subtitle = null) {
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "10", title = "关于", subtitle = null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(48.dp).clip(RoundedCornerShape(15.dp)).background(Palette.BrandGradient), contentAlignment = Alignment.Center) {
                         Icon(Icons.Rounded.MusicNote, null, tint = Palette.Ink, modifier = Modifier.size(26.dp))

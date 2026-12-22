@@ -181,7 +181,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        (application as WxApp).playback.foregroundResumed = true
+        val app = application as WxApp
+        app.playback.foregroundResumed = true
+        // v1.7.0：锁屏解冻后回到前台，若播放器被冻结回 IDLE 且用户本想播放，静默恢复 prepare
+        runCatching { app.playback.onAppForeground() }
     }
 
     override fun onPause() {
@@ -232,6 +235,8 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
 
     // 首次使用：积分消耗说明（每次安装一次）
     var showPointsIntro by remember { mutableStateOf(!settings.pointsTipShown) }
+    // v1.7.0：首次启动的「允许后台运行」引导（锁屏持续播放不被系统冻结；可去设置/取消并记住不再提示）
+    var showBatteryIntro by remember { mutableStateOf(!settings.batteryTipShown) }
     // 首次在线搜索前：积分提示（每次安装一次）
     val prefs = remember { ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE) }
     var tipQuery by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -370,6 +375,17 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
                 confirmText = "我知道了", danger = false, dontShowAgain = true,
                 onConfirm = { app.settings.markPointsTipShown(); showPointsIntro = false },
                 onDismiss = { app.settings.markPointsTipShown(); showPointsIntro = false }
+            )
+        }
+
+        // ---------- 首次启动：允许后台运行引导（积分说明之后展示，不叠加） ----------
+        if (showBatteryIntro && !showPointsIntro) {
+            ConfirmDialog(
+                title = "允许后台运行",
+                message = "锁屏后持续播放需要允许后台运行，否则系统可能冻结播放导致断流。点「去设置」把聚合音乐加入电池优化白名单（忽略电池优化）；也可随时在「设置 → 后台播放」修改。",
+                confirmText = "去设置", danger = false, dontShowAgain = true,
+                onConfirm = { app.settings.markBatteryTipShown(); showBatteryIntro = false; com.wxmusic.app.data.BatteryHelper.openRequest(ctx) },
+                onDismiss = { app.settings.markBatteryTipShown(); showBatteryIntro = false }
             )
         }
 

@@ -65,6 +65,12 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
+    /** 进程被系统回收/冻结后尽量由系统重建服务（断点续播快照已持久化，重建后由 PlaybackController 恢复） */
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        return START_STICKY
+    }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
         // 仅在“没有在播放”时让系统停止服务；正在播放时保持后台播放（通知栏/锁屏控制继续可用）
         val p = session?.player

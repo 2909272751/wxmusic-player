@@ -35,6 +35,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -179,6 +180,8 @@ class PlaybackController(private val app: WxApp) {
     }
 
     private var tickerJob: Job? = null
+    /** 播放状态变化信号（v1.7.0 自律省电：暂停/空闲时 ticker 直接挂起不轮询，等信号唤醒） */
+    private val tickerSignal = MutableStateFlow(0)
 
     /** 前台 Activity 是否 RESUMED（MainActivity LifecycleResumeEffect 维护） */
     @Volatile var foregroundResumed: Boolean = false
@@ -202,10 +205,13 @@ class PlaybackController(private val app: WxApp) {
                     }
                     // 断点续播：播放中每 5 秒持久化一次位置（节流，IO 线程写）
                     persistIfDue(important = false)
+                    // 进度轮询节拍（v1.4.0）：全屏播放页可见且播放中 100ms；仅迷你条/列表 250ms；
+                    // 缓冲 400ms；App 退后台 500ms（仅保证节流持久化）
+                    delay(com.wxmusic.app.core.UiCadence.tickDelayMs(playing, p.playbackState == Player.STATE_BUFFERING, foregroundResumed, nowPlayingExpanded))
+                } else {
+                    // v1.7.0 自律省电：暂停/结束/空闲时**不再轮询**（旧版暂停仍每 1000ms 空转），挂起等待状态变化信号
+                    tickerSignal.first { p.isPlaying || p.playbackState == Player.STATE_BUFFERING }
                 }
-                // 进度轮询节拍（v1.4.0）：全屏播放页可见且播放中 100ms；仅迷你条/列表 250ms；
-                // 缓冲 400ms；暂停 1000ms；App 退后台 500/1500ms（仅保证节流持久化）
-                delay(com.wxmusic.app.core.UiCadence.tickDelayMs(playing, p.playbackState == Player.STATE_BUFFERING, foregroundResumed, nowPlayingExpanded))
             }
         }
     }
@@ -240,10 +246,14 @@ class PlaybackController(private val app: WxApp) {
                 // 听歌历史：记录一次播放（去重置顶）
                 val cur = _current.value
                 if (cur != null) { playedFromMs = _positionMs.value; app.history.onPlay(cur) }
+                // v1.7.0：未加入电池优化白名单时，首次播放发一条低优先级提示通知（仅一次，可关闭）
+                app.maybeNotifyBackgroundTip()
             } else {
-                // 暂停：立即保存当前进度
+                // 暂停：立即保存当前进度；把当前位置落一次（ticker 已停，避免进度显示滞后）
+                runCatching { player.currentPosition }.getOrNull()?.takeIf { it >= 0 }?.let { _positionMs.value = it }
                 persistIfDue(important = true)
             }
+            tickerSignal.value += 1
             onPlayerChanged?.invoke()
         }
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -256,6 +266,7 @@ class PlaybackController(private val app: WxApp) {
                 _error.value = null
                 onPlayerChanged?.invoke()
             }
+            tickerSignal.value += 1
         }
         override fun onPlayerError(error: PlaybackException) {
             handlePlaybackError(error)
@@ -671,6 +682,20 @@ class PlaybackController(private val app: WxApp) {
         }
     }
 
+    /**
+     * v1.7.0：解锁/回到前台时调用——若用户本来在播放（playWhenReady）但被系统冻结导致播放器回到 IDLE，静默重新 prepare 恢复
+     * （不重新解析地址、不花积分；地址真失效时会走 onPlayerError 的重新解析/退避重试）。
+     */
+    fun onAppForeground() {
+        runCatching {
+            val p = player
+            if (p.playbackState == Player.STATE_IDLE && p.playWhenReady && p.mediaItemCount > 0 && _error.value == null && !isPendingRestore()) {
+                Log.i(TAG, "onAppForeground: resume prepare after IDLE (playWhenReady=true)")
+                p.prepare()
+            }
+        }
+    }
+
     fun togglePlayPause() {
         if (_current.value == null) return
         if (isPendingRestore()) { resumeFromRestore(); return }
@@ -756,6 +781,9 @@ class PlaybackController(private val app: WxApp) {
     private var lyricJob: Job? = null
     private var retryCount = 0
     private var triedFallback = false
+    /** v1.7.0：网络冻结/断开类错误的静默退避重试计数（1s→2s→4s，最多 3 次，不重新解析不花积分） */
+    private var netRetry = 0
+    private var netRetryJob: Job? = null
     /** 当前曲目的“实际播放地址”，用于强制刷新时与旧地址比较 */
     private var currentUrl: String = ""
     /** 本次加载完成后要跳到的起始位置（断点续播；0 = 从头） */
@@ -816,6 +844,8 @@ class PlaybackController(private val app: WxApp) {
         val token = ++loadToken
         loadJob?.cancel()
         lyricJob?.cancel()
+        netRetryJob?.cancel()
+        netRetry = 0
         retryCount = 0
         triedFallback = false
         resumeAtMs = startAtMs.coerceAtLeast(0L)
@@ -964,6 +994,27 @@ class PlaybackController(private val app: WxApp) {
             app.showToast("播放失败：${_error.value}", isError = true)
             return
         }
+        // v1.7.0：锁屏/后台被系统冻结后网络断开/超时 → 静默退避重试（1s→2s→4s，最多 3 次，直接重试原地址不花积分）
+        val wasPlayWhenReady = runCatching { player.playWhenReady }.getOrDefault(false)
+        if (com.wxmusic.app.core.BgPolicy.isNetworkishError(codeName, httpCode) && wasPlayWhenReady && netRetry < com.wxmusic.app.core.BgPolicy.MAX_NET_RETRIES) {
+            netRetry++
+            val waitMs = com.wxmusic.app.core.BgPolicy.retryDelayMs(netRetry)
+            val token = loadToken
+            Log.i(TAG, "network error ($codeName) for ${song.key}, silent retry #$netRetry in ${waitMs}ms")
+            netRetryJob?.cancel()
+            netRetryJob = scope.launch {
+                delay(waitMs)
+                if (token != loadToken) return@launch
+                val p = player
+                if (p.playbackState == Player.STATE_IDLE) {
+                    val pos = _positionMs.value
+                    runCatching { p.seekTo(pos) }
+                    p.prepare()
+                    p.playWhenReady = true
+                }
+            }
+            return
+        }
         // 第一次失败：视为地址过期 / 403 / 网络抖动 → 强制重新解析一次并重试
         if (retryCount == 0) {
             retryCount = 1
@@ -1034,6 +1085,7 @@ class PlaybackController(private val app: WxApp) {
         loadJob?.cancel()
         lyricJob?.cancel()
         tickerJob?.cancel()
+        netRetryJob?.cancel()
         try { player.release() } catch (_: Exception) {}
     }
 }

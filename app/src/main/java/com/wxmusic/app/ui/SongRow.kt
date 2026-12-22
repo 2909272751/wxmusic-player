@@ -387,12 +387,21 @@ private fun SongQualityDetail(app: WxApp, song: Song, fromRecords: Boolean, modi
 /** 播放中的跳动音柱 */
 @Composable
 fun PlayingBars(color: Color = Palette.Accent2, playing: Boolean = true, modifier: Modifier = Modifier) {
+    // v1.7.0 省电：暂停时不启动无限动画（此前 playing=false 仍以 0.45↔0.55 无限摆动、每帧重组）
+    if (!playing) {
+        Row(modifier = modifier.height(18.dp), horizontalArrangement = Arrangement.spacedBy(2.5.dp), verticalAlignment = Alignment.CenterVertically) {
+            for (h in listOf(0.45f, 0.6f, 0.5f, 0.55f)) {
+                Box(Modifier.width(3.dp).height(18.dp * h).clip(CircleShape).background(color.copy(alpha = 0.6f)))
+            }
+        }
+        return
+    }
     val t = rememberInfiniteTransition(label = "bars")
     Row(modifier = modifier.height(18.dp), horizontalArrangement = Arrangement.spacedBy(2.5.dp), verticalAlignment = Alignment.CenterVertically) {
-        val h0 by t.animateFloat(if (playing) 0.35f else 0.45f, if (playing) 1f else 0.55f, infiniteRepeatable(tween(520, easing = LinearEasing), RepeatMode.Reverse), label = "b0")
-        val h1 by t.animateFloat(if (playing) 1f else 0.5f, if (playing) 0.3f else 0.45f, infiniteRepeatable(tween(430, easing = LinearEasing), RepeatMode.Reverse), label = "b1")
-        val h2 by t.animateFloat(if (playing) 0.5f else 0.5f, if (playing) 0.95f else 0.6f, infiniteRepeatable(tween(610, easing = LinearEasing), RepeatMode.Reverse), label = "b2")
-        val h3 by t.animateFloat(if (playing) 0.85f else 0.5f, if (playing) 0.4f else 0.5f, infiniteRepeatable(tween(480, easing = LinearEasing), RepeatMode.Reverse), label = "b3")
+        val h0 by t.animateFloat(0.35f, 1f, infiniteRepeatable(tween(520, easing = LinearEasing), RepeatMode.Reverse), label = "b0")
+        val h1 by t.animateFloat(1f, 0.3f, infiniteRepeatable(tween(430, easing = LinearEasing), RepeatMode.Reverse), label = "b1")
+        val h2 by t.animateFloat(0.5f, 0.95f, infiniteRepeatable(tween(610, easing = LinearEasing), RepeatMode.Reverse), label = "b2")
+        val h3 by t.animateFloat(0.85f, 0.4f, infiniteRepeatable(tween(480, easing = LinearEasing), RepeatMode.Reverse), label = "b3")
         for (h in listOf(h0, h1, h2, h3)) {
             Box(Modifier.width(3.dp).height(18.dp * h).clip(CircleShape).background(color))
         }

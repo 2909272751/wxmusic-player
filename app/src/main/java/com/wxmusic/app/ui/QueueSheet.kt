@@ -99,8 +99,8 @@ fun QueueSheet(app: WxApp, visible: Boolean, onDismiss: () -> Unit) {
     LaunchedEffect(visible, index, queue.size) {
         if (visible && index in queue.indices) runCatching { listState.animateScrollToItem((index - 2).coerceAtLeast(0).coerceAtMost(queue.size - 1)) }
     }
-    if (!visible && progress.value <= 0.001f) return
-
+    // v1.7.0：不用早退 return —— 用 if 包裹全部 UI（组合槽位稳定；state/effect 已在上面无条件调用）
+    if (visible || progress.value > 0.001f) {
     val p = progress.value.coerceIn(0f, 1f)
     val autoCount = queue.count { it.queueTag == "auto" }
     Box(Modifier.fillMaxSize()) {
@@ -201,6 +201,7 @@ fun QueueSheet(app: WxApp, visible: Boolean, onDismiss: () -> Unit) {
                 }
             }
         }
+    }
     }
 }
 
