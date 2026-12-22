@@ -139,11 +139,15 @@ class KuwoClient(
 /**
  * 带内存缓存 + 失败熔断的酷我加密链接仓库：
  * - 成功结果缓存 200 秒（同一首歌同一档位复用 url + ekey）
- * - 地区限制（407，如海外/VPN 出口）熔断 30 分钟；无密钥/接口不可达熔断 10 分钟 → 期间直接走明文 FLAC，不再每首歌多一次失败请求
+ * - 地区限制（407，如海外/VPN 出口）熔断 30 分钟；接口异常/不可达熔断 10 分钟 → 期间直接走明文 FLAC，不再每首歌多一次失败请求
+ * - v1.5.0：NO_EKEY（该曲没有这个档位 / 未提供链接）只按「单曲+档位」负缓存 10 分钟，**不触发全局熔断**——
+ *   榜单/推荐里未声明音质的酷我歌会先试母带，个别歌没有母带不该连累其他有母带的歌 10 分钟都用不了母带
  */
 class KuwoLinkCache(private val client: KuwoClient) {
     private data class Entry(val link: KuwoEncryptedLink, val expiry: Long)
+    private data class NegEntry(val reason: String, val expiry: Long)
     private val map = object : LinkedHashMap<String, Entry>(16, 0.75f, true) {}
+    private val neg = object : LinkedHashMap<String, NegEntry>(32, 0.75f, true) {}
     @Volatile private var failUntil: Long = 0L
     @Volatile private var failReason: String = ""
     @Volatile private var failKind: KuwoFail? = null
@@ -165,6 +169,7 @@ class KuwoLinkCache(private val client: KuwoClient) {
         val key = "$rid|${quality.lowercase()}"
         synchronized(lock) {
             map[key]?.let { if (it.expiry > System.currentTimeMillis()) return KuwoLinkResult(link = it.link) else map.remove(key) }
+            neg[key]?.let { if (it.expiry > System.currentTimeMillis()) return KuwoLinkResult(fail = KuwoFail.NO_EKEY, reason = it.reason) else neg.remove(key) }
             restrictedReason()?.let { return KuwoLinkResult(fail = restrictionKind() ?: KuwoFail.ERROR, reason = it) }
         }
         val res = client.requestEncrypted(rid, quality)
@@ -173,6 +178,10 @@ class KuwoLinkCache(private val client: KuwoClient) {
             if (link != null) {
                 map[key] = Entry(link, System.currentTimeMillis() + 200_000L)
                 while (map.size > 40) { val it = map.entries.iterator(); if (it.hasNext()) { it.next(); it.remove() } else break }
+            } else if (res.fail == KuwoFail.NO_EKEY) {
+                // 单曲级结果：只缓存该曲该档位，不触发全局熔断
+                neg[key] = NegEntry(res.reason, System.currentTimeMillis() + KuwoClient.FAIL_HOLD_MS)
+                while (neg.size > 80) { val it = neg.entries.iterator(); if (it.hasNext()) { it.next(); it.remove() } else break }
             } else {
                 failReason = res.reason
                 failKind = res.fail
@@ -182,5 +191,5 @@ class KuwoLinkCache(private val client: KuwoClient) {
         return res
     }
 
-    fun clear() = synchronized(lock) { map.clear(); resetRestriction() }
+    fun clear() = synchronized(lock) { map.clear(); neg.clear(); resetRestriction() }
 }

@@ -212,6 +212,7 @@ fun MiniPlayerBar(app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifie
     val position by app.playback.positionMs.collectAsStateWithLifecycle()
     val duration by app.playback.durationMs.collectAsStateWithLifecycle()
     val restored by app.playback.restored.collectAsStateWithLifecycle()
+    val playMode by app.playback.playMode.collectAsStateWithLifecycle()
     val song = current
     val tint = rememberAlbumColor(song)
 
@@ -257,6 +258,18 @@ fun MiniPlayerBar(app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifie
                             },
                             color = if (restored && !isPlaying) Palette.Accent2 else Color(0xB8FFFFFF), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
+                    }
+                    // 播放模式（v1.5.0：自底部 Tab 栏移到迷你播放条，顺序 → 单曲 → 随机 循环切换）
+                    AnimatedContent(targetState = playMode, transitionSpec = { (scaleIn(tween(150)) + fadeIn(tween(150))) togetherWith (scaleOut(tween(110)) + fadeOut(tween(110))) }, label = "miniMode") { m ->
+                        RoundIconButton(size = 36.dp, background = Color(0x14FFFFFF), onClick = {
+                            val nm = app.playback.cyclePlayMode()
+                            app.showToast(nm.label)
+                        }) {
+                            Icon(
+                                when (m) { PlayMode.ORDER -> Icons.Rounded.Repeat; PlayMode.REPEAT_ONE -> Icons.Rounded.RepeatOne; PlayMode.SHUFFLE -> Icons.Rounded.Shuffle },
+                                "播放模式：${m.label}", tint = if (m == PlayMode.ORDER) Color(0xD9FFFFFF) else Palette.Accent2, modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                     if (resolving || buffering) {
                         Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { LoadingRing(size = 26.dp, stroke = 2.5.dp, color = Palette.Accent2) }

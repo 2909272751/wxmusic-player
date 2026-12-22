@@ -195,13 +195,17 @@ object ApiCodec {
                     if (it.key == "flac") it.copy(size = flacSize, bitrate = it.bitrate.takeIf { b -> b > 0 } ?: flacBr) else it
                 }.toMutableList()
                 if (mapped.none { it.key == "flac" } && flacSize > 0) mapped.add(QualityInfo("flac", flacSize, flacBr, flacLevel))
-                Quality.sorted(mapped.map { it.key }).map { k -> mapped.first { it.key == k } }
+                // 网易云/JOOX 列表未声明 qualities 时：按该源已知能力兜底三档（与旧行为一致）
+                if (mapped.isEmpty()) listOf(QualityInfo("flac"), QualityInfo("320k"), QualityInfo("128k"))
+                else Quality.sorted(mapped.map { it.key }).map { k -> mapped.first { it.key == k } }
             }
             Src.MIGU -> list.filter { it.key == "flac" || it.key == "320k" || it.key == "128k" || it.key == "192k" }
                 .ifEmpty { listOf(QualityInfo("flac"), QualityInfo("320k"), QualityInfo("128k")) }
             Src.KUGOU -> list.filter { it.key != "master" && it.key != "atmos" && it.key != "atmos_plus" && it.key != "dolby" && it.key != "ogg640" }
                 .ifEmpty { listOf(QualityInfo("flac"), QualityInfo("320k"), QualityInfo("128k")) }
             Src.BILI -> listOf(QualityInfo("320k"), QualityInfo("128k"))
+            // 酷我及其他来源：空 qualities 表示「未声明/未知」（如 topListDetail 的 musicList 每首 qualities=[]），保留空列表，
+            // 让 QualityChooser / QualityPlan 按「未声明 → 可用档位未知，允许母带/全景声等高档位，解析失败自动降级」处理（v1.5.0 修复）
             else -> list
         }
     }
@@ -220,7 +224,11 @@ object ApiCodec {
         else -> ""
     }
 
-    /** qualities 归一：对象 / 数组 / 缺失 → List<QualityInfo>（缺失或为空时默认 flac/320k/128k） */
+    /**
+     * qualities 归一：对象 / 数组 / 缺失 / 空数组 → List<QualityInfo>。
+     * v1.5.0：缺失或为空时返回**空列表**（表示「未声明/未知」），不再默认三档——
+     * 默认三档由 normalizeDisplayQualities / QualityPlan 按来源兜底（migu/kugou/wangyi 兜底三档；kuwo 保留空 → 允许母带/全景声，解析时按旧接口取 ekey 失败则降级 FLAC）。
+     */
     fun parseQualities(el: JsonElement?): List<QualityInfo> {
         val out = ArrayList<QualityInfo>()
         when (el) {
@@ -243,9 +251,7 @@ object ApiCodec {
             }
             else -> {}
         }
-        if (out.isEmpty()) {
-            return listOf(QualityInfo("flac"), QualityInfo("320k"), QualityInfo("128k"))
-        }
+        if (out.isEmpty()) return emptyList()
         return Quality.sorted(out.map { it.key }).map { k -> out.first { it.key == k } }
     }
 

@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wxmusic.app.WxApp
 import com.wxmusic.app.core.Quality
+import com.wxmusic.app.core.QualityInfo
 import com.wxmusic.app.core.QualityPlan
 import com.wxmusic.app.core.Song
 import com.wxmusic.app.core.Src
@@ -158,7 +159,13 @@ fun SongRow(
                                 song.qualityInfo.filter { it.key in dispKeys }
                             }
                             if (displayInfos.isNotEmpty()) QualityTags(infos = displayInfos, max = if (expandQualities) 10 else 3)
-                            else Tag("选音质", Palette.Accent2)
+                            else if (song.source == Src.KUWO) {
+                                // 酷我榜单/推荐条目未声明 qualities（v1.5.0）：不写死「只有 FLAC/320K/128K」，按酷我能力显示可选高档位（母带/全景声 QMC 实时解密，失败自动降级）
+                                val restricted = remember(song.key) { app.repo.kuwoRestriction() }
+                                val caps = if (restricted == null) listOf(QualityInfo("master"), QualityInfo("flac"), QualityInfo("320k"), QualityInfo("128k"))
+                                           else listOf(QualityInfo("flac"), QualityInfo("320k"), QualityInfo("128k"))
+                                QualityTags(infos = caps, max = if (expandQualities) 10 else 3)
+                            } else Tag("选音质", Palette.Accent2)
                             val defQ = app.settings.state.value.defaultQuality
                             val shown = songPref ?: defQ
                             Box(Modifier.clip(RoundedCornerShape(6.dp)).background(Palette.Accent.copy(alpha = if (songPref != null) 0.22f else 0.10f)).border(1.dp, Palette.Accent.copy(alpha = if (songPref != null) 0.7f else 0.32f), RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 1.5.dp)) {

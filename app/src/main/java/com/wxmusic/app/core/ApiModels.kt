@@ -68,6 +68,9 @@ object QualityPlan {
                 list.sortedBy { rank.indexOf(it).let { r -> if (r < 0) 99 else r } }
             }
         }
+        // 酷我未声明可用音质（空列表：搜索/榜单未带 qualities）：按酷我能力上限返回完整链（母带/全景声 QMC + FLAC/320K/128K），
+        // 解析时先试母带（旧接口取 ekey，免费），拿不到 ekey / 无该档位资源则自动降级 FLAC（v1.5.0）
+        if (source == Src.KUWO && norm.isEmpty()) return listOf(Quality.MASTER, "atmos_plus", Quality.ATMOS, Quality.FLAC, Quality.K320, Quality.K128)
         return when (source) {
             Src.MIGU -> order(listOf(Quality.FLAC, Quality.K320, Quality.K128, "192k", "96k"), norm).ifEmpty { dflt }
             Src.WANGYI -> {
@@ -99,7 +102,8 @@ object QualityPlan {
      */
     fun plan(preferred: String, available: List<String>, source: String = ""): List<String> {
         val order = Quality.wxOrder(preferred)
-        if (available.isEmpty()) return order
+        if (available.isEmpty() && source.isBlank()) return order
+        // 未声明可用音质（available 为空）但来源已知：按该来源的能力兜底链过滤（酷我 → master/flac/320k/128k；B站 → 320k/128k；其他 → flac/320k/128k）
         val availList = if (source.isBlank()) available.map { it.lowercase() } else effectiveAvailable(source, available)
         val avail = availList.toSet()
         val filtered = order.filter { q ->

@@ -14,16 +14,16 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,13 +40,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -61,17 +58,25 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
-import com.wxmusic.app.core.PlayMode
 import com.wxmusic.app.core.RecordMatch
 import com.wxmusic.app.core.Sources
 import com.wxmusic.app.player.PlaybackService
@@ -92,6 +97,7 @@ import com.wxmusic.app.ui.ToastData
 import com.wxmusic.app.ui.ToastHost
 import com.wxmusic.app.ui.WxTheme
 import com.wxmusic.app.ui.pressScale
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     companion object {
@@ -203,8 +209,15 @@ class MainActivity : ComponentActivity() {
 private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.MutableState<Boolean>) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val ctrl = remember { SearchController(app, scope) }
-    var tab by remember { mutableIntStateOf(0) }   // 0 首页(搜索) / 1 发现 / 2 曲库 / 3 设置
+    // 主界面 4 页：0 首页(搜索) / 1 发现 / 2 曲库 / 3 设置 —— HorizontalPager 支持左右滑动切换（v1.5.0）；
+    // rememberPagerState 内部使用 rememberSaveable，旋转/进程重建后保留当前页。
+    val pagerState = rememberPagerState(pageCount = { 4 })
+    val tab = pagerState.currentPage
+    val goTab: (Int) -> Unit = { i -> if (i in 0..3 && i != pagerState.currentPage) { scope.launch { pagerState.animateScrollToPage(i) } } }
+    // Tab 指示器：currentPage + 偏移小数 → 0..3 的连续位置，高亮/下划线随拖动平滑过渡
+    val pagePos = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 3f)
     val dnav = app.discoverNav
     val pickerSongs by app.playlistPicker.collectAsStateWithLifecycle()
     var queueOpen by remember { mutableStateOf(false) }
@@ -213,8 +226,9 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
     val toastState by app.toast.collectAsStateWithLifecycle()
     val settings by app.settings.state.collectAsStateWithLifecycle()
     val current by app.playback.current.collectAsStateWithLifecycle()
-    val playMode by app.playback.playMode.collectAsStateWithLifecycle()
     val activeCount = app.downloads.tasks.collectAsStateWithLifecycle().value.count { it.active || it.paused }
+    // 有覆盖层/弹层打开时禁用 pager 横滑，避免与全屏播放页下拉/队列/详情/弹层手势冲突
+    val overlayOpen = dnav.detail != null || pickerSongs.isNotEmpty() || openNowPlaying.value || queueOpen || qqLoginOpen
 
     // 首次使用：积分消耗说明（每次安装一次）
     var showPointsIntro by remember { mutableStateOf(!settings.pointsTipShown) }
@@ -242,7 +256,7 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
             dnav.detail != null -> dnav.close()
             queueOpen -> queueOpen = false
             openNowPlaying.value -> openNowPlaying.value = false
-            tab != 0 -> tab = 0
+            tab != 0 -> goTab(0)
         }
     }
 
@@ -270,18 +284,36 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
     Box(Modifier.fillMaxSize().background(Palette.BgDeep)) {
         AmbientBackground()
         val bottomPad = 134.dp
+        // 滑动到页边界（首页继续右滑 / 设置页继续左滑）时给一次轻微触觉反馈（400ms 节流，避免连续震动）
+        val edgeHaptic = remember(pagerState) {
+            var lastAt = 0L
+            object : NestedScrollConnection {
+                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                    if (source == NestedScrollSource.UserInput && kotlin.math.abs(available.x) > 2f && kotlin.math.abs(consumed.x) < 0.5f) {
+                        val now = android.os.SystemClock.uptimeMillis()
+                        if (now - lastAt > 400L) {
+                            lastAt = now
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    }
+                    return Offset.Zero
+                }
+            }
+        }
         Box(Modifier.fillMaxSize().padding(bottom = bottomPad)) {
-            AnimatedContent(targetState = tab, transitionSpec = {
-                val dir = if (targetState > initialState) 1 else -1
-                (slideInHorizontally(tween(280)) { it / 7 * dir } + fadeIn(tween(220))) togetherWith (slideOutHorizontally(tween(200)) { -it / 9 * dir } + fadeOut(tween(160)))
-            }, label = "tabs") { t ->
-                when (t) {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize().nestedScroll(edgeHaptic),
+                userScrollEnabled = !overlayOpen,
+                beyondViewportPageCount = 0   // 只组合当前页（+滑动中的相邻页），进入发现页才加载其首屏，不提前耗积分
+            ) { page ->
+                when (page) {
                     0 -> SearchPage(
-                        app = app, ctrl = ctrl, onNavigateSettings = { tab = 3 }, onNavigateLibrary = { tab = 2 },
+                        app = app, ctrl = ctrl, onNavigateSettings = { goTab(3) }, onNavigateLibrary = { goTab(2) },
                         bottomContentPadding = PaddingValues(0.dp), onRequestQqLogin = { qqLoginOpen = true }
                     )
                     1 -> DiscoverPage(app = app, nav = dnav, bottomContentPadding = PaddingValues(0.dp))
-                    2 -> LibraryPage(app = app, bottomContentPadding = PaddingValues(0.dp), onGoSearch = { tab = 0 })
+                    2 -> LibraryPage(app = app, bottomContentPadding = PaddingValues(0.dp), onGoSearch = { goTab(0) })
                     else -> SettingsPage(app = app, bottomContentPadding = PaddingValues(0.dp))
                 }
             }
@@ -292,10 +324,8 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
             MiniPlayerBar(app = app, onExpand = { if (current != null) openNowPlaying.value = true })
             Spacer(Modifier.height(8.dp))
             BottomNav(
-                tab = tab, activeDownloads = activeCount,
-                onTab = { tab = it },
-                onPlayMode = { val m = app.playback.cyclePlayMode(); app.showToast(m.label) },
-                playMode = playMode
+                pagePos = pagePos, activeDownloads = activeCount,
+                onTab = { i -> if (i != pagerState.currentPage || pagerState.isScrollInProgress) goTab(i) }
             )
             Spacer(Modifier.height(6.dp))
         }
@@ -367,56 +397,49 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
 }
 
 @Composable
-private fun BottomNav(tab: Int, activeDownloads: Int, onTab: (Int) -> Unit, onPlayMode: () -> Unit, playMode: PlayMode) {
+private fun BottomNav(pagePos: Float, activeDownloads: Int, onTab: (Int) -> Unit) {
+    // 底部只保留 4 个等宽 Tab（首页/发现/曲库/设置）；播放模式按钮已移到迷你播放条（v1.5.0）
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(62.dp).clip(RoundedCornerShape(24.dp))
             .background(Color(0xF213131B)).border(1.dp, Palette.LineStrong, RoundedCornerShape(24.dp)).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        NavItem("首页", Icons.Rounded.Search, tab == 0, Palette.Accent, Modifier.weight(1f)) { onTab(0) }
-        NavItem("发现", Icons.Rounded.Explore, tab == 1, Palette.Accent, Modifier.weight(1f)) { onTab(1) }
-        NavItem("曲库", Icons.Rounded.LibraryMusic, tab == 2, Palette.Accent, Modifier.weight(1f), badge = if (activeDownloads > 0) "$activeDownloads" else null) { onTab(2) }
-        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            Row(
-                modifier = Modifier.pressScale(0.9f, true, onPlayMode).clip(CircleShape).background(Palette.BrandGradient).padding(horizontal = 13.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    when (playMode) {
-                        PlayMode.ORDER -> Icons.Rounded.Bolt
-                        PlayMode.REPEAT_ONE -> Icons.Rounded.RepeatOne
-                        PlayMode.SHUFFLE -> Icons.Rounded.Shuffle
-                    }, playMode.label, tint = Palette.Ink, modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(when (playMode) { PlayMode.ORDER -> "顺序"; PlayMode.REPEAT_ONE -> "单曲"; PlayMode.SHUFFLE -> "随机" }, color = Palette.Ink, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold))
-            }
-        }
-        NavItem("设置", Icons.Rounded.Settings, tab == 3, Palette.Accent, Modifier.weight(1f)) { onTab(3) }
+        val active: (Int) -> Float = { i -> (1f - kotlin.math.abs(pagePos - i)).coerceIn(0f, 1f) }
+        NavItem("首页", Icons.Rounded.Search, active(0), Palette.Accent, Modifier.weight(1f)) { onTab(0) }
+        NavItem("发现", Icons.Rounded.Explore, active(1), Palette.Accent, Modifier.weight(1f)) { onTab(1) }
+        NavItem("曲库", Icons.Rounded.LibraryMusic, active(2), Palette.Accent, Modifier.weight(1f), badge = if (activeDownloads > 0) "$activeDownloads" else null) { onTab(2) }
+        NavItem("设置", Icons.Rounded.Settings, active(3), Palette.Accent, Modifier.weight(1f)) { onTab(3) }
     }
 }
 
 @Composable
-private fun NavItem(label: String, icon: ImageVector, selected: Boolean, color: Color, modifier: Modifier = Modifier, badge: String? = null, onClick: () -> Unit) {
+private fun NavItem(label: String, icon: ImageVector, active: Float, color: Color, modifier: Modifier = Modifier, badge: String? = null, onClick: () -> Unit) {
+    // active ∈ [0,1]：随 pager 拖动连续变化 —— 图标颜色从暖灰过渡到琥珀、下划线宽度 4→16dp、文字淡入
+    val tint = lerp(Palette.TextSecondary, color, active)
+    val selected = active > 0.5f
     Column(
         modifier = modifier.pressScale(0.92f, true, onClick).padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(contentAlignment = Alignment.TopEnd) {
-                Icon(icon, label, tint = if (selected) Palette.Accent else Palette.TextSecondary, modifier = Modifier.size(21.dp))
+                Icon(icon, label, tint = tint, modifier = Modifier.size(21.dp))
                 if (badge != null) {
                     Box(Modifier.clip(CircleShape).background(Palette.Bad).padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
                         Text(badge, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
-            if (selected) {
+            if (active > 0.2f) {
                 Spacer(Modifier.width(5.dp))
-                Text(label, color = Palette.TextPrimary, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp))
+                Text(
+                    label, color = if (selected) Palette.TextPrimary else Palette.TextSecondary,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
+                    modifier = Modifier.alpha(((active - 0.2f) / 0.6f).coerceIn(0f, 1f))
+                )
             }
         }
         Spacer(Modifier.height(4.dp))
-        Box(Modifier.size(width = if (selected) 16.dp else 4.dp, height = 3.dp).clip(CircleShape).background(if (selected) Palette.Accent else Color.Transparent))
+        Box(Modifier.size(width = (4f + 12f * active).dp, height = 3.dp).clip(CircleShape).background(Palette.Accent.copy(alpha = active)))
     }
 }
