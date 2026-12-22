@@ -24,7 +24,13 @@ data class AppSettings(
     /** QQ 账号音源：首次切到该来源时是否已提示过登录方式 */
     val qqTipShown: Boolean = false,
     /** 后台播放保活：首次启动的「允许后台运行」引导是否已提示（不再提示） */
-    val batteryTipShown: Boolean = false
+    val batteryTipShown: Boolean = false,
+    /** v2.0.0：首页来源顺序（自定义排序，含隐藏来源） */
+    val sourceOrder: List<String> = Sources.DEFAULT_HOME_KEYS + (Sources.ALL.map { it.key } - Sources.DEFAULT_HOME_KEYS.toSet()),
+    /** v2.0.0：首页显示的来源（默认 自动/酷我/网易云/咪咕/QQ账号；其余默认关闭，用户可在音源管理打开） */
+    val enabledSources: List<String> = Sources.DEFAULT_HOME_KEYS,
+    /** v2.0.0：性能模式（关闭实时模糊 Haze，回退静态玻璃）；默认关闭（自动检测低端机见 WxApp） */
+    val perfMode: Boolean = false
 )
 
 class SettingsStore(app: Context) {
@@ -52,7 +58,10 @@ class SettingsStore(app: Context) {
         starterPicks = (prefs.getString("starterPicks", "") ?: "").split("\n").filter { it.isNotBlank() },
         pointsTipShown = prefs.getBoolean("pointsTipShown", false),
         qqTipShown = prefs.getBoolean("qqTipShown", false),
-        batteryTipShown = prefs.getBoolean("batteryTipShown", false)
+        batteryTipShown = prefs.getBoolean("batteryTipShown", false),
+        sourceOrder = prefs.getString("sourceOrder", null)?.split(",")?.filter { it.isNotBlank() }?.let { Sources.normalizeSourceOrder(it) } ?: Sources.normalizeSourceOrder(emptyList()),
+        enabledSources = prefs.getString("enabledSources", null)?.split(",")?.filter { it.isNotBlank() }?.toSet()?.toList() ?: Sources.DEFAULT_HOME_KEYS,
+        perfMode = prefs.getBoolean("perfMode", false)
     )
 
     @Synchronized
@@ -72,6 +81,9 @@ class SettingsStore(app: Context) {
             .putBoolean("pointsTipShown", next.pointsTipShown)
             .putBoolean("qqTipShown", next.qqTipShown)
             .putBoolean("batteryTipShown", next.batteryTipShown)
+            .putString("sourceOrder", next.sourceOrder.joinToString(","))
+            .putString("enabledSources", next.enabledSources.joinToString(","))
+            .putBoolean("perfMode", next.perfMode)
             .apply()
         _state.value = next
         return next
@@ -95,4 +107,50 @@ class SettingsStore(app: Context) {
     fun markPointsTipShown() { if (!_state.value.pointsTipShown) update { it.copy(pointsTipShown = true) } }
 
     fun markBatteryTipShown() { if (!_state.value.batteryTipShown) update { it.copy(batteryTipShown = true) } }
+
+    // ------------------------------------------------------------------ v2.0.0 音源自定义
+
+    /** 切换某来源是否在首页显示（至少保留 1 个启用项；「自动」始终可保留）。返回切换后的是否启用 */
+    @Synchronized
+    fun toggleSourceEnabled(key: String): Boolean {
+        val cur = _state.value
+        val on = cur.enabledSources.toMutableList()
+        val nowOn: Boolean
+        if (key in on) {
+            if (on.size <= 1) return true   // 至少保留 1 个
+            on.remove(key); nowOn = false
+        } else { on += key; nowOn = true }
+        val enabledNorm = Sources.normalizeSourceOrder(on).filter { it in on }
+        update { it.copy(enabledSources = enabledNorm) }
+        // 当前默认源被关闭 → 自动回落「自动」
+        val after = _state.value
+        if (after.defaultSource !in after.enabledSources) {
+            update { it.copy(defaultSource = Sources.AUTO) }
+            return nowOn
+        }
+        return nowOn
+    }
+
+    /** 调整来源顺序（delta = -1 上移 / +1 下移），返回是否移动成功 */
+    @Synchronized
+    fun moveSource(key: String, delta: Int): Boolean {
+        val cur = _state.value
+        val order = cur.sourceOrder.toMutableList()
+        val i = order.indexOf(key)
+        val j = i + delta
+        if (i < 0 || j !in order.indices) return false
+        val t = order[i]; order[i] = order[j]; order[j] = t
+        update { it.copy(sourceOrder = order) }
+        return true
+    }
+
+    /** 设为默认音源（仅允许启用中的来源；被关闭的来源回落自动） */
+    @Synchronized
+    fun setDefaultSource(key: String): String {
+        val eff = Sources.effectiveDefaultSource(key, _state.value.enabledSources)
+        if (eff != _state.value.defaultSource) update { it.copy(defaultSource = eff) }
+        return eff
+    }
+
+    fun setPerfMode(on: Boolean) = update { it.copy(perfMode = on) }
 }

@@ -13,6 +13,7 @@ import com.wxmusic.app.core.PointRange
 import com.wxmusic.app.core.PointRecord
 import com.wxmusic.app.core.PointStats
 import com.wxmusic.app.core.SheetMotion
+import com.wxmusic.app.core.Sources
 import com.wxmusic.app.core.Src
 import com.wxmusic.app.core.UiCadence
 import kotlinx.serialization.json.JsonArray
@@ -216,6 +217,30 @@ class V150LogicTest {
         assertEquals(1f, SheetMotion.scale(1f)); assertEquals(SheetMotion.MIN_SCALE, SheetMotion.scale(0f)); assertEquals(SheetMotion.MIN_SCALE, SheetMotion.scale(-1f)); assertTrue(SheetMotion.scale(1.5f) == 1f)
         assertEquals(1f, SheetMotion.alpha(1f)); assertEquals(0f, SheetMotion.alpha(0f)); assertEquals(1f, SheetMotion.alpha(2f)); assertEquals(0f, SheetMotion.alpha(-2f))
         assertEquals(0f, SheetMotion.cornerDp(1f)); assertEquals(32f, SheetMotion.cornerDp(0f)); assertEquals(32f, SheetMotion.cornerDp(-0.5f))
+    }
+
+    // ---------------- v2.0.0：首页音源自定义（顺序 / 启用集合 / 默认源回落）
+    @Test fun sourcesCustomization() {
+        // 默认集合：自动/酷我/网易云/咪咕/QQ账号；JOOX/酷狗/汽水/B站/QQ音乐默认隐藏
+        val def = Sources.DEFAULT_HOME_KEYS
+        assertEquals(listOf("auto", "kuwo", "wangyi", "migu", "qq_acct"), def)
+        val home0 = Sources.homeSources(Sources.normalizeSourceOrder(emptyList()), def).map { it.key }
+        assertEquals(def, home0)
+        // 顺序归一化：去重、忽略未知、补全缺失（按 ALL 顺序）
+        val norm = Sources.normalizeSourceOrder(listOf("kugou", "auto", "kugou", "bogus", "kuwo"))
+        assertEquals(listOf("kugou", "auto", "kuwo"), norm.take(3))
+        assertEquals(Sources.ALL.size, norm.size); assertEquals(Sources.ALL.size, norm.toSet().size)
+        // 自定义顺序 + 启用集合：只显示启用项且按自定义顺序
+        val order = listOf("wangyi", "kuwo", "auto")
+        val enabled = listOf("auto", "kuwo", "wangyi", "kugou")
+        assertEquals(listOf("wangyi", "kuwo", "auto", "kugou"), Sources.homeSources(order, enabled).map { it.key })
+        // 全关兜底：只显示「自动」
+        assertEquals(listOf("auto"), Sources.homeSources(order, emptyList()).map { it.key })
+        // 默认源回落：被关闭 → 自动；仍启用 → 保持
+        assertEquals("kugou", Sources.effectiveDefaultSource("kugou", enabled))   // 仍启用 → 保持
+        assertEquals("auto", Sources.effectiveDefaultSource("kugou", listOf("auto", "kuwo", "wangyi")))   // 被关闭 → 回落自动
+        assertEquals("kuwo", Sources.effectiveDefaultSource("kuwo", enabled))
+        assertEquals("auto", Sources.effectiveDefaultSource("bogus", enabled))
     }
 
     @Test fun otherSources_emptyQualitiesUnchanged() {

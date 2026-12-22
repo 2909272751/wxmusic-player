@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -45,6 +46,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -136,8 +138,17 @@ fun SearchPage(
     val keyboard = LocalSoftwareKeyboardController.current
     val listState = rememberLazyListState()
 
-    // 来源选择：初始为设置里的默认音源；切换后立即按新来源重搜（若有查询词）
-    var source by remember { mutableStateOf(ctrl.selectedSource) }
+    // 来源选择：初始为设置里的默认音源（仅启用来源）；切换后立即按新来源重搜（若有查询词）
+    // v2.0.0：默认/选择的来源被关闭时自动回落「自动」
+    var source by remember { mutableStateOf(Sources.effectiveDefaultSource(ctrl.selectedSource, settings.enabledSources)) }
+    val homeSources = remember(settings.sourceOrder, settings.enabledSources) { Sources.homeSources(settings.sourceOrder, settings.enabledSources) }
+    LaunchedEffect(settings.enabledSources) {
+        if (settings.enabledSources.none { it == source }) {
+            source = Sources.AUTO
+            ctrl.selectedSource = Sources.AUTO
+        }
+    }
+    var sourceSheetOpen by remember { mutableStateOf(false) }
     var searchType by remember { mutableIntStateOf(0) }   // 0 单曲 / 1 专辑 / 2 歌单 / 3 歌手
     val searching = st.searching
     val display = st.results
@@ -227,25 +238,34 @@ fun SearchPage(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    for (def in Sources.ALL) SourceChip(
-                        def, def.key == source,
-                        accent = if (def.key == Src.QQ_ACCT) Color(sourceColor(Src.QQ_ACCT)) else null,
-                        pointsText = if (def.key == Src.QQ_ACCT) (if (app.qqAccount.isLoggedIn) "已登录 · 0分" else "官方 · 0分") else null,
-                        onSelect = { key ->
-                        if (key == source) return@SourceChip
-                        if (key == Src.QQ_ACCT && !app.qqAccount.isLoggedIn && !app.settings.state.value.qqTipShown) {
-                            // 首次选 QQ 账号：提示登录方式（未登录仅能搜索与入库，播放需登录）
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            app.settings.update { it.copy(qqTipShown = true) }
-                            onRequestQqLogin?.invoke()
-                        } else {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        }
-                        source = key
-                        ctrl.selectedSource = key
-                        if (st.query.isNotBlank()) ctrl.submit(st.query, key)
-                        }
-                    )
+                    // v2.0.0：只渲染用户在「设置 → 音源管理」启用的来源（默认 自动/酷我/网易云/咪咕/QQ账号）
+                    for (def in homeSources.take(6)) {
+                        SourceChip(
+                            def, def.key == source,
+                            accent = if (def.key == Src.QQ_ACCT) Color(sourceColor(Src.QQ_ACCT)) else null,
+                            pointsText = if (def.key == Src.QQ_ACCT) (if (app.qqAccount.isLoggedIn) "已登录 · 0分" else "官方 · 0分") else null,
+                            onSelect = { key ->
+                                if (key == source) return@SourceChip
+                                if (key == Src.QQ_ACCT && !app.qqAccount.isLoggedIn && !app.settings.state.value.qqTipShown) {
+                                    // 首次选 QQ 账号：提示登录方式（未登录仅能搜索与入库，播放需登录）
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    app.settings.update { it.copy(qqTipShown = true) }
+                                    onRequestQqLogin?.invoke()
+                                } else {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                source = key
+                                ctrl.selectedSource = key
+                                if (st.query.isNotBlank()) ctrl.submit(st.query, key)
+                            }
+                        )
+                    }
+                    // 启用来源 > 6 个 → 末尾「更多」底部弹层；否则给「管理」直达设置
+                    if (homeSources.size > 6) {
+                        MoreSourcesChip("更多 ${homeSources.size - 6}", selected = homeSources.drop(6).any { it.key == source }) { sourceSheetOpen = true }
+                    } else {
+                        MoreSourcesChip("管理", selected = false) { onNavigateSettings() }
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
                 val def = Sources.def(source)
@@ -427,6 +447,65 @@ fun SearchPage(
                             Spacer(Modifier.width(6.dp))
                             Text(msg, color = Palette.Warn, style = MaterialTheme.typography.bodySmall)
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    if (sourceSheetOpen) {
+        val pick = homeSources.filter { it.key != source }.ifEmpty { Sources.ALL }
+        SourcePickerSheet(pick, source, app.qqAccount.isLoggedIn, onPick = { key ->
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            source = key
+            ctrl.selectedSource = key
+            if (st.query.isNotBlank()) ctrl.submit(st.query, key)
+        }, onDismiss = { sourceSheetOpen = false })
+    }
+}
+
+/** 来源行尾的「更多 / 管理」小胶囊（v2.0.0：首页默认只显示 4–5 个启用来源，其余收进设置或底部弹层） */
+@Composable
+private fun MoreSourcesChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(50)
+    Box(
+        modifier = Modifier.pressScale(0.93f, true, onClick).clip(shape)
+            .background(if (selected) Palette.Accent.copy(alpha = 0.22f) else Color(0x14FFFFFF))
+            .border(1.dp, if (selected) Palette.Accent.copy(alpha = 0.6f) else Color(0x3DFFFFFF), shape)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, color = if (selected) Palette.Accent2 else Palette.TextSecondary, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), maxLines = 1)
+    }
+}
+
+/** 大来源列表底部弹层（v2.0.0）：启用来源 > 6 个时展示其余来源，选中即切换 */
+@Composable
+internal fun SourcePickerSheet(sources: List<SourceDef>, current: String, qqLoggedIn: Boolean, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().glassSurface(RoundedCornerShape(28.dp)).glassHighlight(RoundedCornerShape(28.dp)).padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Eyebrow("ALL SOURCES", Palette.Accent2)
+                    Spacer(Modifier.height(3.dp))
+                    Text("选择搜索来源", style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary)
+                }
+                RoundIconButton(size = 32.dp, background = Color(0x0FFFFFFF), onClick = onDismiss) { Icon(Icons.Rounded.Close, "关闭", tint = Palette.TextSecondary, modifier = Modifier.size(17.dp)) }
+            }
+            Spacer(Modifier.height(12.dp))
+            Column(Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (def in sources) {
+                    val sel = def.key == current
+                    Row(
+                        Modifier.fillMaxWidth().pressScale(0.97f, true) { onPick(def.key); onDismiss() }.clip(RoundedCornerShape(16.dp))
+                            .background(if (sel) Palette.Accent.copy(alpha = 0.18f) else Color(0x0DFFFFFF))
+                            .border(1.dp, if (sel) Palette.Accent.copy(alpha = 0.6f) else Color(0x3DFFFFFF), RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(Color(sourceColor(def.key))))
+                        Spacer(Modifier.width(10.dp))
+                        Text(def.label, color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f))
+                        Text(if (def.maintaining) "维护中" else if (def.key == Src.QQ_ACCT) (if (qqLoggedIn) "已登录 · 0分" else "官方 · 0分") else "≈${def.points.fmtPts()}分/次", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }

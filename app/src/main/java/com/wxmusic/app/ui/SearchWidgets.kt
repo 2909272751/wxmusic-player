@@ -266,7 +266,7 @@ internal fun SourceChip(def: SourceDef, selected: Boolean, accent: Color? = null
             def.maintaining -> Color(0x08FFFFFF)
             selected && acc != null -> acc.copy(alpha = 0.9f)
             selected -> Palette.TextPrimary
-            else -> Color(0x08FFFFFF)
+            else -> Color(0x1AFFFFFF)   // v2.0.0 玻璃 chip：未选中白 0.10
         }, tween(200), label = "srcBg"
     )
     val border by animateColorAsState(
@@ -274,7 +274,7 @@ internal fun SourceChip(def: SourceDef, selected: Boolean, accent: Color? = null
             selected -> Color.Transparent
             def.maintaining -> Palette.Warn.copy(alpha = 0.28f)
             acc != null -> acc.copy(alpha = 0.55f)
-            else -> Palette.LineStrong
+            else -> Color(0x3DFFFFFF)   // v2.0.0 玻璃描边白 0.24
         }, tween(200), label = "srcBorder"
     )
     Row(
@@ -438,7 +438,7 @@ internal fun TipLine(no: String, text: String) {
 @Composable
 internal fun QuickEntry(modifier: Modifier = Modifier, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, number: String, label: String, onClick: () -> Unit) {
     Column(
-        modifier = modifier.pressScale(0.96f, true, onClick).clip(RoundedCornerShape(22.dp)).background(Palette.Surface).border(1.dp, Palette.Line, RoundedCornerShape(22.dp)).padding(16.dp)
+        modifier = modifier.pressScale(0.96f, true, onClick).glassSurface(RoundedCornerShape(22.dp)).padding(16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, tint = tint, modifier = Modifier.size(17.dp))

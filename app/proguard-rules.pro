@@ -40,3 +40,7 @@
 -keep class com.wxmusic.app.MainActivity { *; }
 -keep class com.wxmusic.app.player.PlaybackService { *; }
 -keep class com.wxmusic.app.data.DownloadService { *; }
+
+# v2.0.0：Haze 背景模糊（graphicsLayer / RenderEffect，按类名反射查找少量 API）
+-keep class dev.chrisbanes.haze.** { *; }
+-dontwarn dev.chrisbanes.haze.**

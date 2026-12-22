@@ -98,6 +98,31 @@ object Sources {
 
     /** 是否走万象数据 API（计费）；QQ 账号音源直连腾讯、不消耗万象积分 */
     fun isWxApi(key: String): Boolean = key != AUTO && key != Src.QQ_ACCT && key != Src.LOCAL
+
+    // ------------------------------------------------------------------ v2.0.0 首页来源自定义（顺序 + 启用集合）
+
+    /** 默认在首页显示的来源（顺序即展示顺序）：自动 / 酷我 / 网易云 / 咪咕 / QQ账号；其余（JOOX/酷狗/汽水/B站/QQ音乐·维护）默认隐藏，用户可在设置「音源管理」打开 */
+    val DEFAULT_HOME_KEYS: List<String> = listOf(AUTO, Src.KUWO, Src.WANGYI, Src.MIGU, Src.QQ_ACCT)
+
+    /** 归一化来源顺序：只保留已知来源、去重，并补全未出现的来源（按 ALL 顺序追加到末尾） */
+    fun normalizeSourceOrder(order: List<String>): List<String> {
+        val known = ALL.map { it.key }.toSet()
+        val out = ArrayList<String>()
+        for (k in order) if (k in known && k !in out) out += k
+        for (d in ALL) if (d.key !in out) out += d.key
+        return out
+    }
+
+    /** 首页实际展示的来源（按自定义顺序）：只含启用项；若全关则兜底只显示「自动」 */
+    fun homeSources(order: List<String>, enabled: List<String>): List<SourceDef> {
+        val on = enabled.toSet()
+        val list = normalizeSourceOrder(order).filter { it in on }.mapNotNull { def(it) }
+        return list.ifEmpty { listOfNotNull(def(AUTO)) }
+    }
+
+    /** 默认音源回落：默认源被关闭/不存在时回落「自动」 */
+    fun effectiveDefaultSource(defaultSource: String, enabled: List<String>): String =
+        if (defaultSource in enabled && def(defaultSource) != null) defaultSource else AUTO
 }
 
 /**

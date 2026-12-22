@@ -20,8 +20,8 @@ android {
         applicationId "com.wxmusic.app"
         minSdk 26
         targetSdk 35
-        versionCode 190
-        versionName "1.9.0"
+        versionCode 200
+        versionName "2.0.0"
         vectorDrawables.useSupportLibrary = true
     }
 
@@ -108,6 +108,8 @@ dependencies {
     implementation "io.coil-kt:coil-gif:2.7.0"
     implementation "androidx.palette:palette-ktx:1.0.0"
     implementation "androidx.datastore:datastore-preferences:1.1.3"
+    // v2.0.0：真实背景模糊（backdrop blur）仅用于浮动玻璃层（导航/迷你条/搜索框/弹层/Toast）；Kotlin 2.0.21 对应 Haze 1.1.1
+    implementation "dev.chrisbanes.haze:haze:1.1.1"
 
     testImplementation "junit:junit:4.13.2"
 }

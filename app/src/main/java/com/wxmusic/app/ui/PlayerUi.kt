@@ -205,7 +205,7 @@ private fun tuneColor(c: Color, mix: Float = 0.5f): Color {
 // ====================================================================== 迷你播放条（悬浮胶囊）
 
 @Composable
-fun MiniPlayerBar(app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifier) {
+fun MiniPlayerBar(app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifier, haze: dev.chrisbanes.haze.HazeState? = null) {
     val current by app.playback.current.collectAsStateWithLifecycle()
     val isPlaying by app.playback.isPlaying.collectAsStateWithLifecycle()
     val buffering by app.playback.buffering.collectAsStateWithLifecycle()
@@ -236,10 +236,12 @@ fun MiniPlayerBar(app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifie
                 .padding(horizontal = 14.dp)
                 .fillMaxWidth()
                 .pressScale(0.985f, true, onExpand)
-                .clip(RoundedCornerShape(24.dp))
-                .background(Brush.horizontalGradient(listOf(tuneColor(tint, 0.58f), Color.White.copy(alpha = 0.06f), Color(0xFF1A1712))))
-                .border(1.dp, GlassTokens.borderBrush, RoundedCornerShape(24.dp))
-                .glassHighlight(RoundedCornerShape(24.dp))
+                .then(
+                    if (haze != null) Modifier.glassHaze(haze, RoundedCornerShape(24.dp), blur = 22.dp, brand = tint)
+                        .border(1.2.dp, GlassTokens.borderBrush, RoundedCornerShape(24.dp)).glassHighlight(RoundedCornerShape(24.dp))
+                    else Modifier.clip(RoundedCornerShape(24.dp)).background(Brush.horizontalGradient(listOf(tuneColor(tint, 0.58f), Color.White.copy(alpha = 0.06f), Color(0xFF1A1712))))
+                        .border(1.2.dp, GlassTokens.borderBrush, RoundedCornerShape(24.dp)).glassHighlight(RoundedCornerShape(24.dp))
+                )
         ) {
             Column {
                 Row(

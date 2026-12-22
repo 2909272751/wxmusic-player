@@ -123,12 +123,12 @@ fun AmbientBackground(modifier: Modifier = Modifier, tint: Color? = null, intens
         val w = size.width
         val h = size.height
         val warm = tint ?: Palette.Accent
-        // 顶部暖光（静态）
+        // 顶部暖光（静态）：全 App 唯一环境色，三页共用 → 色调统一
         val p1 = Offset(w * 0.86f, h * (-0.04f))
-        drawCircle(Brush.radialGradient(listOf(warm.copy(alpha = 0.26f * intensity), warm.copy(alpha = 0.07f * intensity), Color.Transparent), center = p1, radius = w * 1.15f), radius = w * 1.15f, center = p1)
-        // 中段一缕极淡的冷色平衡画面
-        val p2 = Offset(w * 0.05f, h * 0.55f)
-        drawCircle(Brush.radialGradient(listOf(Color(0xFF3B4C8C).copy(alpha = 0.10f * intensity), Color.Transparent), center = p2, radius = w * 0.9f), radius = w * 0.9f, center = p2)
+        drawCircle(Brush.radialGradient(listOf(warm.copy(alpha = 0.24f * intensity), warm.copy(alpha = 0.06f * intensity), Color.Transparent), center = p1, radius = w * 1.15f), radius = w * 1.15f, center = p1)
+        // 底部一缕极淡的暖金回光（与主色同族，替代原先的冷蓝，避免与琥珀冲突）
+        val p2 = Offset(w * 0.08f, h * 0.96f)
+        drawCircle(Brush.radialGradient(listOf(Color(0xFFFF9A3C).copy(alpha = 0.07f * intensity), Color.Transparent), center = p2, radius = w * 0.85f), radius = w * 0.85f, center = p2)
         // 胶片颗粒（静态伪随机细点）
         var seed = 11L
         for (i in 0 until 90) {
@@ -415,8 +415,8 @@ fun ToastHost(toast: ToastData?, onDismiss: (Long) -> Unit, modifier: Modifier =
             modifier = Modifier
                 .padding(horizontal = 20.dp)
                 .clip(RoundedCornerShape(18.dp))
-                .background(Brush.verticalGradient(listOf(Color(0xF5222230), Color(0xF2151520))))
-                .border(1.dp, GlassTokens.borderBrush, RoundedCornerShape(18.dp))
+                .background(Brush.verticalGradient(listOf(Color(0xE0222230), Color(0xD9151520))))
+                .border(1.2.dp, GlassTokens.borderBrush, RoundedCornerShape(18.dp))
                 .glassHighlight(RoundedCornerShape(18.dp))
                 .padding(start = 12.dp, end = 18.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -578,8 +578,8 @@ private fun BottomSheetHost(onDismiss: () -> Unit, content: @Composable () -> Un
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .graphicsLayer { translationY = (1f - progress.value.coerceIn(0f, 1f)) * 900f }
                     .clip(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
-                    .background(Brush.verticalGradient(listOf(Color(0xE61C1915), Color(0xF20E0D11), Color.White.copy(alpha = 0.02f))))
-                    .border(1.dp, GlassTokens.borderBrush, RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
+                    .background(Brush.verticalGradient(listOf(Color(0xCC1C1915), Color(0xD90E0D11), Color.White.copy(alpha = 0.02f))))
+                    .border(1.2.dp, GlassTokens.borderBrush, RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
                     .glassHighlight(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
                     .navigationBarsPadding()
                     .pointerInput(Unit) {

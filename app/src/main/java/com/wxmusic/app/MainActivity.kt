@@ -15,6 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -24,6 +25,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import dev.chrisbanes.haze.HazeState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerSnapDistance
@@ -35,6 +37,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -57,17 +60,22 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -75,6 +83,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -101,9 +110,16 @@ import com.wxmusic.app.ui.SettingsPage
 import com.wxmusic.app.ui.ToastData
 import com.wxmusic.app.ui.ToastHost
 import com.wxmusic.app.ui.WxTheme
+import com.wxmusic.app.ui.glassHighlight
+import com.wxmusic.app.ui.glassHazeSource
+import com.wxmusic.app.ui.glassHaze
+import com.wxmusic.app.ui.EnvBackdrop
+import com.wxmusic.app.ui.GlassTokens
 import com.wxmusic.app.ui.glassBar
 import com.wxmusic.app.ui.pressScale
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -299,63 +315,107 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
         onDispose { view.setOnKeyListener(null) }
     }
 
+    // v2.0.0：真实背景模糊（Haze）只用于浮动层（底部导航 / 迷你播放条）；性能模式或低端机自动回退静态玻璃
+    val lowEnd = remember { runCatching { (Runtime.getRuntime().maxMemory() / (1024 * 1024)) < 256 && android.os.Build.VERSION.SDK_INT < 31 }.getOrDefault(false) }
+    val hazeOn = !settings.perfMode && !lowEnd
+    val hazeState = remember { HazeState() }
+    // 页边界微光（overscroll 改为边缘亮起 8% 白，而不是系统拉伸）
+    var edgeGlow by remember { mutableFloatStateOf(0f) }
+
     Box(Modifier.fillMaxSize().background(Palette.BgDeep)) {
-        AmbientBackground()
         val bottomPad = 134.dp
         val pageStateHolder = rememberSaveableStateHolder()
-        // 滑动到页边界（首页继续右滑 / 设置页继续左滑）时给一次轻微触觉反馈（400ms 节流，避免连续震动）
-        val edgeHaptic = remember(pagerState) {
-            var lastAt = 0L
-            object : NestedScrollConnection {
-                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                    if (source == NestedScrollSource.UserInput && kotlin.math.abs(available.x) > 2f && kotlin.math.abs(consumed.x) < 0.5f) {
-                        val now = android.os.SystemClock.uptimeMillis()
-                        if (now - lastAt > 400L) {
-                            lastAt = now
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        // 模糊源：环境底 + 三页内容（Haze 读取此图层做 backdrop blur）
+        Box(Modifier.fillMaxSize().glassHazeSource(if (hazeOn) hazeState else null)) {
+            AmbientBackground()
+            // 滑动到页边界（首页继续右滑 / 设置页继续左滑）时：一次轻触觉 + 边缘微光（替代系统 overscroll 拉伸）
+            val edgeHaptic = remember(pagerState) {
+                var lastAt = 0L
+                object : NestedScrollConnection {
+                    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                        if (source == NestedScrollSource.UserInput && kotlin.math.abs(available.x) > 2f && kotlin.math.abs(consumed.x) < 0.5f) {
+                            val now = android.os.SystemClock.uptimeMillis()
+                            edgeGlow = (kotlin.math.abs(available.x) / 120f).coerceIn(0f, 1f) * (if (available.x > 0) 1f else -1f)
+                            if (now - lastAt > 400L) {
+                                lastAt = now
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
                         }
+                        return Offset.Zero
                     }
-                    return Offset.Zero
                 }
             }
-        }
-        Box(Modifier.fillMaxSize().padding(bottom = bottomPad)) {
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize().nestedScroll(edgeHaptic),
-                userScrollEnabled = !overlayOpen,
-                // v1.8.0：预组合相邻 1 页（开始滑动时下一屏已就绪 → 不再首帧现组合整页掉帧）；
-                // v1.9.0：发现页已移除，3 页均为本地/轻量页面，预组合无网络成本。
-                beyondViewportPageCount = 1,
-                // 吸附动画：临界阻尼弹簧（无过冲），一次最多滑 1 页，手感稳定
-                flingBehavior = PagerDefaults.flingBehavior(
+            LaunchedEffect(edgeGlow) { if (edgeGlow != 0f) { delay(160); edgeGlow = 0f } }
+            // 换页跨半阈值 / 落位各一次轻触觉（节流）
+            LaunchedEffect(pagerState) {
+                var lastTick = 0L
+                snapshotFlow { kotlin.math.round(pagerState.currentPage + pagerState.currentPageOffsetFraction) }.distinctUntilChanged().collect {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (now - lastTick > 120L) { lastTick = now; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                }
+            }
+            Box(Modifier.fillMaxSize().padding(bottom = bottomPad)) {
+                HorizontalPager(
                     state = pagerState,
-                    pagerSnapDistance = PagerSnapDistance.atMost(1),
-                    snapAnimationSpec = spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow)
-                ),
-                key = { it }
-            ) { page ->
-                // SaveableStateHolder：页面滑出组合区（超出相邻 1 页）后被回收时保留其 rememberSaveable 状态（滚动位置等）
-                pageStateHolder.SaveableStateProvider(page) {
-                    when (page) {
-                        0 -> SearchPage(
-                            app = app, ctrl = ctrl, onNavigateSettings = { goTab(2) }, onNavigateLibrary = { goTab(1) },
-                            bottomContentPadding = PaddingValues(0.dp), onRequestQqLogin = { qqLoginOpen = true }
-                        )
-                        1 -> LibraryPage(app = app, bottomContentPadding = PaddingValues(0.dp), onGoSearch = { goTab(0) })
-                        else -> SettingsPage(app = app, bottomContentPadding = PaddingValues(0.dp))
+                    modifier = Modifier.fillMaxSize().nestedScroll(edgeHaptic),
+                    userScrollEnabled = !overlayOpen,
+                    // 预组合相邻 1 页（开始滑动时下一屏已就绪）；3 页均为本地/轻量页面，预组合无网络成本
+                    beyondViewportPageCount = 1,
+                    pageSpacing = 8.dp,
+                    // 吸附：临界阻尼弹簧（无过冲、约 280–320ms）+ 32% 位置阈值，一次最多 1 页
+                    flingBehavior = PagerDefaults.flingBehavior(
+                        state = pagerState,
+                        pagerSnapDistance = PagerSnapDistance.atMost(1),
+                        snapAnimationSpec = spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.0005f),
+                        snapPositionalThreshold = 0.32f
+                    ),
+                    key = { it }
+                ) { page ->
+                    // v2.0.0 纵深过渡：页面比手指慢 18%（视差）+ 越偏离越淡（alpha -30%）越小（scale -3%）；只改 graphicsLayer，不重组
+                    Box(Modifier.fillMaxSize().graphicsLayer {
+                        val offset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                        val ao = kotlin.math.abs(offset).coerceIn(0f, 1f)
+                        translationX = -offset * size.width * 0.18f
+                        alpha = 1f - ao * 0.30f
+                        val sc = 1f - ao * 0.03f
+                        scaleX = sc; scaleY = sc
+                    }) {
+                        // v2.0.0 修订：不再每页各铺一套彩色色斑（三页颜色各不相同 → 观感割裂）；三页共用底层统一的墨黑 + 暖琥珀环境底
+                        // SaveableStateHolder：页面滑出组合区（超出相邻 1 页）后被回收时保留其 rememberSaveable 状态（滚动位置等）
+                        pageStateHolder.SaveableStateProvider(page) {
+                            when (page) {
+                                0 -> SearchPage(
+                                    app = app, ctrl = ctrl, onNavigateSettings = { goTab(2) }, onNavigateLibrary = { goTab(1) },
+                                    bottomContentPadding = PaddingValues(0.dp), onRequestQqLogin = { qqLoginOpen = true }
+                                )
+                                1 -> LibraryPage(app = app, bottomContentPadding = PaddingValues(0.dp), onGoSearch = { goTab(0) })
+                                else -> SettingsPage(app = app, bottomContentPadding = PaddingValues(0.dp))
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // ---------- 底部：迷你播放条 + 导航栏 ----------
+        // 边缘微光（到页边界继续拖动时的 8% 白柔光）
+        if (edgeGlow != 0f) {
+            val g = edgeGlow
+            Box(Modifier.fillMaxSize().padding(bottom = bottomPad).graphicsLayer { this.alpha = kotlin.math.abs(g) }
+                .drawWithCache {
+                    val w = size.width; val wpx = 90.dp.toPx()
+                    val brush = if (g > 0f) Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.08f), Color.Transparent), startX = 0f, endX = wpx)
+                    else Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.08f)), startX = w - wpx, endX = w)
+                    onDrawWithContent { drawRect(brush) }
+                })
+        }
+
+        // ---------- 底部：迷你播放条 + 导航栏（v2.0.0：Haze 实时模糊玻璃） ----------
         Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) {
-            MiniPlayerBar(app = app, onExpand = { if (current != null) openNowPlaying.value = true })
+            MiniPlayerBar(app = app, onExpand = { if (current != null) openNowPlaying.value = true }, haze = if (hazeOn) hazeState else null)
             Spacer(Modifier.height(8.dp))
             BottomNav(
                 pagerState = pagerState, activeDownloads = activeCount,
-                onTab = { i -> goTab(i) }
+                onTab = { i -> goTab(i) }, haze = if (hazeOn) hazeState else null
             )
             Spacer(Modifier.height(6.dp))
         }
@@ -440,55 +500,104 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
 /** Tab 点击动画任务持有者（避免把 Job 放进 Compose State） */
 private class TabJob { var job: Job? = null }
 
+/**
+ * 底部导航（v2.0.0 优雅版）：
+ * - 一块「滑动玻璃 pill」指示器跟随 pagePos 每帧移动（graphicsLayer.translationX，不重组），松手临界阻尼 spring 吸附；
+ * - 每个 Tab 的图标 + 文字固定占位（label 不再条件增删 → 无宽度跳变），图标 scale 0.94→1.06、tint lerp，文字 alpha 0.55→0.96 + 上移 4dp 淡入；
+ * - 栏体 Haze 实时模糊（haze != null）或静态玻璃回退；tint 随当前页主色渐变。
+ */
 @Composable
-private fun BottomNav(pagerState: PagerState, activeDownloads: Int, onTab: (Int) -> Unit) {
-    // 底部只保留 3 个等宽 Tab（首页/曲库/设置）；播放模式按钮在迷你播放条（v1.9.0 移除发现 Tab）
-    Row(
+private fun BottomNav(pagerState: PagerState, activeDownloads: Int, onTab: (Int) -> Unit, haze: HazeState? = null) {
+    val shape = RoundedCornerShape(24.dp)
+    val pagePos = remember(pagerState) { derivedStateOf { (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 2f) } }
+    // v2.0.0 修订：栏体恒为中性「烟黑玻璃」+ 统一暖琥珀 pill，不再随页变色（此前棕橙/紫/青三色跳变不协调）
+    val active: (Int) -> () -> Float = { i -> { (1f - kotlin.math.abs(pagePos.value - i)).coerceIn(0f, 1f) } }
+    var containerW by remember { mutableIntStateOf(0) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val insetPx = with(density) { 6.dp.toPx() }
+    val pillInset = with(density) { 7.dp.toPx() }
+    val pillH: Float = with(density) { 50.dp.toPx() }
+    Box(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(62.dp)
-            .glassBar(RoundedCornerShape(24.dp)).padding(horizontal = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .then(
+                if (haze != null) Modifier.glassHaze(haze, shape, blur = 24.dp, darkAlpha = 0.58f)
+                    .border(1.2.dp, GlassTokens.borderBrush, shape).glassHighlight(shape)
+                else Modifier.glassBar(shape)
+            )
+            .onSizeChanged { containerW = it.width }
     ) {
-        // 连续位置 = currentPage + 偏移小数（0..3），只在 BottomNav 内 derivedStateOf：滑动时仅 Tab 栏重组
-        val pagePos = remember(pagerState) { derivedStateOf { (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 2f) } }
-        val active: (Int) -> () -> Float = { i -> { (1f - kotlin.math.abs(pagePos.value - i)).coerceIn(0f, 1f) } }
-        NavItem("首页", Icons.Rounded.Search, active(0), Palette.Accent, Modifier.weight(1f)) { onTab(0) }
-        NavItem("曲库", Icons.Rounded.LibraryMusic, active(1), Palette.Accent, Modifier.weight(1f), badge = if (activeDownloads > 0) "$activeDownloads" else null) { onTab(1) }
-        NavItem("设置", Icons.Rounded.Settings, active(2), Palette.Accent, Modifier.weight(1f)) { onTab(2) }
+        // 单一玻璃 pill 指示器（位置 = pagePos * 每项宽度；每帧只在 graphicsLayer 里读）
+        // v2.0.0 修订：用 CenterStart 容器做垂直居中（此前在 graphicsLayer 里用自身 size 算 translationY=0 → 被顶到左上角、位置发飘）
+        val innerW = (containerW - insetPx * 2).coerceAtLeast(1f)
+        val itemW = innerW / 3f
+        val pillW = (itemW - pillInset * 2).coerceAtLeast(1f)
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+        Box(
+            Modifier
+                .graphicsLayer {
+                    translationX = insetPx + pillInset + pagePos.value * itemW
+                }
+                .width(with(density) { pillW.toDp() }).height(with(density) { pillH.toDp() })
+                .clip(RoundedCornerShape(22.dp))
+                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.15f), Color.White.copy(alpha = 0.04f))))
+                .border(1.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(22.dp))
+                .drawWithCache {
+                    val w = size.width; val h = size.height
+                    val glow = Brush.radialGradient(listOf(Palette.Accent.copy(alpha = 0.14f), Color.Transparent), center = Offset(w * 0.5f, h * 0.5f), radius = w * 0.7f)
+                    val hl = Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.5f), Color.Transparent), startX = 0f, endX = w * 0.6f)
+                    val hlSize = androidx.compose.ui.geometry.Size(w * 0.6f, 1.dp.toPx())
+                    onDrawWithContent {
+                        drawContent()
+                        drawCircle(glow, radius = w * 0.7f, center = Offset(w * 0.5f, h * 0.5f))
+                        drawRect(hl, topLeft = Offset(0f, 0f), size = hlSize)
+                    }
+                }
+        )
+        }
+        Row(Modifier.fillMaxSize().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            NavItem("首页", Icons.Rounded.Search, active(0), Palette.Accent, Modifier.weight(1f)) { onTab(0) }
+            NavItem("曲库", Icons.Rounded.LibraryMusic, active(1), Palette.Accent, Modifier.weight(1f), badge = if (activeDownloads > 0) "$activeDownloads" else null) { onTab(1) }
+            NavItem("设置", Icons.Rounded.Settings, active(2), Palette.Accent, Modifier.weight(1f)) { onTab(2) }
+        }
     }
 }
 
 @Composable
 private fun NavItem(label: String, icon: ImageVector, activeProvider: () -> Float, color: Color, modifier: Modifier = Modifier, badge: String? = null, onClick: () -> Unit) {
-    // active ∈ [0,1]：随 pager 拖动连续变化 —— 图标颜色从暖灰过渡到琥珀、下划线宽度 4→18dp、文字淡入
-    // v1.5.1：图标放大（21→28dp，选中态再放大到 31dp），Tab 栏 4 个等宽项不再显得空；未选中也保留小圆点下划线位
-    // v1.8.0：active 通过 provider 在 NavItem 自己的组合作用域读取 → 每帧只有 4 个轻量 NavItem 重组，不波及 AppRoot / 页面内容
+    // active ∈ [0,1]：在 NavItem 自己的组合作用域读取（滑动时只有 3 个轻量 NavItem 重组）
     val active = activeProvider()
-    val tint = lerp(Palette.TextSecondary, color, active)
-    val selected = active > 0.5f
-    val iconSize = 28.dp + 3.dp * active
+    // 品牌一致的暖色：未选中暖灰 → 选中琥珀金（与全局 Accent 统一）
+    val tint = lerp(Color(0xFF8E8A84), Color(0xFFFFC46B), active)
     Column(
-        modifier = modifier.pressScale(0.92f, true, onClick).padding(vertical = 5.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        modifier = modifier.fillMaxHeight().pressScale(0.94f, true, onClick),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(contentAlignment = Alignment.TopEnd) {
-                Icon(icon, label, tint = tint, modifier = Modifier.size(iconSize))
+                Icon(
+                    icon, label, tint = tint,
+                    modifier = Modifier.size(24.dp).graphicsLayer {
+                        val sc = 0.94f + 0.12f * active
+                        scaleX = sc; scaleY = sc
+                        this.alpha = 0.72f + 0.28f * active
+                    }
+                )
                 if (badge != null) {
                     Box(Modifier.clip(CircleShape).background(Palette.Bad).padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
                         Text(badge, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
-            if (active > 0.2f) {
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    label, color = if (selected) Palette.TextPrimary else Palette.TextSecondary,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontSize = 14.sp),
-                    modifier = Modifier.alpha(((active - 0.2f) / 0.6f).coerceIn(0f, 1f))
-                )
-            }
+            Spacer(Modifier.width(5.dp))
+            // label 永远占位（不条件增删 → 无宽度跳变）；未选中 alpha 0.55，选中 0.96，并上移 4dp 淡入
+            Text(
+                label, color = Color.White,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
+                modifier = Modifier.graphicsLayer {
+                    this.alpha = 0.55f + 0.41f * active
+                    translationY = (1f - active) * 4.dp.toPx()
+                }
+            )
         }
-        Spacer(Modifier.height(3.dp))
-        Box(Modifier.size(width = (4f + 14f * active).dp, height = 3.dp).clip(CircleShape).background(Palette.Accent.copy(alpha = active)))
     }
 }

@@ -40,6 +40,8 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Memory
@@ -67,6 +69,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -87,6 +90,7 @@ import com.wxmusic.app.core.ApiException
 import com.wxmusic.app.core.Quality
 import com.wxmusic.app.core.SourceDef
 import com.wxmusic.app.core.Sources
+import com.wxmusic.app.core.Src
 import com.wxmusic.app.core.Text
 import com.wxmusic.app.data.ApiClient
 import com.wxmusic.app.data.MediaHttpFactory
@@ -330,36 +334,79 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
             if (showCookie) com.wxmusic.app.ui.QqLoginDialog(app, onDismiss = { showCookie = false }, onLoggedIn = { }, initialMode = 1)
         }
 
-        // ============ 默认音源 ============
+        // ============ 音源管理（v2.0.0：首页显示哪些来源 + 排序 + 默认音源） ============
         item(key = "src") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "03", title = "默认音源", subtitle = "单源搜索更省积分") {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (def in Sources.ALL) {
-                        val selected = s.defaultSource == def.key
-                        val shape = RoundedCornerShape(50)
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "03", title = "音源管理", subtitle = "首页只显示打开的来源 · 上下移排序 · 点击行设为默认音源") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val order = remember(s.sourceOrder) { Sources.normalizeSourceOrder(s.sourceOrder) }
+                    for ((i, key) in order.withIndex()) {
+                        val def = Sources.def(key) ?: continue
+                        val on = key in s.enabledSources
+                        val isDefault = s.defaultSource == key
+                        val status = when {
+                            def.maintaining -> "维护中"
+                            key == Src.QQ_ACCT && !app.qqAccount.isLoggedIn -> "需登录 · 0 积分"
+                            key == Src.QQ_ACCT -> "已登录 · 0 积分"
+                            key == Sources.AUTO -> "多源并发 ≈${def.points.fmtPts()} 分/次"
+                            else -> "≈${def.points.fmtPts()} 分/次"
+                        }
                         Row(
-                            modifier = Modifier
-                                .pressScale(0.93f, true) {
-                                    if (def.maintaining) { app.showToast("QQ音乐接口维护中（errcode 11006），暂不可选", true); return@pressScale }
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    app.settings.update { it.copy(defaultSource = def.key) }
-                                }
-                                .clip(shape)
-                                .background(if (selected) Palette.TextPrimary else Color(0x08FFFFFF))
-                                .border(1.dp, if (selected) Color.Transparent else if (def.maintaining) Palette.Warn.copy(alpha = 0.28f) else Palette.LineStrong, shape)
-                                .padding(horizontal = 13.dp, vertical = 8.dp),
+                            Modifier.fillMaxWidth().pressScale(0.985f, true) {
+                                if (!on) { app.showToast("「${def.label}」未在首页显示，请先打开右侧开关", true); return@pressScale }
+                                if (def.maintaining) { app.showToast("QQ音乐接口维护中（errcode 11006），暂不可选", true); return@pressScale }
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                val eff = app.settings.setDefaultSource(key)
+                                app.showToast("默认音源：${Sources.label(eff)}")
+                            }.clip(RoundedCornerShape(16.dp))
+                                .background(if (isDefault) Palette.Accent.copy(alpha = 0.14f) else Color(0x08FFFFFF))
+                                .border(1.dp, if (isDefault) Palette.Accent.copy(alpha = 0.6f) else Color(0x3DFFFFFF), RoundedCornerShape(16.dp))
+                                .padding(start = 12.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (def.maintaining) { Icon(Icons.Rounded.ErrorOutline, null, tint = Palette.Warn.copy(alpha = 0.8f), modifier = Modifier.size(12.dp)) }
-                            else if (selected) { Icon(Icons.Rounded.CheckCircle, null, tint = Palette.Ink, modifier = Modifier.size(14.dp)) }
-                            else Box(Modifier.size(7.dp).clip(CircleShape).background(Color(sourceColor(def.key))))
-                            Spacer(Modifier.width(6.dp))
-                            Text(def.label, color = if (selected) Palette.Ink else if (def.maintaining) Palette.TextTertiary else Palette.TextPrimary, style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold))
-                            Spacer(Modifier.width(5.dp))
-                            Text(if (def.maintaining) "维护中" else "≈${def.points.fmtPts()}分/次", color = if (selected) Palette.Ink.copy(alpha = 0.62f) else if (def.maintaining) Palette.Warn.copy(alpha = 0.75f) else Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold))
+                            // 排序按钮（上移/下移）—— 48dp 触控
+                            ColumnModifierTiny {
+                                TinyArrow(Icons.Rounded.KeyboardArrowUp, "上移 ${def.label}", enabled = i > 0) { if (app.settings.moveSource(key, -1)) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                TinyArrow(Icons.Rounded.KeyboardArrowDown, "下移 ${def.label}", enabled = i < order.size - 1) { if (app.settings.moveSource(key, +1)) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Box(Modifier.size(9.dp).clip(CircleShape).background(if (def.maintaining) Palette.Warn else Color(sourceColor(key))))
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(def.label, color = if (on) Palette.TextPrimary else Palette.TextTertiary, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp))
+                                    if (isDefault && on) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Box(Modifier.clip(RoundedCornerShape(6.dp)).background(Palette.Accent).padding(horizontal = 5.dp, vertical = 1.dp)) {
+                                            Text("默认", color = Palette.Ink, fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold)
+                                        }
+                                    }
+                                }
+                                Text(status + if (on) "" else " · 首页隐藏", color = if (def.maintaining) Palette.Warn else Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp), maxLines = 1)
+                            }
+                            androidx.compose.material3.Switch(
+                                checked = on,
+                                onCheckedChange = { v ->
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    if (!v && s.enabledSources.size <= 1) {
+                                        app.showToast("至少保留 1 个来源", true); return@Switch
+                                    }
+                                    val now = app.settings.toggleSourceEnabled(key)
+                                    val fellBack = !now && key == s.defaultSource
+                                    app.showToast(
+                                        when {
+                                            now -> "首页已显示「${def.label}」"
+                                            fellBack -> "首页已隐藏「${def.label}」· 默认音源已回落「自动」"
+                                            else -> "首页已隐藏「${def.label}」"
+                                        }
+                                    )
+                                },
+                                colors = switchColors(), modifier = Modifier.scale(0.78f)
+                            )
                         }
                     }
                 }
+                Spacer(Modifier.height(10.dp))
+                Text("· 默认显示：自动 / 酷我 / 网易云 / 咪咕 / QQ账号；其余来源（JOOX / 酷狗 / 汽水 / B站 / QQ音乐）按需打开。\n· 「自动」可隐藏但无法删除；关闭当前默认音源时自动回落「自动」。", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp))
             }
         }
 
@@ -470,6 +517,17 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                 }
                 Spacer(Modifier.height(12.dp))
                 Text("自律省电：仅播放/缓冲时持有网络唤醒锁与进度轮询；暂停/停止后立即释放并停止轮询，后台不常驻联网。锁屏被冻结后恢复时自动静默重试（1s→2s→4s，最多 3 次，不重复花积分）。", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp))
+                // v2.0.0：玻璃性能模式（关闭实时模糊 Haze，回退静态玻璃）
+                Spacer(Modifier.height(12.dp))
+                Hairline()
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("性能模式（关闭实时模糊玻璃）", color = Palette.TextPrimary, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                        Text("开启后导航/迷你条/弹层改用静态渐变玻璃，更省电；低端机会自动启用", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                    }
+                    androidx.compose.material3.Switch(checked = s.perfMode, onCheckedChange = { v -> app.settings.setPerfMode(v); app.showToast(if (v) "已开启性能模式（静态玻璃）" else "已关闭性能模式（实时模糊玻璃）") }, colors = switchColors(), modifier = Modifier.scale(0.8f))
+                }
             }
         }
 
@@ -708,5 +766,22 @@ private fun AboutLine(icon: ImageVector, text: String) {
         Icon(icon, null, tint = Palette.Accent2, modifier = Modifier.padding(top = 2.dp).size(15.dp))
         Spacer(Modifier.width(9.dp))
         Text(text, color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp), modifier = Modifier.weight(1f))
+    }
+}
+
+
+/** 排序按钮容器（两行小箭头 22dp 高，触控区在 Column 内各占 24dp → 总 48dp） */
+@Composable
+private fun ColumnModifierTiny(content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) { content() }
+}
+
+@Composable
+private fun TinyArrow(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.size(width = 32.dp, height = 24.dp).pressScale(0.88f, enabled, onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, desc, tint = if (enabled) Palette.TextSecondary else Palette.TextTertiary.copy(alpha = 0.35f), modifier = Modifier.size(18.dp))
     }
 }
