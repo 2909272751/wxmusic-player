@@ -481,9 +481,8 @@ private fun NowPlayingContent(
     val buffering by app.playback.buffering.collectAsStateWithLifecycle()
     val resolving by app.playback.resolving.collectAsStateWithLifecycle()
     val resolved by app.playback.resolvedInfo.collectAsStateWithLifecycle()
-    val position by app.playback.positionMs.collectAsStateWithLifecycle()
-    val duration by app.playback.durationMs.collectAsStateWithLifecycle()
-    val buffered by app.playback.bufferedMs.collectAsStateWithLifecycle()
+    // v2.1.4：position/duration/buffered（100ms ticker）改由 SeekBarHost / LyricsPanelHost / LyricsMiniHost 自行订阅，
+    // 不再在整页顶层 collect —— 进度更新只重组进度条/歌词，不再每 100ms 重组整页（封面、标题、按钮）
     val playMode by app.playback.playMode.collectAsStateWithLifecycle()
     val volume by app.playback.volume.collectAsStateWithLifecycle()
     val speed by app.playback.speed.collectAsStateWithLifecycle()
@@ -618,8 +617,8 @@ private fun NowPlayingContent(
                         }
                     } else {
                         Box(Modifier.fillMaxSize()) {
-                            LyricsPanel(
-                                lyric = lyric, lyricIndex = lyricIndex, positionMs = position, tint = albumColor,
+                            LyricsPanelHost(
+                                app = app, lyric = lyric, lyricIndex = lyricIndex, tint = albumColor,
                                 fontScale = lyricScale, onSeekLine = { ms -> app.playback.seekTo(ms) },
                                 expanded = fullLyrics, refined = refinedLyrics,
                                 modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp)
@@ -700,7 +699,8 @@ private fun NowPlayingContent(
                     ) {
                         Icon(Icons.Rounded.History, "上次播放进度", tint = Palette.Accent2, modifier = Modifier.size(13.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text("上次播放到 ${com.wxmusic.app.core.Text.fmtTime((position / 1000).toInt())}，点播放继续", color = Palette.Accent2, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                        // 已还原待播时进度不变 → 直接读 value，不订阅 StateFlow（避免整页随 ticker 重组）
+                        Text("上次播放到 ${com.wxmusic.app.core.Text.fmtTime((app.playback.positionMs.value / 1000).toInt())}，点播放继续", color = Palette.Accent2, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                     }
                 }
                 NowPlayingQualityRow(app = app, song = song, resolved = resolved, playingLocal = playingLocal, onQualityClick = { qualitySheetOpen = true })
@@ -710,24 +710,14 @@ private fun NowPlayingContent(
             if (fullLyrics) {
                 // 全屏歌词：仅保留细进度条 + 迷你控制条
                 Spacer(Modifier.height(4.dp))
-                LyricsMiniControls(app = app, isPlaying = isPlaying, busy = resolving || buffering, position = position, duration = if (duration > 0) duration else song.duration * 1000L, songTitle = song.title, artist = song.artist)
+                LyricsMiniControlsHost(app = app, isPlaying = isPlaying, busy = resolving || buffering, song = song)
             }
             // ---------- 进度条 ----------
-            if (!fullLyrics) SeekBar(
-                positionMs = position,
-                durationMs = if (duration > 0) duration else song.duration * 1000L,
-                bufferedMs = buffered,
+            if (!fullLyrics) SeekBarHost(
+                app = app,
                 enabled = !resolving,
-                onSeek = { ms ->
-                    app.playback.seekTo(ms)
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                },
-                onDoubleTapSeek = { delta ->
-                    if (app.settings.state.value.gesturesEnabled) {
-                        app.playback.seekBy(delta)
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    }
-                },
+                songDurationMs = song.duration * 1000L,
+                onUserSeek = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
                 modifier = Modifier.padding(horizontal = 24.dp)
             )
 
@@ -791,6 +781,54 @@ private fun NowPlayingContent(
         // 音质选择底部弹层（点「音质胶囊」打开）
         if (qualitySheetOpen) PlaybackQualityDialog(app = app, song = song, onDismiss = { qualitySheetOpen = false })
     }
+}
+
+/** v2.1.4：进度条宿主 —— 只在这里订阅 100ms 的 position/duration/buffered，重组范围限定在进度条本身 */
+@Composable
+private fun SeekBarHost(app: WxApp, enabled: Boolean, songDurationMs: Long, onUserSeek: () -> Unit, modifier: Modifier = Modifier) {
+    val position by app.playback.positionMs.collectAsStateWithLifecycle()
+    val duration by app.playback.durationMs.collectAsStateWithLifecycle()
+    val buffered by app.playback.bufferedMs.collectAsStateWithLifecycle()
+    val isPlaying by app.playback.isPlaying.collectAsStateWithLifecycle()
+    val gestures by app.settings.state.collectAsStateWithLifecycle()
+    val durMs = if (duration > 0) duration else songDurationMs
+    ColorOSSeekBar(
+        positionMs = position,
+        durationMs = durMs,
+        bufferedMs = buffered,
+        enabled = enabled,
+        playing = isPlaying,
+        onSeek = { ms ->
+            app.playback.seekTo(ms)
+            onUserSeek()
+        },
+        onDoubleTapSeek = if (gestures.gesturesEnabled) { delta ->
+            app.playback.seekBy(delta)
+            onUserSeek()
+        } else null,
+        modifier = modifier
+    )
+}
+
+/** v2.1.4：歌词宿主 —— 只在这里订阅 position，避免整页重组 */
+@Composable
+private fun LyricsPanelHost(
+    app: WxApp, lyric: com.wxmusic.app.player.PlaybackController.LyricState, lyricIndex: Int, tint: Color,
+    fontScale: Float, onSeekLine: (Long) -> Unit, expanded: Boolean, refined: Boolean, modifier: Modifier = Modifier
+) {
+    val position by app.playback.positionMs.collectAsStateWithLifecycle()
+    LyricsPanel(
+        lyric = lyric, lyricIndex = lyricIndex, positionMs = position, tint = tint,
+        fontScale = fontScale, onSeekLine = onSeekLine, expanded = expanded, refined = refined, modifier = modifier
+    )
+}
+
+/** v2.1.4：全屏歌词底部迷你条宿主 —— 订阅 position/duration */
+@Composable
+private fun LyricsMiniControlsHost(app: WxApp, isPlaying: Boolean, busy: Boolean, song: Song) {
+    val position by app.playback.positionMs.collectAsStateWithLifecycle()
+    val duration by app.playback.durationMs.collectAsStateWithLifecycle()
+    LyricsMiniControls(app, isPlaying, busy, position, if (duration > 0) duration else song.duration * 1000L, song.title, song.artist)
 }
 
 /** 全屏歌词底部的迷你控制条：歌名 + 细进度 + 上一首/播放/下一首 */
