@@ -193,11 +193,24 @@ class DiscoverRepository(
             if (songs != null) for (c in QqDiscoverCodec.albumsFromSongSearch(songs)) out.putIfAbsent(c.id, c)
             return out.values.toList()
         }
-        // 歌单：QQ 关键词搜索不可用 → 歌单广场（热门）按名称筛选；未命中时展示热门榜
+        // 歌单：QQ 官方已关闭歌单关键词搜索 → 歌单广场候选按名称/创建者/简介做相关性评分，只保留命中的
         val square = q.dissSquare().let { QqDiscoverCodec.parseDissSquare(it) }
-        if (keyword.isBlank()) return square
-        val hit = square.filter { it.title.contains(keyword, ignoreCase = true) }
-        return hit.ifEmpty { square }
+        return QqDiscoverCodec.filterDissSquare(square, keyword)
+    }
+
+    /** QQ 歌单广场热门（与关键词无关，仅在用户点「查看热门歌单」时展示，UI 会明确标注） */
+    suspend fun qqHotPlaylists(): Fetched<List<CollectionCard>> = withContext(Dispatchers.IO) {
+        val key = "col|${SearchType.SHEET}|${Src.QQ_ACCT}|hot"
+        get(key)?.let { return@withContext Fetched(it as List<CollectionCard>, true) }
+        val out = try {
+            QqDiscoverCodec.parseDissSquare(requireQq().dissSquare())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            fail(e, "加载 QQ 热门歌单")
+        }
+        if (out.isNotEmpty()) put(key, out)
+        Fetched(out, false)
     }
 
     /** QQ 歌手搜索：单曲搜索结果聚合 + smartbox 歌手联想 */

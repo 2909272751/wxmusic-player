@@ -33,7 +33,9 @@ class MediaHttpFactory(
     context: Context,
     private val client: OkHttpClient,
     private val ua: String,
-    cacheRoot: File
+    cacheRoot: File,
+    /** v2.0.3：播放缓存上限（来自设置 maxCacheMb；只在 SimpleCache 首次创建时生效，修改设置后下次启动应用） */
+    maxCacheBytes: Long = MAX_CACHE_BYTES
 ) : DataSource.Factory {
 
     companion object {
@@ -44,15 +46,25 @@ class MediaHttpFactory(
         fun refererFor(url: String): String? = MediaReferer.forUrl(url)
 
         @Volatile private var simpleCache: SimpleCache? = null
+        @Volatile private var activeLimitBytes: Long = MAX_CACHE_BYTES
 
+        /**
+         * 取（或首次创建）播放缓存。容量只在**首次创建**时按设置生效；之后修改设置不热切换
+         * （CacheDataSource 可能正在使用旧实例，强行释放有崩溃风险），设置页会提示「下次启动生效」。
+         */
         @Synchronized
         fun cacheFor(root: File, maxBytes: Long = MAX_CACHE_BYTES): SimpleCache {
             simpleCache?.let { return it }
             val dir = File(root, "media_cache").apply { mkdirs() }
-            val sc = SimpleCache(dir, LeastRecentlyUsedCacheEvictor(maxBytes))
+            val bytes = maxBytes.coerceIn(64L * 1024 * 1024, 4096L * 1024 * 1024)
+            activeLimitBytes = bytes
+            val sc = SimpleCache(dir, LeastRecentlyUsedCacheEvictor(bytes))
             simpleCache = sc
             return sc
         }
+
+        /** 当前实际生效的上限（字节）——设置页用于显示「本次运行上限」 */
+        fun activeLimitBytes(): Long = activeLimitBytes
 
         fun cachedBytes(root: File): Long = cacheFor(root).cacheSpace
 
@@ -177,7 +189,7 @@ class MediaHttpFactory(
         }
     }
 
-    private val cache: Cache = cacheFor(cacheRoot)
+    private val cache: Cache = cacheFor(cacheRoot, maxCacheBytes)
 
     /** HttpDataSource 包装：open 前按 URL 给 DataSpec 注入 Referer 头 */
     private class RefererHttpDataSource(private val delegate: HttpDataSource) : HttpDataSource {

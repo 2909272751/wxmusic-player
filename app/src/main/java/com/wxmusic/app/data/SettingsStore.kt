@@ -30,7 +30,9 @@ data class AppSettings(
     /** v2.0.0：首页显示的来源（默认 自动/酷我/网易云/咪咕/QQ账号；其余默认关闭，用户可在音源管理打开） */
     val enabledSources: List<String> = Sources.DEFAULT_HOME_KEYS,
     /** v2.0.0：性能模式（关闭实时模糊 Haze，回退静态玻璃）；默认关闭（自动检测低端机见 WxApp） */
-    val perfMode: Boolean = false
+    val perfMode: Boolean = false,
+    /** v2.0.3：最大播放缓存（MB），只限制在线播放/封面/歌词缓存，下载不受上限；修改后下次启动生效 */
+    val maxCacheMb: Int = com.wxmusic.app.core.MediaCachePolicy.DEFAULT_MB
 )
 
 class SettingsStore(app: Context) {
@@ -61,7 +63,8 @@ class SettingsStore(app: Context) {
         batteryTipShown = prefs.getBoolean("batteryTipShown", false),
         sourceOrder = prefs.getString("sourceOrder", null)?.split(",")?.filter { it.isNotBlank() }?.let { Sources.normalizeSourceOrder(it) } ?: Sources.normalizeSourceOrder(emptyList()),
         enabledSources = prefs.getString("enabledSources", null)?.split(",")?.filter { it.isNotBlank() }?.toSet()?.toList() ?: Sources.DEFAULT_HOME_KEYS,
-        perfMode = prefs.getBoolean("perfMode", false)
+        perfMode = prefs.getBoolean("perfMode", false),
+        maxCacheMb = com.wxmusic.app.core.MediaCachePolicy.normalizeMb(prefs.getInt("maxCacheMb", com.wxmusic.app.core.MediaCachePolicy.DEFAULT_MB))
     )
 
     @Synchronized
@@ -84,6 +87,7 @@ class SettingsStore(app: Context) {
             .putString("sourceOrder", next.sourceOrder.joinToString(","))
             .putString("enabledSources", next.enabledSources.joinToString(","))
             .putBoolean("perfMode", next.perfMode)
+            .putInt("maxCacheMb", com.wxmusic.app.core.MediaCachePolicy.clampMb(next.maxCacheMb))
             .apply()
         _state.value = next
         return next
@@ -153,4 +157,11 @@ class SettingsStore(app: Context) {
     }
 
     fun setPerfMode(on: Boolean) = update { it.copy(perfMode = on) }
+
+    /** v2.0.3：设置最大播放缓存（clamp 64MB–4GB）；SimpleCache 已创建时本次运行不热切换 → 下次启动生效 */
+    fun setMaxCacheMb(mb: Int): Int {
+        val v = com.wxmusic.app.core.MediaCachePolicy.clampMb(mb)
+        update { it.copy(maxCacheMb = v) }
+        return v
+    }
 }

@@ -128,6 +128,53 @@ class QqDiscoverCodecTest {
         assertTrue(empty.isEnd && empty.songs.isEmpty())
     }
 
+    @Test fun filterDissSquare_relevance() {
+        fun card(id: String, title: String, creator: String, desc: String = "") =
+            com.wxmusic.app.core.CollectionCard(id = id, title = title, artist = creator, description = desc, source = Src.QQ_ACCT)
+        val items = listOf(
+            card("1", "粤语金曲精选", "小明", "粤语 经典 老歌"),
+            card("2", "周杰伦 情歌合集", "杰迷", ""),
+            card("3", "摇滚之夜", "摇滚青年", ""),
+            card("4", "睡前轻音乐", "小睡眠", "")
+        )
+        // 相关：只保留命中项
+        assertEquals(listOf("1"), QqDiscoverCodec.filterDissSquare(items, "粤语").map { it.id })
+        assertEquals(listOf("2"), QqDiscoverCodec.filterDissSquare(items, "周杰伦").map { it.id })
+        assertEquals(listOf("3"), QqDiscoverCodec.filterDissSquare(items, "摇滚").map { it.id })
+        // 不相关：空
+        assertTrue(QqDiscoverCodec.filterDissSquare(items, "zzzzqq").isEmpty())
+        // 多 token：摇滚（名称 +4）优先于粤语（简介 +1）
+        assertEquals(listOf("3", "1"), QqDiscoverCodec.filterDissSquare(items, "摇滚 经典").map { it.id })
+        // 创建者匹配（+2）
+        assertEquals(listOf("4"), QqDiscoverCodec.filterDissSquare(items, "小睡眠").map { it.id })
+        // 空查询：返回全部
+        assertEquals(4, QqDiscoverCodec.filterDissSquare(items, "  ").size)
+        // 全角/标点归一化：全角字母与标点
+        assertEquals(listOf("2"), QqDiscoverCodec.filterDissSquare(items, "周杰伦！").map { it.id })
+        // 完全等于 +8 > 只包含：名称为「摇滚」的排最前
+        val exact = items + card("5", "摇滚", "某人")
+        assertEquals("5", QqDiscoverCodec.filterDissSquare(exact, "摇滚").first().id)
+        // 同 id 去重
+        val dup = items + card("1", "粤语金曲精选", "小明")
+        assertEquals(1, QqDiscoverCodec.filterDissSquare(dup, "粤语").size)
+    }
+
+    @Test fun mediaCachePolicy_clampAndFormat() {
+        assertEquals(256, com.wxmusic.app.core.MediaCachePolicy.normalizeMb(null))
+        assertEquals(256, com.wxmusic.app.core.MediaCachePolicy.normalizeMb(0))
+        assertEquals(256, com.wxmusic.app.core.MediaCachePolicy.clampMb(0))
+        assertEquals(64, com.wxmusic.app.core.MediaCachePolicy.clampMb(32))
+        assertEquals(4096, com.wxmusic.app.core.MediaCachePolicy.clampMb(99999))
+        assertEquals(512, com.wxmusic.app.core.MediaCachePolicy.clampMb(512))
+        assertEquals(256L * 1024 * 1024, com.wxmusic.app.core.MediaCachePolicy.bytesOf(256))
+        assertEquals("128 MB", com.wxmusic.app.core.MediaCachePolicy.label(128))
+        assertEquals("1 GB", com.wxmusic.app.core.MediaCachePolicy.label(1024))
+        assertEquals("2 GB", com.wxmusic.app.core.MediaCachePolicy.label(2048))
+        assertTrue(com.wxmusic.app.core.MediaCachePolicy.isOption(512))
+        assertFalse(com.wxmusic.app.core.MediaCachePolicy.isOption(300))
+        assertEquals(256, com.wxmusic.app.core.MediaCachePolicy.mbOf(256L * 1024 * 1024))
+    }
+
     @Test fun playCountText_formats() {
         assertEquals("1.2亿", QqDiscoverCodec.playCountText(123_456_789L))
         assertEquals("8.6万", QqDiscoverCodec.playCountText(85_801L))

@@ -88,6 +88,7 @@ import androidx.compose.ui.unit.sp
 import com.wxmusic.app.BuildConfig
 import com.wxmusic.app.WxApp
 import com.wxmusic.app.core.ApiException
+import com.wxmusic.app.core.MediaCachePolicy
 import com.wxmusic.app.core.Quality
 import com.wxmusic.app.core.SourceDef
 import com.wxmusic.app.core.Sources
@@ -132,6 +133,9 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
     var coverCacheBytes by remember { mutableStateOf(0L) }
     var lyricCacheBytes by remember { mutableStateOf(0L) }
     var urlCacheCount by remember { mutableStateOf(0) }
+    // v2.0.3：已下载音乐占用（只展示，不设上限、不提供删除入口）
+    val locals by app.store.local.collectAsStateWithLifecycle()
+    val downloadedBytes = remember(locals) { locals.sumOf { it.localSize } }
     val cacheDir = remember { java.io.File(ctx.cacheDir, "wx_cache") }
     val coverDir = remember { java.io.File(ctx.filesDir, LibraryStore_COVER) }
     suspend fun refreshStats() {
@@ -573,18 +577,60 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
             }
         }
 
-        // ============ 缓存管理 ============
+        // ============ 缓存与存储（v2.0.3：播放缓存上限可调；下载不设上限） ============
         item(key = "cache") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "09", title = "缓存", subtitle = null) {
-                CacheRow("播放缓存", Text.fmtSize(mediaCacheBytes).ifBlank { "0 KB" }, Palette.Accent2) { confirmClear = "media" }
+            SectionCard(Modifier.padding(horizontal = 16.dp), index = "09", title = "缓存与存储", subtitle = "播放缓存上限可调 · 下载空间不设上限") {
+                CacheRow("播放缓存", Text.fmtSize(mediaCacheBytes).ifBlank { "0 KB" } + " / 上限 " + MediaCachePolicy.label(s.maxCacheMb), Palette.Accent2) { confirmClear = "media" }
                 CacheRow("封面缓存", Text.fmtSize(coverCacheBytes).ifBlank { "0 KB" }, Palette.Gold) { confirmClear = "cover" }
                 CacheRow("歌词缓存", Text.fmtSize(lyricCacheBytes).ifBlank { "0 KB" }, Palette.Good) { confirmClear = "lyric" }
                 CacheRow("播放地址缓存", "$urlCacheCount / 160 条", Palette.Accent) { confirmClear = "url" }
+                Spacer(Modifier.height(12.dp))
+                Text("最大播放缓存空间", color = Palette.TextPrimary, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                Spacer(Modifier.height(8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (mb in MediaCachePolicy.OPTIONS_MB) {
+                        val on = s.maxCacheMb == mb
+                        val shape = RoundedCornerShape(50)
+                        Box(
+                            Modifier.pressScale(0.93f, true) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                app.settings.setMaxCacheMb(mb)
+                                val active = runCatching { MediaHttpFactory.activeLimitBytes() }.getOrDefault(0L)
+                                app.showToast(
+                                    if (active > 0 && active != MediaCachePolicy.bytesOf(mb)) "已设为 ${MediaCachePolicy.label(mb)} · 下次启动生效"
+                                    else "最大播放缓存：${MediaCachePolicy.label(mb)}"
+                                )
+                            }.clip(shape)
+                                .background(if (on) Palette.Accent.copy(alpha = 0.20f) else Color(0x0FFFFFFF))
+                                .border(1.dp, if (on) Palette.Accent.copy(alpha = 0.7f) else Palette.LineStrong, shape)
+                                .padding(horizontal = 13.dp, vertical = 7.dp)
+                        ) {
+                            Text(MediaCachePolicy.label(mb), color = if (on) Palette.Accent2 else Palette.TextSecondary, style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (on) FontWeight.Bold else FontWeight.Normal))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "· 修改后下次启动生效（播放过程中不热切换上限，避免缓存中断）\n· 只限制在线播放音频 / 封面 / 歌词缓存；下载到手机的音乐不受此上限限制（下载空间不设上限）",
+                    color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp)
+                )
                 Spacer(Modifier.height(10.dp))
+                Hairline()
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text("已下载音乐", color = Palette.TextPrimary, style = MaterialTheme.typography.titleSmall)
+                        Text(Text.fmtSize(downloadedBytes).ifBlank { "0 KB" } + " · 不受播放缓存上限限制", color = Palette.Good, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+                    }
+                    Text("不设上限", color = Palette.TextTertiary, style = MaterialTheme.typography.labelMedium)
+                }
+                Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GhostButton("刷新", Modifier.weight(1f)) { tick++ }
                     GhostButton("清空全部缓存", Modifier.weight(1f), color = Color(0xFFFFC9D0), fill = Palette.Bad.copy(alpha = 0.12f), borderColor = Palette.Bad.copy(alpha = 0.45f)) { confirmClear = "all" }
                 }
+                Spacer(Modifier.height(6.dp))
+                Text("「清空全部缓存」只删除播放/封面/歌词/地址缓存，不会删除已下载的音乐文件", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall)
             }
         }
 

@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -165,6 +166,17 @@ fun DiscoverResults(app: WxApp, type: Int, query: String, source: String) {
     var cols by remember { mutableStateOf<List<CollectionCard>>(emptyList()) }
     var artists by remember { mutableStateOf<List<ArtistCard>>(emptyList()) }
     var tick by remember { mutableIntStateOf(0) }
+    // v2.0.3：QQ 歌单没有关键词命中时，不混入热门；用户可点「查看热门歌单」单独看（明确标注与关键词无关）
+    var hotMode by remember(type, query, source) { mutableStateOf(false) }
+    var hotCols by remember(type, query, source) { mutableStateOf<List<CollectionCard>>(emptyList()) }
+    var hotLoading by remember(type, query, source) { mutableStateOf(false) }
+    LaunchedEffect(hotMode) {
+        if (hotMode && hotCols.isEmpty() && !hotLoading) {
+            hotLoading = true
+            runCatching { app.discover.qqHotPlaylists() }.onSuccess { hotCols = it.value }
+            hotLoading = false
+        }
+    }
     LaunchedEffect(type, query, tick, source) {
         if (query.isBlank()) { cols = emptyList(); artists = emptyList(); st = DiscoverResultState.Ok(false); return@LaunchedEffect }
         val cachedBefore = app.discover.peekCached(
@@ -211,12 +223,43 @@ fun DiscoverResults(app: WxApp, type: Int, query: String, source: String) {
                         app.discoverNav.open(DetailTarget(DetailKind.ARTIST, CollectionCard(id = a.id, title = a.name, artist = "歌手", artwork = a.avatar, worksNum = a.worksNum, source = a.source.ifBlank { "kuwo" }), a.source.ifBlank { "kuwo" }, artist = a))
                     }
                 }
+                // QQ 账号歌单：查看热门（与关键词无关，明确标注）
+                source == com.wxmusic.app.core.Src.QQ_ACCT && type == 2 && hotMode -> Column {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "热门歌单 · 与关键词「${query}」无关（QQ 官方已关闭歌单关键词搜索）",
+                            color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp), modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            "返回搜索结果", color = Palette.Accent2, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            modifier = Modifier.pressScale(0.94f, true) { hotMode = false }.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    if (hotLoading) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalArrangement = Arrangement.Center) { BouncingDots(); Spacer(Modifier.width(10.dp)); Text("正在加载热门歌单…", color = Palette.TextTertiary, style = MaterialTheme.typography.bodySmall) }
+                    } else {
+                        CollectionGridRow(cards = hotCols) { c -> app.discoverNav.open(target(c)) }
+                    }
+                }
+                // QQ 账号歌单：没有关键词命中 → 空态 + 「查看热门歌单」按钮（不混入无关热门）
+                source == com.wxmusic.app.core.Src.QQ_ACCT && type == 2 && cols.isEmpty() -> Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 26.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Rounded.PlaylistAdd, null, tint = Palette.Accent2.copy(alpha = 0.8f), modifier = Modifier.size(34.dp))
+                    Spacer(Modifier.height(12.dp))
+                    Text("没有找到与「${query}」相关的 QQ 歌单", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "QQ 官方已关闭歌单关键词搜索，这里按名称 / 创建者 / 简介匹配「歌单广场」候选。可换个关键词，或直接浏览热门歌单。",
+                        color = Palette.TextTertiary, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, lineHeight = 18.sp
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    GradientButton("查看热门歌单（与关键词无关）") { hotMode = true }
+                }
                 cols.isEmpty() -> StateMessage(title = "没有找到相关${if (type == 1) "专辑" else "歌单"}", subtitle = "换个关键词试试", icon = { Icon(Icons.Rounded.PlaylistAdd, null, tint = Palette.Accent2, modifier = Modifier.size(26.dp)) })
                 else -> Column {
                     DiscoverCacheHint(s.cached, source)
                     if (source == com.wxmusic.app.core.Src.QQ_ACCT && type == 2) {
                         Text(
-                            "QQ 账号音源：官方已关闭歌单关键词搜索，这里按名称从「歌单广场 · 热门」筛选（未命中时展示热门榜）",
+                            "QQ 账号音源：官方已关闭歌单关键词搜索，以下按名称 / 创建者 / 简介从「歌单广场」匹配",
                             color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
                         )

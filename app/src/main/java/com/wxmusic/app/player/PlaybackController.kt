@@ -163,7 +163,7 @@ class PlaybackController(private val app: WxApp) {
 
     val player: ExoPlayer by lazy {
         val ok = com.wxmusic.app.data.Http.forMedia()
-        val httpFactory = MediaHttpFactory(app, ok, ApiClient.UA, app.cacheDir)
+        val httpFactory = MediaHttpFactory(app, ok, ApiClient.UA, app.cacheDir, app.settings.state.value.maxCacheMb * 1024L * 1024L)
         val factory = DefaultMediaSourceFactory(httpFactory)
         ExoPlayer.Builder(app)
             .setMediaSourceFactory(factory)

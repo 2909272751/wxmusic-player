@@ -167,9 +167,52 @@ object QqDiscoverCodec {
                 artist = str(o["creator"].obj()?.get("name")).ifBlank { "QQ音乐" },
                 artwork = httpsUrl(str(o["imgurl"])),
                 playCount = playCountText(long(o["listennum"])),
+                description = str(o["introduction"]),
                 source = Src.QQ_ACCT
             )
         }
+    }
+
+    /**
+     * 歌单广场本地相关性筛选（v2.0.3）：QQ 官方已关闭歌单关键词搜索，只能从「歌单广场」候选里按词筛选。
+     * - 规范化：全角→半角、统一小写、标点转空格、去多余空白；查询按空白拆 token；
+     * - 评分：名称完全等于查询 +8；名称包含某 token +4；创建者包含 +2；简介包含 +1；
+     * - **只保留 score>0**，按分数从高到低（同分保持原顺序），按 id 去重；
+     * - 空查询返回原列表（不筛选）。
+     */
+    fun filterDissSquare(items: List<CollectionCard>, query: String): List<CollectionCard> {
+        val q = normalizeText(query)
+        if (q.isBlank()) return items
+        val tokens = q.split(' ').filter { it.isNotBlank() }.distinct()
+        val scored = ArrayList<Pair<Int, CollectionCard>>()
+        for (c in items) {
+            val title = normalizeText(c.title)
+            val creator = normalizeText(c.artist)
+            val desc = normalizeText(c.description)
+            var score = 0
+            if (title == q) score += 8
+            for (t in tokens) {
+                if (title.contains(t)) score += 4
+                if (creator.contains(t)) score += 2
+                if (desc.contains(t)) score += 1
+            }
+            if (score > 0) scored += score to c
+        }
+        return scored.sortedByDescending { it.first }.map { it.second }.distinctBy { it.id }
+    }
+
+    /** 全角→半角 + 小写 + 标点转空格 + 折叠空白（中文标点也视为分隔符） */
+    fun normalizeText(s: String): String {
+        val sb = StringBuilder(s.length)
+        for (ch in s) {
+            val c = when {
+                ch in '\uFF01'..'\uFF5E' -> (ch.code - 0xFEE0).toChar()
+                ch == '\u3000' -> ' '
+                else -> ch
+            }
+            sb.append(if (c.isLetterOrDigit()) c.lowercaseChar() else ' ')
+        }
+        return sb.toString().replace(Regex("\\s+"), " ").trim()
     }
 
     /** 歌单详情：root.req_0.data = {dirinfo:{title, songnum, picurl, desc, creator}, songlist:[...]}；[page] 从 1 开始 */
