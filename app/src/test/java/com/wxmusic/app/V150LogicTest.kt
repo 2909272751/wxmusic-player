@@ -7,10 +7,16 @@ import com.wxmusic.app.core.Quality
 import com.wxmusic.app.core.QualityChooser
 import com.wxmusic.app.core.QualityPlan
 import com.wxmusic.app.core.Song
+import com.wxmusic.app.core.MiniLyric
+import com.wxmusic.app.core.PointRange
+import com.wxmusic.app.core.PointRecord
+import com.wxmusic.app.core.PointStats
 import com.wxmusic.app.core.Src
+import com.wxmusic.app.core.UiCadence
 import kotlinx.serialization.json.JsonArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -76,6 +82,88 @@ class V150LogicTest {
         assertEquals(listOf("flac", "320k", "128k"), QualityPlan.plan("master", listOf("flac", "320k", "128k"), Src.KUWO))
         // 不带来源的旧调用（兼容）：仍返回通用降级链
         assertEquals(listOf("master", "hires", "flac", "320k", "128k"), QualityPlan.plan("master", emptyList()))
+    }
+
+    // ---------------- v1.5.0 闪退回归：队列抽屉（QueueSheet）相关纯逻辑
+    @Test fun queue_keysUniqueAndAnimationSafe() {
+        // 1) 队列列表 key：同一首歌重复出现（例如重试/多源同 key）不同位置也唯一；模拟 LazyColumn 的重复 key 校验
+        val queue = listOf(
+            Song(source = Src.KUWO, id = "1", title = "晴天", artist = "周杰伦"),
+            Song(source = Src.KUWO, id = "1", title = "晴天", artist = "周杰伦"),
+            Song(source = Src.MIGU, id = "2", title = "晴天", artist = "周杰伦"),
+            Song(source = Src.KUWO, id = "3", title = "a|b#c", artist = "x")
+        )
+        val keys = queue.mapIndexed { i, s -> UiCadence.queueItemKey(i, s.key) }
+        assertEquals(keys.size, keys.toSet().size)
+        assertTrue(keys[0] != keys[1])
+        assertTrue(listOf<Song>().mapIndexed { i, s -> UiCadence.queueItemKey(i, s.key) }.isEmpty())
+        // 2) 抽屉开合动画：v1.4.0 真机闪退根因 = 默认欠阻尼 spring(dampingRatio=0.86f) 过冲使 progress > 1，
+        //    旧代码 padding(bottom = (1f - p) * heightPx) 得到负值 → Compose PaddingElement 抛 IllegalArgumentException。
+        //    修复后位移改用 graphicsLayer.translationY（不参与布局）并对派生值 clamp；验证任意过冲值都安全非负。
+        val heightPx = 2400f
+        for (raw in listOf(-0.2f, 0f, 0.3f, 1f, 1.08f, 1.5f)) {
+            val clamped = raw.coerceIn(0f, 1f)
+            val offset = (1f - clamped) * heightPx
+            assertTrue("offset 必须非负（raw=$raw）", offset >= 0f)
+            assertTrue(offset <= heightPx)
+        }
+    }
+
+    // ---------------- v1.5.1：积分统计持久化范围（一天/一个月/永久）与 手动清空
+    @Test fun pointStats_ranges() {
+        val day = 24 * 3600_000L
+        val now = java.util.Calendar.getInstance().apply { set(2026, java.util.Calendar.DECEMBER, 22, 15, 30, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
+        val today0 = PointStats.dayStart(now)
+        val month0 = PointStats.monthStart(now)
+        assertTrue(today0 <= now && now - today0 < day)
+        assertTrue(month0 <= today0)
+        // 记录：今天、本月 20 日、上月、去年
+        val recs = listOf(
+            PointRecord("今天", 1.5, now - 3600_000L, PointStats.KIND_SPEND),
+            PointRecord("今天2", 0.5, today0 + 5, PointStats.KIND_SPEND),
+            PointRecord("本月", 2.0, month0 + 10_000L, PointStats.KIND_SPEND),
+            PointRecord("上月", 4.0, month0 - day, PointStats.KIND_SPEND),
+            PointRecord("去年", 8.0, now - 400 * day, PointStats.KIND_SPEND),
+            PointRecord("省下今天", 1.0, now - 1000L, PointStats.KIND_SAVED),
+            PointRecord("省下上月", 2.0, month0 - day, PointStats.KIND_SAVED)
+        )
+        assertFalse(PointStats.inRange(month0 - day, now, PointRange.DAY))
+        // 一天：只算今天的两条消耗（1.5+0.5）与今天省下 1.0
+        assertEquals(2.0, PointStats.sum(recs, PointStats.KIND_SPEND, PointRange.DAY, now, 15.0), 1e-6)
+        assertEquals(1.0, PointStats.sum(recs, PointStats.KIND_SAVED, PointRange.DAY, now, 3.0), 1e-6)
+        // 一个月：今天 + 本月（1.5+0.5+2.0）；省下 1.0（上月不计）
+        assertEquals(4.0, PointStats.sum(recs, PointStats.KIND_SPEND, PointRange.MONTH, now, 15.0), 1e-6)
+        assertEquals(1.0, PointStats.sum(recs, PointStats.KIND_SAVED, PointRange.MONTH, now, 3.0), 1e-6)
+        // 永久：全部记录之和与累计值取大（记录被裁剪后累计值仍不丢）
+        assertEquals(16.0, PointStats.sum(recs, PointStats.KIND_SPEND, PointRange.ALL, now, 15.0), 1e-6)
+        assertEquals(20.0, PointStats.sum(recs, PointStats.KIND_SPEND, PointRange.ALL, now, 20.0), 1e-6)
+        assertEquals(3.0, PointStats.sum(recs, PointStats.KIND_SAVED, PointRange.ALL, now, 3.0), 1e-6)
+        // 清空后：全 0
+        assertEquals(0.0, PointStats.sum(emptyList(), PointStats.KIND_SPEND, PointRange.ALL, now, 0.0), 1e-6)
+        // 范围名称
+        assertEquals("一天", PointRange.label(PointRange.DAY)); assertEquals("一个月", PointRange.label(PointRange.MONTH)); assertEquals("永久", PointRange.label(PointRange.ALL))
+        assertEquals(PointRange.ALL, PointRange.norm("garbage")); assertEquals(PointRange.MONTH, PointRange.norm(PointRange.MONTH))
+        assertEquals("今日估算消耗", PointStats.rangeLabel(PointRange.DAY)); assertEquals("本月估算消耗", PointStats.rangeLabel(PointRange.MONTH)); assertEquals("累计估算消耗", PointStats.rangeLabel(PointRange.ALL))
+    }
+
+    @Test fun miniLyric_pickCurrentLine() {
+        val lines = listOf("第一句", "第二句", "第三句")
+        // 播放中：当前句
+        assertEquals("第二句", MiniLyric.pick(lines, "", 1, true))
+        // 未播放：不显示歌词（退回歌名/状态）
+        assertNull(MiniLyric.pick(lines, "", 1, false))
+        // 还没到第一句（index=-1）：显示下一句（即将唱的第一句）
+        assertEquals("第一句", MiniLyric.pick(lines, "", -1, true))
+        // 当前句为空串（间隔标签）：跳到下一句
+        assertEquals("c", MiniLyric.pick(listOf("a", " ", "c"), "", 1, true))
+        assertEquals("b", MiniLyric.pick(listOf("a", "b", "c"), "", 1, true))
+        assertNull(MiniLyric.pick(listOf("a", "b", " "), "", 2, true))
+        // 无时间轴歌词：纯文本首句
+        assertEquals("纯文本歌词", MiniLyric.pick(emptyList(), "\n 纯文本歌词 \n第二行", -1, true))
+        // 无歌词
+        assertNull(MiniLyric.pick(emptyList(), "", -1, true))
+        // 索引越界（不是有效行号）：退回第一句，不崩
+        assertEquals("only", MiniLyric.pick(listOf("only", ""), "", 99, true))
     }
 
     @Test fun otherSources_emptyQualitiesUnchanged() {

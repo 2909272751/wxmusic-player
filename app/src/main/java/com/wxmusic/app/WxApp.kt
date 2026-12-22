@@ -50,7 +50,8 @@ class WxApp : Application() {
     /** 官方 QQ 音乐账号音源：直连腾讯接口，不消耗万象积分 */
     val qqClient: QqClient by lazy { QqClient() }
     val qqAccount: QqAccount by lazy { QqAccount(this, qqClient) }
-    val ledger = PointLedger()
+    /** 积分统计账本（持久化到 filesDir/point_stats.json） */
+    val ledger: PointLedger by lazy { PointLedger(File(filesDir, "point_stats.json")) }
     /** 相似歌曲 / 智能续播推荐仓库（懒加载，首次用到才创建） */
     val recommender: RecommendRepository by lazy { RecommendRepository(api, ledger, store) }
     /** 听歌历史（最近 200 首，含完播/跳过；持久化；首次用到才读取） */

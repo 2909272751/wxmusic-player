@@ -119,7 +119,9 @@ import kotlinx.coroutines.launch
 internal fun PointsPill(app: WxApp) {
     val total by app.ledger.total.collectAsStateWithLifecycle()
     val saved by app.ledger.savedPoints.collectAsStateWithLifecycle()
+    val range by app.ledger.range.collectAsStateWithLifecycle()
     var open by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
     val history by app.ledger.history.collectAsStateWithLifecycle()
     Box {
         Row(
@@ -127,7 +129,7 @@ internal fun PointsPill(app: WxApp) {
                 .pressScale(0.94f, true) { open = true }.padding(horizontal = 11.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Rounded.Bolt, null, tint = Palette.Accent2, modifier = Modifier.size(15.dp))
+            Icon(Icons.Rounded.Bolt, "积分消耗估算", tint = Palette.Accent2, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(3.dp))
             Text("≈${total.fmtPts()}", color = Palette.TextPrimary, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
         }
@@ -135,31 +137,53 @@ internal fun PointsPill(app: WxApp) {
             androidx.compose.ui.window.Dialog(onDismissRequest = { open = false }) {
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Palette.Surface).border(1.dp, Palette.LineStrong, RoundedCornerShape(28.dp)).padding(20.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Eyebrow("ESTIMATE", Palette.Accent2, Modifier.weight(1f))
+                        Eyebrow("ESTIMATE · ${com.wxmusic.app.core.PointRange.label(range)}", Palette.Accent2, Modifier.weight(1f))
                         RoundIconButton(size = 32.dp, background = Color(0x0FFFFFFF), onClick = { open = false }) { Icon(Icons.Rounded.Close, "关闭", tint = Palette.TextSecondary, modifier = Modifier.size(17.dp)) }
                     }
                     Spacer(Modifier.height(6.dp))
                     Text("积分消耗估算", style = MaterialTheme.typography.headlineSmall, color = Palette.TextPrimary)
+                    Spacer(Modifier.height(12.dp))
+                    // 统计范围：一天 / 一个月 / 永久（持久化，重启不清零）
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (r in com.wxmusic.app.core.PointRange.LIST) {
+                            val sel = range == r
+                            Box(
+                                Modifier.weight(1f).clip(CircleShape).background(if (sel) Palette.TextPrimary else Color(0x0DFFFFFF)).border(1.dp, if (sel) Color.Transparent else Palette.LineStrong, CircleShape)
+                                    .pressScale(0.95f, true) { app.ledger.setRange(r) }.padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) { Text(com.wxmusic.app.core.PointRange.label(r), color = if (sel) Palette.Ink else Palette.TextSecondary, style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.SemiBold)) }
+                        }
+                    }
                     Spacer(Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MiniStat("累计估算消耗", "≈${total.fmtPts()}", Palette.Accent2, Modifier.weight(1f))
+                        MiniStat(com.wxmusic.app.core.PointStats.rangeLabel(range), "≈${total.fmtPts()}", Palette.Accent2, Modifier.weight(1f))
                         MiniStat("缓存/本地省下", "≈${saved.fmtPts()}", Palette.Good, Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(14.dp))
-                    Text("自动搜索 ≈1.5–2 分/次 · 单源 0.5–1 分/次 · 解析 0.5–1 分/首\n入库、命中入库记录、本地文件：0 积分", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary, lineHeight = 19.sp)
+                    Text("自动搜索 ≈1.5–2 分/次 · 单源 0.5–1 分/次 · 解析 0.5–1 分/首\n入库、命中入库记录、本地文件：0 积分 · 统计已持久化，重启不清零", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary, lineHeight = 19.sp)
                     if (history.isNotEmpty()) {
                         Spacer(Modifier.height(14.dp))
                         Hairline()
                         Spacer(Modifier.height(10.dp))
                         for (h in history.take(6)) {
                             Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(h.label, color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                Text(h.label, color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text("-${h.points.fmtPts()}", color = Palette.Accent2, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
                             }
                         }
                     }
+                    Spacer(Modifier.height(12.dp))
+                    GhostButton("清空统计", Modifier.fillMaxWidth(), color = Palette.Bad, borderColor = Palette.Bad.copy(alpha = 0.45f)) { confirmClear = true }
                 }
             }
+        }
+        if (confirmClear) {
+            ConfirmDialog(
+                title = "清空积分统计？", message = "将清空全部消耗/省下记录与累计值（不可恢复），当前统计范围保持不变。",
+                confirmText = "清空", danger = true,
+                onConfirm = { confirmClear = false; app.ledger.reset(); app.showToast("已清空积分统计") },
+                onDismiss = { confirmClear = false }
+            )
         }
     }
 }

@@ -180,8 +180,7 @@ fun SearchPage(
                         Icon(Icons.Rounded.Settings, "设置", tint = Palette.TextPrimary, modifier = Modifier.size(19.dp))
                     }
                 }
-                Spacer(Modifier.height(12.dp))
-                Text("今夜，听点什么", style = MaterialTheme.typography.displayMedium, color = Palette.TextPrimary)
+                // v1.5.1：去掉「今夜，听点什么」大标题（首页不需要），标题行下方直接是搜索框（离线提示条仍保留）
                 if (!online) {
                     Spacer(Modifier.height(12.dp))
                     Row(
@@ -193,7 +192,7 @@ fun SearchPage(
                         Text("离线中 · 入库记录与已下载文件仍可 0 积分播放", color = Palette.Warn, style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(14.dp))
             }
         }
 

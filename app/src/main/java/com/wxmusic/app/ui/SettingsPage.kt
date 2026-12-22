@@ -101,6 +101,8 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
     val s by app.settings.state.collectAsStateWithLifecycle()
     val ledger by app.ledger.total.collectAsStateWithLifecycle()
     val saved by app.ledger.savedPoints.collectAsStateWithLifecycle()
+    val ledgerRange by app.ledger.range.collectAsStateWithLifecycle()
+    var askClearLedger by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
@@ -400,16 +402,29 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
         // ============ 积分（紧凑两行） ============
         item(key = "points") {
             SectionCard(Modifier.padding(horizontal = 16.dp), index = "06", title = "积分", subtitle = null) {
+                // 统计范围：一天 / 一个月 / 永久（持久化到本机，重启不清零）
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    for (r in com.wxmusic.app.core.PointRange.LIST) {
+                        val sel = ledgerRange == r
+                        Box(
+                            Modifier.weight(1f).clip(RoundedCornerShape(50)).background(if (sel) Palette.TextPrimary else Color(0x0DFFFFFF)).border(1.dp, if (sel) Color.Transparent else Palette.LineStrong, RoundedCornerShape(50))
+                                .pressScale(0.95f, true) { app.ledger.setRange(r) }.padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) { Text(com.wxmusic.app.core.PointRange.label(r), color = if (sel) Palette.Ink else Palette.TextSecondary, style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.SemiBold)) }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    MiniStat("本机估算消耗", "≈${ledger.fmtPts()}", Palette.Accent2, Modifier.weight(1f))
+                    MiniStat(com.wxmusic.app.core.PointStats.rangeLabel(ledgerRange), "≈${ledger.fmtPts()}", Palette.Accent2, Modifier.weight(1f))
                     Spacer(Modifier.width(10.dp))
                     MiniStat("缓存/本地省下", "≈${saved.fmtPts()}", Palette.Good, Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("入库 / 命中入库记录 / 本地文件 / QQ账号音源：0 积分", color = Palette.Good, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    GhostButton("重置") { app.ledger.reset(); app.showToast("已重置积分估算") }
+                    Text("入库 / 命中入库记录 / 本地文件 / QQ账号音源：0 积分 · 统计已持久化", color = Palette.Good, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                 }
+                Spacer(Modifier.height(10.dp))
+                GhostButton("手动清空积分统计", Modifier.fillMaxWidth(), color = Palette.Bad, borderColor = Palette.Bad.copy(alpha = 0.45f)) { askClearLedger = true }
             }
         }
 
@@ -484,6 +499,15 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                 Text("数据：万象数据 API · QQ 音乐 · 酷我　|　播放/缓存：Media3 ExoPlayer · OkHttp · Coil · Jetpack Compose（Apache-2.0）", style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp), color = Palette.TextTertiary)
             }
         }
+    }
+
+    if (askClearLedger) {
+        ConfirmDialog(
+            title = "清空积分统计？", message = "将清空全部消耗/省下记录与累计值（不可恢复），当前统计范围（${com.wxmusic.app.core.PointRange.label(ledgerRange)}）保持不变。",
+            confirmText = "清空", danger = true,
+            onConfirm = { askClearLedger = false; app.ledger.reset(); app.showToast("已清空积分统计") },
+            onDismiss = { askClearLedger = false }
+        )
     }
 
     confirmClear?.let { which ->

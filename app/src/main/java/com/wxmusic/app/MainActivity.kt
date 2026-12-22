@@ -415,15 +415,17 @@ private fun BottomNav(pagePos: Float, activeDownloads: Int, onTab: (Int) -> Unit
 @Composable
 private fun NavItem(label: String, icon: ImageVector, active: Float, color: Color, modifier: Modifier = Modifier, badge: String? = null, onClick: () -> Unit) {
     // active ∈ [0,1]：随 pager 拖动连续变化 —— 图标颜色从暖灰过渡到琥珀、下划线宽度 4→16dp、文字淡入
+    // v1.5.1：图标放大（21→28dp，选中态再放大到 31dp），Tab 栏 4 个等宽项不再显得空；未选中也保留小圆点下划线位
     val tint = lerp(Palette.TextSecondary, color, active)
     val selected = active > 0.5f
+    val iconSize = 28.dp + 3.dp * active
     Column(
-        modifier = modifier.pressScale(0.92f, true, onClick).padding(vertical = 6.dp),
+        modifier = modifier.pressScale(0.92f, true, onClick).padding(vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(contentAlignment = Alignment.TopEnd) {
-                Icon(icon, label, tint = tint, modifier = Modifier.size(21.dp))
+                Icon(icon, label, tint = tint, modifier = Modifier.size(iconSize))
                 if (badge != null) {
                     Box(Modifier.clip(CircleShape).background(Palette.Bad).padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
                         Text(badge, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
@@ -434,12 +436,12 @@ private fun NavItem(label: String, icon: ImageVector, active: Float, color: Colo
                 Spacer(Modifier.width(5.dp))
                 Text(
                     label, color = if (selected) Palette.TextPrimary else Palette.TextSecondary,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontSize = 14.sp),
                     modifier = Modifier.alpha(((active - 0.2f) / 0.6f).coerceIn(0f, 1f))
                 )
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Box(Modifier.size(width = (4f + 12f * active).dp, height = 3.dp).clip(CircleShape).background(Palette.Accent.copy(alpha = active)))
+        Spacer(Modifier.height(3.dp))
+        Box(Modifier.size(width = (4f + 14f * active).dp, height = 3.dp).clip(CircleShape).background(Palette.Accent.copy(alpha = active)))
     }
 }

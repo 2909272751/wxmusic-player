@@ -554,7 +554,8 @@ private fun BottomSheetHost(onDismiss: () -> Unit, content: @Composable () -> Un
     val scope = rememberCoroutineScope()
     val progress = remember { Animatable(0f) }
     var closing by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { progress.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 380f, visibilityThreshold = 0.001f)) }
+    // 阻尼比 ≥ 1（无过冲）：progress 严格落在 [0,1]，避免 p>1 时 (1f - p) * 900f 之类的派生值变成负 padding / 反向位移
+    LaunchedEffect(Unit) { progress.animateTo(1f, spring(dampingRatio = 1f, stiffness = 340f, visibilityThreshold = 0.001f)) }
     val close: () -> Unit = {
         if (!closing) {
             closing = true
@@ -573,7 +574,7 @@ private fun BottomSheetHost(onDismiss: () -> Unit, content: @Composable () -> Un
             )
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .graphicsLayer { translationY = (1f - progress.value) * 900f }
+                    .graphicsLayer { translationY = (1f - progress.value.coerceIn(0f, 1f)) * 900f }
                     .clip(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
                     .background(Brush.verticalGradient(listOf(Color(0xFF1C1915), Color(0xFF0E0D11))))
                     .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
@@ -585,9 +586,9 @@ private fun BottomSheetHost(onDismiss: () -> Unit, content: @Composable () -> Un
                                 scope.launch { progress.snapTo((progress.value - drag / 900f).coerceIn(0f, 1f)) }
                             },
                             onDragEnd = {
-                                if (progress.value < 0.72f) close() else scope.launch { progress.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = 380f)) }
+                                if (progress.value < 0.72f) close() else scope.launch { progress.animateTo(1f, spring(dampingRatio = 1f, stiffness = 340f, visibilityThreshold = 0.001f)) }
                             },
-                            onDragCancel = { scope.launch { progress.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 380f)) } }
+                            onDragCancel = { scope.launch { progress.animateTo(1f, spring(dampingRatio = 1f, stiffness = 340f, visibilityThreshold = 0.001f)) } }
                         )
                     }
             ) {

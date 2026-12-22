@@ -213,8 +213,14 @@ fun MiniPlayerBar(app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifie
     val duration by app.playback.durationMs.collectAsStateWithLifecycle()
     val restored by app.playback.restored.collectAsStateWithLifecycle()
     val playMode by app.playback.playMode.collectAsStateWithLifecycle()
+    val lyricState by app.playback.lyric.collectAsStateWithLifecycle()
+    val lyricIdx by app.playback.lyricIndex.collectAsStateWithLifecycle()
     val song = current
     val tint = rememberAlbumColor(song)
+    // v1.5.1：播放时迷你条第二行显示当前歌词（无歌词/未播放/已还原待播时退回歌名/状态文案）
+    val lyricLine: String? = remember(lyricState, lyricIdx, isPlaying) {
+        com.wxmusic.app.core.MiniLyric.pick(lyricState.lines.map { it.text }, lyricState.plain, lyricIdx, isPlaying)
+    }
 
     AnimatedVisibility(
         visible = song != null,
@@ -254,9 +260,11 @@ fun MiniPlayerBar(app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifie
                                 restored && !isPlaying -> "上次播放到 ${com.wxmusic.app.core.Text.fmtTime((position / 1000).toInt())} · 点播放继续"
                                 resolving -> "正在解析播放地址…"
                                 buffering -> "缓冲中… · ${song.artist}"
+                                lyricLine != null -> lyricLine
                                 else -> song.artist
                             },
-                            color = if (restored && !isPlaying) Palette.Accent2 else Color(0xB8FFFFFF), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis
+                            color = when { restored && !isPlaying -> Palette.Accent2; lyricLine != null -> Palette.Accent2.copy(alpha = 0.95f); else -> Color(0xB8FFFFFF) },
+                            style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
                     // 播放模式（v1.5.0：自底部 Tab 栏移到迷你播放条，顺序 → 单曲 → 随机 循环切换）
@@ -311,9 +319,9 @@ fun NowPlayingSheet(app: WxApp, visible: Boolean, onCollapse: () -> Unit, onOpen
     LaunchedEffect(visible) {
         if (visible) {
             if (!rendered) { rendered = true; progress.snapTo(0f) }
-            progress.animateTo(1f, spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.001f))
+            progress.animateTo(1f, spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.001f))
         } else if (rendered) {
-            progress.animateTo(0f, spring(dampingRatio = 0.95f, stiffness = Spring.StiffnessMedium, visibilityThreshold = 0.001f))
+            progress.animateTo(0f, spring(dampingRatio = 1f, stiffness = Spring.StiffnessMedium, visibilityThreshold = 0.001f))
             rendered = false
             onHidden()
         }
@@ -333,8 +341,9 @@ fun NowPlayingSheet(app: WxApp, visible: Boolean, onCollapse: () -> Unit, onOpen
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                translationY = (1f - p) * heightPx
-                val s = 1f - (1f - p) * 0.05f
+                val pc = progress.value.coerceIn(0f, 1f)
+                translationY = (1f - pc) * heightPx
+                val s = 1f - (1f - pc) * 0.05f
                 scaleX = s; scaleY = s
             }
             .clipToBounds()
@@ -351,7 +360,7 @@ fun NowPlayingSheet(app: WxApp, visible: Boolean, onCollapse: () -> Unit, onOpen
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onCollapse()
                     } else {
-                        progress.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow))
+                        progress.animateTo(1f, spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow))
                     }
                 }
             },

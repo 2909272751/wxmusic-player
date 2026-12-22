@@ -23,4 +23,21 @@ object UiCadence {
         if (buffering) return BUFFERING_MS
         return PAUSED_MS
     }
+
+    /** 队列抽屉列表项唯一 key（位置 + song.key）：同 key 歌曲重复出现也不冲突（避免 LazyColumn 重复 key 异常） */
+    fun queueItemKey(position: Int, songKey: String): String = "$position#$songKey"
+}
+
+/** 迷你播放条歌词行（v1.5.1 纯逻辑，JVM 单测覆盖）：播放中优先当前句 → 下一句 → 纯文本首句；未播放/无歌词返回 null（界面退回歌名/状态） */
+object MiniLyric {
+    fun pick(lines: List<String>, plain: String, lyricIndex: Int, isPlaying: Boolean): String? {
+        if (!isPlaying) return null
+        val idx = if (lines.isNotEmpty() && lyricIndex in lines.indices) lyricIndex else -1
+        val cur = lines.getOrNull(idx)?.trim().orEmpty()
+        if (cur.isNotEmpty()) return cur
+        val next = lines.getOrNull(idx + 1)?.trim().orEmpty()
+        if (next.isNotEmpty()) return next
+        if (lines.isEmpty() && plain.isNotBlank()) return plain.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
+        return null
+    }
 }
