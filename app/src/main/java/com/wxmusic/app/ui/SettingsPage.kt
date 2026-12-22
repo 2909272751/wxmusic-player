@@ -158,8 +158,8 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize().verticalStretchOverscroll(listState).imePadding(),
-        contentPadding = PaddingValues(bottom = bottomContentPadding.calculateBottomPadding() + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(bottom = bottomContentPadding.calculateBottomPadding() + 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "stHeader") {
             Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp)) {
@@ -809,20 +809,20 @@ fun switchColors() = SwitchDefaults.colors(
 private fun SectionCard(modifier: Modifier = Modifier, index: String, title: String, subtitle: String?, content: @Composable () -> Unit) {
     Column(
         modifier = modifier.fillMaxWidth()
-            .glassSurface(RoundedCornerShape(26.dp)).glassHighlight(RoundedCornerShape(26.dp)).padding(18.dp)
+            .glassSurface(RoundedCornerShape(24.dp)).glassHighlight(RoundedCornerShape(24.dp)).padding(15.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(index, color = Palette.Accent, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp, fontSize = 12.sp))
             Spacer(Modifier.width(10.dp))
             Box(Modifier.width(18.dp).height(1.dp).background(Palette.Accent.copy(alpha = 0.6f)))
             Spacer(Modifier.width(10.dp))
-            Text(title, style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary)
+            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Palette.TextPrimary)
         }
         if (subtitle != null) {
             Spacer(Modifier.height(8.dp))
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary, lineHeight = 18.sp)
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(10.dp))
         content()
     }
 }

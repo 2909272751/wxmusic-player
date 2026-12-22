@@ -323,7 +323,7 @@ fun PlaylistSection(app: WxApp, nav: DiscoverNav, modifier: Modifier = Modifier)
             }
         }
         if (playlists.isEmpty()) {
-            StateMessage(title = "还没有歌单", subtitle = "点「新建歌单」，或在搜索/专辑/歌单页点「加入歌单」", icon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = Palette.Accent2, modifier = Modifier.size(28.dp)) }, actionText = "新建歌单", onAction = { creating = true }, accent = Palette.Accent2)
+            StateMessage(title = "还没有歌单", subtitle = "搜索页「加入歌单」或点下方新建", icon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = Palette.Accent2, modifier = Modifier.size(28.dp)) }, actionText = "新建歌单", onAction = { creating = true }, accent = Palette.Accent2)
         } else {
             for (pl in playlists) {
                 Row(

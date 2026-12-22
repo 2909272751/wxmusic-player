@@ -155,7 +155,7 @@ fun LibraryPage(app: WxApp, bottomContentPadding: PaddingValues, onGoSearch: () 
                     item(key = "recEmpty") {
                         StateMessage(
                             title = "还没有入库记录",
-                            subtitle = "点歌曲行尾的 ☆ 入库：0 积分，再次搜索优先命中",
+                            subtitle = "点行尾 ☆ 入库 · 0 积分",
                             icon = { Icon(Icons.Rounded.Star, null, tint = Palette.Good, modifier = Modifier.size(28.dp)) },
                             actionText = "去搜索", onAction = onGoSearch, accent = Palette.Good, modifier = Modifier.padding(horizontal = 8.dp)
                         )
@@ -188,7 +188,7 @@ fun LibraryPage(app: WxApp, bottomContentPadding: PaddingValues, onGoSearch: () 
                     item(key = "localEmpty") {
                         StateMessage(
                             title = "还没有下载到手机的歌",
-                            subtitle = "点歌曲行尾的下载按钮保存到 Music/${LibraryStore.ALBUM_DIR}/，播放 0 积分",
+                            subtitle = "点行尾下载 · 0 积分",
                             icon = { Icon(Icons.Rounded.FolderOpen, null, tint = Palette.Accent2, modifier = Modifier.size(28.dp)) },
                             actionText = "去搜索", onAction = onGoSearch, accent = Palette.Accent2, modifier = Modifier.padding(horizontal = 8.dp)
                         )
@@ -224,7 +224,7 @@ fun LibraryPage(app: WxApp, bottomContentPadding: PaddingValues, onGoSearch: () 
                     item(key = "taskEmpty") {
                         StateMessage(
                             title = "暂无下载任务",
-                            subtitle = "搜索时点歌曲行尾的下载按钮即可创建任务",
+                            subtitle = "搜索页点行尾下载即可",
                             icon = { Icon(Icons.Rounded.CloudDownload, null, tint = Palette.Accent, modifier = Modifier.size(28.dp)) },
                             accent = Palette.Accent, modifier = Modifier.padding(horizontal = 8.dp)
                         )

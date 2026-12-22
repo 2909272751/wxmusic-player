@@ -364,7 +364,7 @@ fun SearchPage(
             item(key = "empty") {
                 StateMessage(
                     title = "没有找到「${st.query}」",
-                    subtitle = "换个关键词或来源试试",
+                    subtitle = "换个关键词或来源",
                     icon = { Icon(Icons.Rounded.SearchOff, null, tint = Palette.Accent2, modifier = Modifier.size(28.dp)) },
                     actionText = "重试", onAction = { ctrl.retry(source) }, accent = Palette.Accent2, modifier = Modifier.padding(horizontal = 8.dp)
                 )
