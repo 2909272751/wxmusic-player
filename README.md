@@ -245,6 +245,14 @@ powershell -ExecutionPolicy Bypass -File .\build_release.ps1 -Debug     # debug 
 | --- | --- |
 | ![智能续播](docs/screenshots/39-v1.3-队列智能续播.png) | ![酷狗](docs/screenshots/29-v1.3-点播放从上次进度继续.png) |
 
+**v2.0.5 · ColorOS 流体云锁屏卡（真机）· 歌词主标题 · 心形深链**
+
+| 锁屏流体云：当前歌词为主标题 · 空心心形 | 点击 `wxmusic://media/like` 后心形实心 |
+| --- | --- |
+| ![流体云锁屏](docs/screenshots/101-v2.0.5-coloros-fluidcloud-lock.png) | ![心形已入库](docs/screenshots/102-v2.0.5-coloros-fluidcloud-heart.png) |
+
+> 真机 RMX5060（ColorOS 17，系统媒体流体云白名单已配置）：播放中锁屏卡片主标题为当前歌词、副标题「歌名 - 歌手」，系统心形随入库状态变化（`RATING`/`ratingUri`）；同版本修复了 v2.0.4 一点播放即崩溃的播放线程问题（详见验证记录 §21/§22）。
+
 **v2.0.0 · 液态玻璃（Haze 模糊 + 高光）· 滑动玻璃 pill · 配色统一 · 音源自定义**
 
 | 首页（统一墨黑+琥珀 · 烟黑玻璃导航 + 琥珀滑动 pill） | 曲库（同一暖色环境底 · pill 跟随） | 设置 · 03 音源管理（开关/排序/默认/首页隐藏） |
