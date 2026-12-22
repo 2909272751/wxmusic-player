@@ -527,7 +527,7 @@ private fun NowPlayingContent(
                 model = ImageRequest.Builder(ctx).data(model).crossfade(500).size(240).build(),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().blur(110.dp, BlurredEdgeTreatment.Unbounded).graphicsLayer { scaleX = 1.6f; scaleY = 1.6f; alpha = 0.50f }
+                modifier = Modifier.fillMaxSize().blur(48.dp, BlurredEdgeTreatment.Unbounded).graphicsLayer { scaleX = 1.6f; scaleY = 1.6f; alpha = 0.50f }
             )
         }
         Canvas(Modifier.fillMaxSize()) {
@@ -816,11 +816,8 @@ private fun LyricsMiniControls(app: WxApp, isPlaying: Boolean, busy: Boolean, po
             }
         }
         Spacer(Modifier.height(10.dp))
-        Canvas(Modifier.fillMaxWidth().height(3.dp)) {
-            val r = CornerRadius(size.height / 2, size.height / 2)
-            drawRoundRect(Color(0x33FFFFFF), Offset.Zero, size, r)
-            drawRoundRect(Palette.Accent, Offset.Zero, Size(size.width * frac, size.height), r)
-        }
+        // v2.1.0/2.1.2：与 ColorOS 系统一致的白色细线进度（2dp，无 thumb）
+        ColorOSProgressTrack(frac, modifier = Modifier.fillMaxWidth(), height = 2.dp)
     }
 }
 
@@ -846,8 +843,10 @@ private fun AlbumCover(
     gesturesEnabled: Boolean, onTogglePlay: () -> Unit, onSwipeNext: () -> Unit, onSwipePrev: () -> Unit,
     onClick: () -> Unit
 ) {
-    val breath by rememberInfiniteTransition(label = "breath").animateFloat(1f, 1.018f, infiniteRepeatable(tween(2600, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "breathA")
-    val glow by rememberInfiniteTransition(label = "glow").animateFloat(0.35f, 1f, infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "glowA")
+    // v2.1.2：装饰呼吸动画改为 30fps 节流 + 仅播放中运行（暂停/不可见时协程退出 → 零帧请求）
+    val glowPhase = rememberAmbientPhase(active = isPlaying, periodMs = 2800, fps = 30)
+    val glow = 0.35f + 0.65f * waveOf(glowPhase)
+    val breath = 1f + 0.018f * waveOf(glowPhase)
     val lift by animateFloatAsState(if (isPlaying) 1f else 0.985f, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessLow), label = "lift")
     // 切换封面时的交叉淡入 + 轻微放大
     val appear = remember(song.key) { Animatable(0.92f) }
@@ -938,7 +937,9 @@ private fun AlbumCover(
 /** 大播放按钮：琥珀渐变圆 + 按压缩放 + 播放时呼吸光环 */
 @Composable
 private fun PlayPauseOrb(isPlaying: Boolean, busy: Boolean, onClick: () -> Unit) {
-    val breathe by rememberInfiniteTransition(label = "orb").animateFloat(1f, 1.14f, infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "orbA")
+    // v2.1.2：光环呼吸改为 30fps 节流 + 仅播放中运行
+    val orbPhase = rememberAmbientPhase(active = isPlaying && !busy, periodMs = 2800, fps = 30)
+    val breathe = 1f + 0.14f * waveOf(orbPhase)
     Box(contentAlignment = Alignment.Center) {
         if (isPlaying && !busy) {
             Canvas(Modifier.size(96.dp).graphicsLayer { scaleX = breathe; scaleY = breathe; alpha = ((1.14f - breathe) / 0.14f).coerceIn(0f, 1f) * 0.7f }) {

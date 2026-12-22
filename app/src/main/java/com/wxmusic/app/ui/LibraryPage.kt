@@ -465,11 +465,12 @@ private fun DownloadTaskCard(app: WxApp, t: DownloadTask, modifier: Modifier = M
 /** 不确定进度条（暖色光带来回扫动） */
 @Composable
 private fun IndeterminateBar(color: Color) {
-    val t = rememberInfiniteTransition(label = "indet")
-    val x by t.animateFloat(-0.35f, 1f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "indetX")
-    Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color(0x1AFFFFFF))) {
+    // v2.1.2：30fps 节流（只在下条下载中显示；离开列表即停止）
+    val phase = rememberAmbientPhase(active = true, periodMs = 1100, fps = 30)
+    val x = -0.35f + 1.35f * phase
+    Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(Color(0x1AFFFFFF))) {
         Box(
-            Modifier.fillMaxWidth(0.35f).height(4.dp).graphicsLayer { translationX = x * size.width }.clip(CircleShape)
+            Modifier.fillMaxWidth(0.35f).height(3.dp).graphicsLayer { translationX = x * size.width }.clip(CircleShape)
                 .background(Brush.horizontalGradient(listOf(Color.Transparent, color, Color.Transparent)))
         )
     }

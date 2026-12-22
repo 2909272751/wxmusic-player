@@ -69,6 +69,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -265,17 +266,19 @@ fun CoverImage(song: Song, modifier: Modifier = Modifier, shape: Shape = Rounded
 /** 骨架屏 shimmer 块（暖白高光扫过） */
 @Composable
 fun ShimmerBox(modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(8.dp)) {
-    val transition = rememberInfiniteTransition(label = "shimmer")
-    val x by transition.animateFloat(-600f, 1500f, infiniteRepeatable(tween(1300, easing = LinearEasing)), label = "shimmerX")
+    // v2.1.2：30fps 节流（骨架屏只在加载中出现，120Hz 每帧重算渐变没必要）
+    val phase = rememberAmbientPhase(active = true, periodMs = 1300, fps = 30)
+    val x = -600f + 2100f * phase
     Box(
         modifier = modifier
             .clip(shape)
-            .background(
-                Brush.linearGradient(
+            .drawWithCache {
+                val brush = Brush.linearGradient(
                     colors = listOf(Color(0x0AFFFFFF), Color(0x08FFFFFF), Color(0x1AFFFFFF), Color(0x08FFFFFF), Color(0x0AFFFFFF)),
                     start = Offset(x, 0f), end = Offset(x + 420f, 160f)
                 )
-            )
+                onDrawBehind { drawRect(brush) }
+            }
     )
 }
 
@@ -445,10 +448,12 @@ fun ToastHost(toast: ToastData?, onDismiss: (Long) -> Unit, modifier: Modifier =
 /** 三点跳动的 “正在加载” 指示 */
 @Composable
 fun BouncingDots(color: Color = Palette.Accent, modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "dots")
+    // v2.1.2：改为 30fps 节流时钟（原 rememberInfiniteTransition 随 120Hz 每帧驱动）
+    val phase = rememberAmbientPhase(active = true, periodMs = 1320, fps = 30)
     Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         for (i in 0 until 3) {
-            val y by transition.animateFloat(0f, -5f, infiniteRepeatable(tween(420, delayMillis = i * 120, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "dot$i")
+            val p = (phase + i * 0.16f) % 1f
+            val y = -6f * waveOf(p)
             Box(Modifier.size(5.dp).graphicsLayer { translationY = y * density }.clip(CircleShape).background(color))
         }
     }
