@@ -135,17 +135,27 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
     }
     var tick by remember { mutableIntStateOf(0) }
 
-    // v2.2.1：设置页分组折叠（默认全部收起；同一时间只展开一组），摘要随设置实时更新
+    // v2.2.5：设置页改为「扁平单功能折叠卡片」——每个格子只放一个功能；同一时间只展开一个
     var openGroup by rememberSaveable { mutableStateOf<String?>(null) }
-    // v2.2.3：未填写 Key 时首次进入自动展开「账号与音源」，减少一步
+    // v2.2.3：未填写 Key 时首次进入自动展开「万象数据 API Key」，减少一步
     LaunchedEffect(s.apiKey) {
-        if (s.apiKey.isBlank() && openGroup == null) openGroup = "gAccount"
+        if (s.apiKey.isBlank() && openGroup == null) openGroup = "gKey"
     }
     val qqCredHeader by app.qqAccount.credential.collectAsStateWithLifecycle()
-    val accSummary = "Key ${if (s.apiKey.isBlank()) "未填写" else "已配置"} · QQ ${if (qqCredHeader?.isValid == true) "已登录" else "未登录"}"
-    val playSummary = "${Quality.badge(s.defaultQuality)} · 手势${if (s.gesturesEnabled) "开" else "关"} · 续播${if (s.smartContinue) "开" else "关"}"
+    val keySummary = if (s.apiKey.isBlank()) "未填写" else "已配置"
+    val qqSummary = if (qqCredHeader?.isValid == true) "已登录 · 0 积分" else "未登录 · 0 积分"
+    val srcSummary = run {
+        val home = runCatching { Sources.homeSources(s.sourceOrder, s.enabledSources).size }.getOrDefault(s.enabledSources.size)
+        "首页 $home 个 · 默认 ${Sources.label(Sources.effectiveDefaultSource(s.defaultSource, s.enabledSources))}"
+    }
+    val qualSummary = Quality.badge(s.defaultQuality)
+    val dlQualSummary = Quality.badge(s.downloadQuality)
+    val gestureSummary = if (s.gesturesEnabled) "开" else "关"
+    val lyricSummary = "${if (s.refinedLyrics) "沉浸" else "逐行"} · 字号 ${java.lang.String.format(java.util.Locale.ROOT, "%.1f", s.lyricFontScale)}×"
+    val smartSummary = if (s.smartContinue) "开" else "关"
     val pointsSummary = "≈${ledger.fmtPts()} 分 · ${com.wxmusic.app.core.PointRange.label(ledgerRange)}"
-    val storageSummary = "后台${if (batteryExempt) "已允许" else "受限"} · 缓存 ${MediaCachePolicy.label(s.maxCacheMb)}${if (s.perfMode) " · 性能模式" else ""}"
+    val bgSummary = if (batteryExempt) "已允许后台无限制" else "受系统限制"
+    val perfSummary = if (s.perfMode) "开（静态玻璃）" else "关（实时模糊）"
     val aboutSummary = "v${BuildConfig.VERSION_NAME}"
 
     var keyInput by remember(s.apiKey) { mutableStateOf(s.apiKey) }
@@ -172,12 +182,17 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
         urlCacheCount = app.repo.urlCacheSize()
     }
     LaunchedEffect(tick) { refreshStats() }
+    val cacheSummary = "缓存 ${MediaCachePolicy.label(s.maxCacheMb)} · 已下载 ${Text.fmtSize(downloadedBytes).ifBlank { "0 KB" }}"
 
     val listState = rememberLazyListState()
     val open = openGroup   // v2.2.1：在组合期读取，保证展开/收起时 LazyColumn 内容重建
     // v2.2.4：分组标题在 LazyColumn 中的序号（展开后滚动到该分组，避免被底部导航遮住）
     fun groupIndex(key: String): Int = when (key) {
-        "gAccount" -> 1; "gPlay" -> 2; "gPoints" -> 3; "gStorage" -> 4; "gAbout" -> 5; else -> 0
+        "gKey" -> 2; "gQq" -> 3; "gSrc" -> 4
+        "gQual" -> 6; "gDlQual" -> 7; "gGesture" -> 8; "gLyric" -> 9; "gSmart" -> 10
+        "gPoints" -> 12
+        "gBackground" -> 14; "gCache" -> 15; "gPerf" -> 16
+        "gAbout" -> 18; else -> 0
     }
     LazyColumn(
         state = listState,
@@ -195,24 +210,27 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
             }
         }
 
-        item(key = "gAccount") {
-            SettingsGroup("01", "账号与音源", accSummary, open == "gAccount", onToggle = {
+        item(key = "lab_账号") {
+            SectionLabel("账号")
+        }
+        item(key = "gKey") {
+            SettingsGroup("01", "万象数据 API Key", keySummary, open == "gKey", onToggle = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                openGroup = if (openGroup == "gAccount") null else "gAccount"
-                if (!(open == "gAccount")) scope.launch { listState.animateScrollToItem(groupIndex("gAccount")) }
+                openGroup = if (openGroup == "gKey") null else "gKey"
+                if (!(open == "gKey")) scope.launch { listState.animateScrollToItem(groupIndex("gKey")) }
             }) {
                 // apiKey
                 StaggerCard(0) {
-                SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "万象数据 API Key", subtitle = null) {
-                    val shape = RoundedCornerShape(16.dp)
-                    val valid = keyInput.trim().startsWith("sk-") && keyInput.trim().length >= 16
-                    val savedOk = keyInput.trim() == s.apiKey.trim()
-                    Row(
+                    SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "万象数据 API Key", subtitle = null) {
+                        val shape = RoundedCornerShape(16.dp)
+                        val valid = keyInput.trim().startsWith("sk-") && keyInput.trim().length >= 16
+                        val savedOk = keyInput.trim() == s.apiKey.trim()
+                        Row(
                         modifier = Modifier.fillMaxWidth().clip(shape).background(Palette.BgDeep)
                             .border(1.dp, if (valid) Palette.Accent.copy(alpha = 0.55f) else Palette.Bad.copy(alpha = 0.7f), shape)
                             .padding(horizontal = 14.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically
-                    ) {
+                        ) {
                         Icon(Icons.Rounded.Security, null, tint = Palette.TextTertiary, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(10.dp))
                         Box(Modifier.weight(1f)) {
@@ -231,9 +249,9 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                         RoundIconButton(size = 30.dp, background = Color(0x12FFFFFF), onClick = { keyVisible = !keyVisible }) {
                             Icon(if (keyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (keyVisible) "隐藏" else "显示", tint = Palette.TextSecondary, modifier = Modifier.size(16.dp))
                         }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(6.dp).clip(CircleShape).background(if (valid) Palette.Good else Palette.Bad))
                         Spacer(Modifier.width(7.dp))
                         Text(
@@ -245,9 +263,9 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                             },
                             color = if (valid) Palette.TextSecondary else Palette.Bad, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f)
                         )
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         GradientButton(text = if (savedOk) "已保存" else "保存并使用", enabled = valid && !savedOk, modifier = Modifier.weight(1f)) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             app.settings.update { it.copy(apiKey = keyInput.trim()) }
@@ -274,8 +292,8 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                                 }
                             }
                         }
-                    }
-                    AnimatedVisibility(visible = verifyResult != null, enter = expandVertically(tween(200)) + fadeIn(), exit = shrinkVertically(tween(160)) + fadeOut()) {
+                        }
+                        AnimatedVisibility(visible = verifyResult != null, enter = expandVertically(tween(200)) + fadeIn(), exit = shrinkVertically(tween(160)) + fadeOut()) {
                         val vr = verifyResult
                         if (vr != null) {
                             Spacer(Modifier.height(10.dp))
@@ -285,19 +303,27 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                                 Text(vr.second, color = if (vr.first) Palette.Good else Color(0xFFFFC9D0), style = MaterialTheme.typography.bodySmall)
                             }
                         }
+                        }
                     }
                 }
-                }
+            }
+        }
+        item(key = "gQq") {
+            SettingsGroup("02", "QQ 音乐账号", qqSummary, open == "gQq", onToggle = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                openGroup = if (openGroup == "gQq") null else "gQq"
+                if (!(open == "gQq")) scope.launch { listState.animateScrollToItem(groupIndex("gQq")) }
+            }) {
                 // qqAccount
-                StaggerCard(1) {
-                val qqCred by app.qqAccount.credential.collectAsStateWithLifecycle()
-                val qqStatus by app.qqAccount.status.collectAsStateWithLifecycle()
-                var showQr by remember { mutableStateOf(false) }
-                var showCookie by remember { mutableStateOf(false) }
-                var checking by remember { mutableStateOf(false) }
-                SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "QQ 音乐账号 · 0 积分", subtitle = null) {
-                    val cred = qqCred
-                    if (cred != null && cred.isValid) {
+                StaggerCard(0) {
+                    val qqCred by app.qqAccount.credential.collectAsStateWithLifecycle()
+                    val qqStatus by app.qqAccount.status.collectAsStateWithLifecycle()
+                    var showQr by remember { mutableStateOf(false) }
+                    var showCookie by remember { mutableStateOf(false) }
+                    var checking by remember { mutableStateOf(false) }
+                    SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "QQ 音乐账号", subtitle = null) {
+                        val cred = qqCred
+                        if (cred != null && cred.isValid) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(42.dp).clip(CircleShape).background(Palette.Good.copy(alpha = 0.16f)).border(1.dp, Palette.Good.copy(alpha = 0.5f), CircleShape), contentAlignment = Alignment.Center) {
                                 Icon(Icons.Rounded.CheckCircle, null, tint = Palette.Good, modifier = Modifier.size(22.dp))
@@ -384,7 +410,7 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                                 }
                             }
                         }
-                    } else {
+                        } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(42.dp).clip(CircleShape).background(Color(0x0FFFFFFF)).border(1.dp, Palette.LineStrong, CircleShape), contentAlignment = Alignment.Center) {
                                 Icon(Icons.Rounded.Key, null, tint = Palette.TextSecondary, modifier = Modifier.size(20.dp))
@@ -408,15 +434,21 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                                 Text(qqStatus, color = Palette.Warn, style = MaterialTheme.typography.bodySmall)
                             }
                         }
+                        }
                     }
                 }
-                if (showQr) com.wxmusic.app.ui.QqLoginDialog(app, onDismiss = { showQr = false }, onLoggedIn = { }, initialMode = 0)
-                if (showCookie) com.wxmusic.app.ui.QqLoginDialog(app, onDismiss = { showCookie = false }, onLoggedIn = { }, initialMode = 1)
-                }
+            }
+        }
+        item(key = "gSrc") {
+            SettingsGroup("03", "音源管理", srcSummary, open == "gSrc", onToggle = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                openGroup = if (openGroup == "gSrc") null else "gSrc"
+                if (!(open == "gSrc")) scope.launch { listState.animateScrollToItem(groupIndex("gSrc")) }
+            }) {
                 // src
-                StaggerCard(2) {
-                SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "音源管理", subtitle = "首页显示与排序") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                StaggerCard(0) {
+                    SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "音源管理", subtitle = null) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         val order = remember(s.sourceOrder) { Sources.normalizeSourceOrder(s.sourceOrder) }
                         for ((i, key) in order.withIndex()) {
                             val def = Sources.def(key) ?: continue
@@ -483,66 +515,102 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                                 )
                             }
                         }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text("· 默认显示：自动 / 酷我 / 网易云 / 咪咕 / QQ账号；其余来源（JOOX / 酷狗 / 汽水 / B站 / QQ音乐）按需打开。\n· 「自动」可隐藏但无法删除；关闭当前默认音源时自动回落「自动」。", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp))
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Text("· 默认显示：自动 / 酷我 / 网易云 / 咪咕 / QQ账号；其余来源（JOOX / 酷狗 / 汽水 / B站 / QQ音乐）按需打开。\n· 「自动」可隐藏但无法删除；关闭当前默认音源时自动回落「自动」。", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp))
-                }
                 }
             }
         }
-        item(key = "gPlay") {
-            SettingsGroup("02", "播放与音质", playSummary, open == "gPlay", onToggle = {
+        item(key = "lab_播放") {
+            SectionLabel("播放")
+        }
+        item(key = "gQual") {
+            SettingsGroup("04", "默认播放音质", qualSummary, open == "gQual", onToggle = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                openGroup = if (openGroup == "gPlay") null else "gPlay"
-                if (!(open == "gPlay")) scope.launch { listState.animateScrollToItem(groupIndex("gPlay")) }
+                openGroup = if (openGroup == "gQual") null else "gQual"
+                if (!(open == "gQual")) scope.launch { listState.animateScrollToItem(groupIndex("gQual")) }
             }) {
                 // qual
                 StaggerCard(0) {
-                SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "默认播放音质", subtitle = null) {
-                    QualityChoices(selected = s.defaultQuality) { key ->
+                    SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "默认播放音质", subtitle = null) {
+                        QualityChoices(selected = s.defaultQuality) { key ->
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         app.settings.update { it.copy(defaultQuality = key) }
                         // 正在播放且该曲未单独指定音质 → 立即按新默认音质热切（保持当前进度）
                         val cur = app.playback.current.value
                         if (cur != null && !cur.isLocal && app.songPrefs[cur.key] == null) app.playback.setSongQuality(key)
                         app.showToast("默认播放音质：${Quality.badge(key)}")
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Hairline()
-                    Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Hairline()
+                        Spacer(Modifier.height(12.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("优先播放本地文件", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
                             Text("0 积分 · 离线可播", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
                         }
                         Spacer(Modifier.width(10.dp))
                         Switch(checked = s.preferLocal, onCheckedChange = { v -> app.settings.update { it.copy(preferLocal = v) }; app.showToast(if (v) "已开启：优先播放本地文件" else "已关闭：始终在线播放") }, colors = switchColors())
+                        }
                     }
                 }
-                }
+            }
+        }
+        item(key = "gDlQual") {
+            SettingsGroup("05", "默认下载音质", dlQualSummary, open == "gDlQual", onToggle = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                openGroup = if (openGroup == "gDlQual") null else "gDlQual"
+                if (!(open == "gDlQual")) scope.launch { listState.animateScrollToItem(groupIndex("gDlQual")) }
+            }) {
                 // dlQual
-                StaggerCard(1) {
-                val local by app.store.local.collectAsStateWithLifecycle()
-                val dlFallback = remember(local) {
-                    // 统计本地文件里实际降级下载的比例提示（有 320K/128K 本地文件时提示）
-                    local.count { it.localQuality.isNotBlank() && !Quality.isLossless(it.localQuality) }
-                }
-                SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "默认下载音质", subtitle = null) {
-                    QualityChoices(selected = s.downloadQuality) { key ->
+                StaggerCard(0) {
+                    val local by app.store.local.collectAsStateWithLifecycle()
+                    val dlFallback = remember(local) { local.count { it.localQuality.isNotBlank() && !Quality.isLossless(it.localQuality) } }
+                    SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "默认下载音质", subtitle = null) {
+                        QualityChoices(selected = s.downloadQuality) { key ->
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         app.settings.update { it.copy(downloadQuality = key) }
                         app.showToast("默认下载音质：${Quality.badge(key)}")
-                    }
-                    if (dlFallback > 0) {
+                        }
+                        if (dlFallback > 0) {
                         Spacer(Modifier.height(10.dp))
                         Note("本机已有 $dlFallback 首本地文件为降级音质")
+                        }
                     }
                 }
+            }
+        }
+        item(key = "gGesture") {
+            SettingsGroup("06", "播放手势", gestureSummary, open == "gGesture", onToggle = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                openGroup = if (openGroup == "gGesture") null else "gGesture"
+                if (!(open == "gGesture")) scope.launch { listState.animateScrollToItem(groupIndex("gGesture")) }
+            }) {
+                // gesture
+                StaggerCard(0) {
+                    SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "播放手势", subtitle = null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("播放页手势", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
+                            Text("封面左右滑切歌 · 双击进度条 ±10 秒", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                        }
+                        androidx.compose.material3.Switch(checked = s.gesturesEnabled, onCheckedChange = { v -> app.settings.setGesturesEnabled(v) }, colors = switchColors())
+                        }
+                    }
                 }
-                // play
-                StaggerCard(2) {
-                SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "播放 · 歌词", subtitle = null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+            }
+        }
+        item(key = "gLyric") {
+            SettingsGroup("07", "歌词与外观", lyricSummary, open == "gLyric", onToggle = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                openGroup = if (openGroup == "gLyric") null else "gLyric"
+                if (!(open == "gLyric")) scope.launch { listState.animateScrollToItem(groupIndex("gLyric")) }
+            }) {
+                // lyric
+                StaggerCard(0) {
+                    SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "歌词与外观", subtitle = null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Lyrics, null, tint = Palette.Accent2, modifier = Modifier.size(19.dp))
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
@@ -556,48 +624,55 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                         Row(
                             Modifier.clip(CircleShape).background(Palette.BrandGradient).pressScale(0.92f, true) { app.settings.update { it.copy(lyricFontScale = (it.lyricFontScale + 0.1f).coerceIn(0.8f, 1.4f)) } }.padding(horizontal = 14.dp, vertical = 8.dp)
                         ) { Text("A+", color = Palette.Ink, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)) }
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Hairline()
-                    Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("播放页手势", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
-                            Text("封面左右滑切歌 · 双击进度条 ±10 秒", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
                         }
-                        androidx.compose.material3.Switch(checked = s.gesturesEnabled, onCheckedChange = { v -> app.settings.setGesturesEnabled(v) }, colors = switchColors())
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Spacer(Modifier.height(14.dp))
+                        Hairline()
+                        Spacer(Modifier.height(12.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("沉浸式歌词", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
                             Text("上一句 / 当前句大字 / 下一句·句内进度；关闭为逐行长列表", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
                         }
                         androidx.compose.material3.Switch(checked = s.refinedLyrics, onCheckedChange = { v -> app.settings.update { it.copy(refinedLyrics = v) } }, colors = switchColors())
+                        }
                     }
-                    Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                }
+            }
+        }
+        item(key = "gSmart") {
+            SettingsGroup("08", "智能续播", smartSummary, open == "gSmart", onToggle = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                openGroup = if (openGroup == "gSmart") null else "gSmart"
+                if (!(open == "gSmart")) scope.launch { listState.animateScrollToItem(groupIndex("gSmart")) }
+            }) {
+                // smartContinue
+                StaggerCard(0) {
+                    SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "智能续播", subtitle = null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("智能续播", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
                             Text("始终为当前之后保留至少 2 首（约 0.5–1 积分/天，同种子缓存 0 积分）", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
                         }
                         androidx.compose.material3.Switch(checked = s.smartContinue, onCheckedChange = { v -> app.settings.update { it.copy(smartContinue = v) }; app.showToast(if (v) "已开启智能续播" else "已关闭智能续播") }, colors = switchColors())
+                        }
                     }
-                }
                 }
             }
         }
+        item(key = "lab_统计") {
+            SectionLabel("统计")
+        }
         item(key = "gPoints") {
-            SettingsGroup("03", "积分与统计", pointsSummary, open == "gPoints", onToggle = {
+            SettingsGroup("09", "积分与统计", pointsSummary, open == "gPoints", onToggle = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 openGroup = if (openGroup == "gPoints") null else "gPoints"
                 if (!(open == "gPoints")) scope.launch { listState.animateScrollToItem(groupIndex("gPoints")) }
             }) {
                 // points
                 StaggerCard(0) {
-                SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "积分", subtitle = null) {
-                    // 统计范围：一天 / 一个月 / 永久（持久化到本机，重启不清零）
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "积分与统计", subtitle = null) {
+                        // 统计范围：一天 / 一个月 / 永久（持久化到本机，重启不清零）
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         for (r in com.wxmusic.app.core.PointRange.LIST) {
                             val sel = ledgerRange == r
                             Box(
@@ -606,89 +681,89 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                                 contentAlignment = Alignment.Center
                             ) { Text(com.wxmusic.app.core.PointRange.label(r), color = if (sel) Palette.Ink else Palette.TextSecondary, style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.SemiBold)) }
                         }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                         MiniStat(com.wxmusic.app.core.PointStats.rangeLabel(ledgerRange), "≈${ledger.fmtPts()}", Palette.Accent2, Modifier.weight(1f))
                         Spacer(Modifier.width(10.dp))
                         MiniStat("缓存/本地省下", "≈${saved.fmtPts()}", Palette.Good, Modifier.weight(1f))
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("入库 / 命中入库记录 / 本地文件 / QQ账号音源：0 积分 · 统计已持久化", color = Palette.Good, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        GhostButton("手动清空积分统计", Modifier.fillMaxWidth(), color = Palette.Bad, borderColor = Palette.Bad.copy(alpha = 0.45f)) { askClearLedger = true }
                     }
-                    Spacer(Modifier.height(10.dp))
-                    GhostButton("手动清空积分统计", Modifier.fillMaxWidth(), color = Palette.Bad, borderColor = Palette.Bad.copy(alpha = 0.45f)) { askClearLedger = true }
-                }
                 }
             }
         }
-        item(key = "gStorage") {
-            SettingsGroup("04", "后台与存储", storageSummary, open == "gStorage", onToggle = {
+        item(key = "lab_后台与存储") {
+            SectionLabel("后台与存储")
+        }
+        item(key = "gBackground") {
+            SettingsGroup("10", "后台播放", bgSummary, open == "gBackground", onToggle = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                openGroup = if (openGroup == "gStorage") null else "gStorage"
-                if (!(open == "gStorage")) scope.launch { listState.animateScrollToItem(groupIndex("gStorage")) }
+                openGroup = if (openGroup == "gBackground") null else "gBackground"
+                if (!(open == "gBackground")) scope.launch { listState.animateScrollToItem(groupIndex("gBackground")) }
             }) {
                 // background
                 StaggerCard(0) {
-                SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "后台播放", subtitle = null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "后台播放", subtitle = null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(9.dp).clip(CircleShape).background(if (batteryExempt) Palette.Good else Palette.Warn))
                         Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {
                             Text(if (batteryExempt) "已允许后台无限制" else "受系统限制 · 锁屏后可能被冻结", color = if (batteryExempt) Palette.Good else Palette.Warn, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                             Text(if (batteryExempt) "已加入电池优化白名单，锁屏/后台可继续播放" else "国产 ROM 省电策略可能冻结网络与 CPU 导致断流，建议加入白名单", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, lineHeight = 17.sp)
                         }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    if (!batteryExempt) {
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        if (!batteryExempt) {
                         GradientButton("允许后台运行", Modifier.fillMaxWidth()) {
                             if (com.wxmusic.app.data.BatteryHelper.openRequest(ctx)) app.showToast("请在系统弹窗中选「允许」/「不优化」") else app.showToast("未找到系统设置页，请手动添加到电池优化白名单", true)
                             batteryExempt = com.wxmusic.app.data.BatteryHelper.isExempt(ctx)
                         }
                         Spacer(Modifier.height(10.dp))
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GhostButton("电池优化列表", Modifier.weight(1f), color = Palette.TextPrimary, borderColor = Palette.LineStrong) { com.wxmusic.app.data.BatteryHelper.start(ctx, com.wxmusic.app.data.BatteryHelper.listIntent()) }
                         GhostButton("应用信息", Modifier.weight(1f), color = Palette.TextPrimary, borderColor = Palette.LineStrong) { com.wxmusic.app.data.BatteryHelper.start(ctx, com.wxmusic.app.data.BatteryHelper.appDetailsIntent(ctx)) }
-                    }
-                    // 厂商后台管理 / 自启动指引（按 Build.MANUFACTURER 显示，简短 2 行；ColorOS 为重点）
-                    val guide = remember { com.wxmusic.app.core.BgPolicy.vendorGuide(com.wxmusic.app.data.BatteryHelper.vendor()) }
-                    Spacer(Modifier.height(12.dp))
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Accent.copy(alpha = 0.08f)).border(1.dp, Palette.Accent.copy(alpha = 0.28f), RoundedCornerShape(14.dp)).padding(12.dp)) {
+                        }
+                        // 厂商后台管理 / 自启动指引（按 Build.MANUFACTURER 显示，简短 2 行；ColorOS 为重点）
+                        val guide = remember { com.wxmusic.app.core.BgPolicy.vendorGuide(com.wxmusic.app.data.BatteryHelper.vendor()) }
+                        Spacer(Modifier.height(12.dp))
+                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Accent.copy(alpha = 0.08f)).border(1.dp, Palette.Accent.copy(alpha = 0.28f), RoundedCornerShape(14.dp)).padding(12.dp)) {
                         Text("${guide.first} · 自启动 / 后台管理", color = Palette.Accent2, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
                         Spacer(Modifier.height(4.dp))
                         Text(guide.second, color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, lineHeight = 18.sp)
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    CollapsibleNote(
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        CollapsibleNote(
                         title = "自律省电说明",
                         text = "仅播放/缓冲时持有网络唤醒锁与进度轮询；暂停/停止后立即释放并停止轮询，后台不常驻联网。锁屏被冻结后恢复时自动静默重试（1s→2s→4s，最多 3 次，不重复花积分）。"
-                    )
-                    // v2.0.0：玻璃性能模式（关闭实时模糊 Haze，回退静态玻璃）
-                    Spacer(Modifier.height(12.dp))
-                    Hairline()
-                    Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("性能模式（关闭实时模糊玻璃）", color = Palette.TextPrimary, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
-                            Text("开启后导航/迷你条/弹层改用静态渐变玻璃，更省电；低端机会自动启用", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
-                        }
-                        androidx.compose.material3.Switch(checked = s.perfMode, onCheckedChange = { v -> app.settings.setPerfMode(v); app.showToast(if (v) "已开启性能模式（静态玻璃）" else "已关闭性能模式（实时模糊玻璃）") }, colors = switchColors(), modifier = Modifier.scale(0.8f))
+                        )
                     }
                 }
-                }
+            }
+        }
+        item(key = "gCache") {
+            SettingsGroup("11", "缓存与存储", cacheSummary, open == "gCache", onToggle = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                openGroup = if (openGroup == "gCache") null else "gCache"
+                if (!(open == "gCache")) scope.launch { listState.animateScrollToItem(groupIndex("gCache")) }
+            }) {
                 // cache
-                StaggerCard(1) {
-                SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "缓存与存储", subtitle = null) {
-                    CacheRow("播放缓存", Text.fmtSize(mediaCacheBytes).ifBlank { "0 KB" } + " / 上限 " + MediaCachePolicy.label(s.maxCacheMb), Palette.Accent2) { confirmClear = "media" }
-                    CacheRow("封面缓存", Text.fmtSize(coverCacheBytes).ifBlank { "0 KB" }, Palette.Gold) { confirmClear = "cover" }
-                    CacheRow("歌词缓存", Text.fmtSize(lyricCacheBytes).ifBlank { "0 KB" }, Palette.Good) { confirmClear = "lyric" }
-                    CacheRow("播放地址缓存", "$urlCacheCount / 160 条", Palette.Accent) { confirmClear = "url" }
-                    Spacer(Modifier.height(12.dp))
-                    Text("最大播放缓存空间", color = Palette.TextPrimary, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
-                    Spacer(Modifier.height(8.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                StaggerCard(0) {
+                    SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "缓存与存储", subtitle = null) {
+                        CacheRow("播放缓存", Text.fmtSize(mediaCacheBytes).ifBlank { "0 KB" } + " / 上限 " + MediaCachePolicy.label(s.maxCacheMb), Palette.Accent2) { confirmClear = "media" }
+                        CacheRow("封面缓存", Text.fmtSize(coverCacheBytes).ifBlank { "0 KB" }, Palette.Gold) { confirmClear = "cover" }
+                        CacheRow("歌词缓存", Text.fmtSize(lyricCacheBytes).ifBlank { "0 KB" }, Palette.Good) { confirmClear = "lyric" }
+                        CacheRow("播放地址缓存", "$urlCacheCount / 160 条", Palette.Accent) { confirmClear = "url" }
+                        Spacer(Modifier.height(12.dp))
+                        Text("最大播放缓存空间", color = Palette.TextPrimary, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                        Spacer(Modifier.height(8.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         for (mb in MediaCachePolicy.OPTIONS_MB) {
                             val on = s.maxCacheMb == mb
                             val shape = RoundedCornerShape(50)
@@ -709,43 +784,66 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                                 Text(MediaCachePolicy.label(mb), color = if (on) Palette.Accent2 else Palette.TextSecondary, style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (on) FontWeight.Bold else FontWeight.Normal))
                             }
                         }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    CollapsibleNote(
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        CollapsibleNote(
                         title = "缓存规则说明",
                         text = "· 修改后下次启动生效（播放过程中不热切换上限，避免缓存中断）\n· 只限制在线播放音频 / 封面 / 歌词缓存；下载到手机的音乐不受此上限限制（下载空间不设上限）"
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Hairline()
-                    Spacer(Modifier.height(10.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Hairline()
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                         Column(Modifier.weight(1f)) {
                             Text("已下载音乐", color = Palette.TextPrimary, style = MaterialTheme.typography.titleSmall)
                             Text(Text.fmtSize(downloadedBytes).ifBlank { "0 KB" } + " · 不受播放缓存上限限制", color = Palette.Good, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
                         }
                         Text("不设上限", color = Palette.TextTertiary, style = MaterialTheme.typography.labelMedium)
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GhostButton("刷新", Modifier.weight(1f)) { tick++ }
                         GhostButton("清空全部缓存", Modifier.weight(1f), color = Color(0xFFFFC9D0), fill = Palette.Bad.copy(alpha = 0.12f), borderColor = Palette.Bad.copy(alpha = 0.45f)) { confirmClear = "all" }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text("「清空全部缓存」只删除播放/封面/歌词/地址缓存，不会删除已下载的音乐文件", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall)
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Text("「清空全部缓存」只删除播放/封面/歌词/地址缓存，不会删除已下载的音乐文件", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall)
-                }
                 }
             }
         }
+        item(key = "gPerf") {
+            SettingsGroup("12", "性能模式", perfSummary, open == "gPerf", onToggle = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                openGroup = if (openGroup == "gPerf") null else "gPerf"
+                if (!(open == "gPerf")) scope.launch { listState.animateScrollToItem(groupIndex("gPerf")) }
+            }) {
+                // perf
+                StaggerCard(0) {
+                    SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "性能模式", subtitle = null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("性能模式（关闭实时模糊玻璃）", color = Palette.TextPrimary, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                            Text("开启后导航/迷你条/弹层改用静态渐变玻璃，更省电；低端机会自动启用", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                        }
+                        androidx.compose.material3.Switch(checked = s.perfMode, onCheckedChange = { v -> app.settings.setPerfMode(v); app.showToast(if (v) "已开启性能模式（静态玻璃）" else "已关闭性能模式（实时模糊玻璃）") }, colors = switchColors(), modifier = Modifier.scale(0.8f))
+                        }
+                    }
+                }
+            }
+        }
+        item(key = "lab_关于") {
+            SectionLabel("关于")
+        }
         item(key = "gAbout") {
-            SettingsGroup("05", "关于", aboutSummary, open == "gAbout", onToggle = {
+            SettingsGroup("13", "关于", aboutSummary, open == "gAbout", onToggle = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 openGroup = if (openGroup == "gAbout") null else "gAbout"
                 if (!(open == "gAbout")) scope.launch { listState.animateScrollToItem(groupIndex("gAbout")) }
             }) {
                 // about
                 StaggerCard(0) {
-                SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "关于", subtitle = null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "关于", subtitle = null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(48.dp).clip(RoundedCornerShape(15.dp)).background(Palette.BrandGradient), contentAlignment = Alignment.Center) {
                             Icon(Icons.Rounded.MusicNote, null, tint = Palette.Ink, modifier = Modifier.size(26.dp))
                         }
@@ -754,10 +852,10 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                             Text("聚合音乐", style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary)
                             Text("v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · ${BuildConfig.APPLICATION_ID}", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary)
                         }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text("数据：万象数据 API · QQ 音乐 · 酷我　|　播放/缓存：Media3 ExoPlayer · OkHttp · Coil · Jetpack Compose（Apache-2.0）", style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp), color = Palette.TextTertiary)
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Text("数据：万象数据 API · QQ 音乐 · 酷我　|　播放/缓存：Media3 ExoPlayer · OkHttp · Coil · Jetpack Compose（Apache-2.0）", style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp), color = Palette.TextTertiary)
-                }
                 }
             }
         }
@@ -854,6 +952,19 @@ fun switchColors() = SwitchDefaults.colors(
     uncheckedTrackColor = Color(0x22FFFFFF),
     uncheckedBorderColor = Color(0x33FFFFFF)
 )
+
+/** v2.2.5：顶部轻量分组标签（非折叠，仅作视觉分隔） */
+@Composable
+private fun SectionLabel(text: String) {
+    Row(
+        Modifier.padding(start = 20.dp, end = 16.dp).fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text, color = Palette.TextTertiary, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp))
+        Spacer(Modifier.width(10.dp))
+        Box(Modifier.weight(1f).height(1.dp).background(Color(0x1AFFFFFF)))
+    }
+}
 
 /**
  * v2.2.4：设置分组（单个 item）——分组头 + 可展开内容。
