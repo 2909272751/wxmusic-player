@@ -407,7 +407,7 @@ class V150LogicTest {
         assertFalse(QqArtistPager.isEnd(all, 2, exhausted = true))    // 45 > 40（第 3 页还有）
         // cursor 耗尽判定
         assertTrue(QqArtistPager.isExhausted(0, null))
-        assertTrue(QqArtistPager.isExhausted(3, null))
+        assertFalse(QqArtistPager.isExhausted(3, null))   // v2.2.2：desktop 用 page_num 翻页，无 cursor 不代表到底
         assertTrue(QqArtistPager.isExhausted(3, Json.parseToJsonElement("{}") as JsonObject))
         assertFalse(QqArtistPager.isExhausted(3, Json.parseToJsonElement("{\"song\":30}") as JsonObject))
         assertEquals(3, QqArtistPager.nextPageId(3, 1))

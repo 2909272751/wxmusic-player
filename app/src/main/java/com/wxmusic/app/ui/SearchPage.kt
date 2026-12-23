@@ -360,11 +360,12 @@ fun SearchPage(
         // 鉴权错误 → 引导去设置
         if (searchType == 0 && st.authError && st.errorMessage != null && display.isEmpty()) {
             item(key = "authError") {
+                val qqSource = source == Src.QQ_ACCT
                 StateMessage(
-                    title = "API Key 无效或未填写",
-                    subtitle = "请到「设置」填写有效的 API Key",
+                    title = if (qqSource) "QQ 音乐未登录或登录已过期" else "API Key 无效或未填写",
+                    subtitle = if (qqSource) "请到「设置 → QQ 音乐账号」扫码或粘贴 Cookie 登录" else "请到「设置」填写有效的 API Key",
                     icon = { Icon(Icons.Rounded.Key, null, tint = Palette.Warn, modifier = Modifier.size(28.dp)) },
-                    actionText = "去设置填写 Key", onAction = onNavigateSettings,
+                    actionText = if (qqSource) "去设置登录" else "去设置填写 Key", onAction = onNavigateSettings,
                     secondaryText = "重新尝试", onSecondary = { ctrl.retry(source) },
                     accent = Palette.Warn, modifier = Modifier.padding(horizontal = 8.dp)
                 )

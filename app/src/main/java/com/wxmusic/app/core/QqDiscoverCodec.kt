@@ -72,9 +72,12 @@ object QqDiscoverCodec {
 
     // ------------------------------------------------------------------ 单曲搜索聚合（专辑 / 歌手）
 
+    /** 单曲搜索结果条目：兼容主接口 desktop（body.song.list）与旧 do_search_v2（body.item_song.items） */
     private fun songItems(root: JsonObject): List<JsonObject> {
         val req0 = root["req_0"].obj() ?: root
         val body = req0["data"].obj()?.get("body").obj() ?: return emptyList()
+        val desktop = body["song"].obj()?.get("list").arr()
+        if (desktop != null) return desktop.mapNotNull { it.obj() }
         val items = body["item_song"].obj()?.get("items").arr() ?: return emptyList()
         return items.mapNotNull { it.obj() }
     }

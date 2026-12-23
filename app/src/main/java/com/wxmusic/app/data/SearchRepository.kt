@@ -168,46 +168,23 @@ class SearchRepository(
         val cred = if (acc != null && acc.isLoggedIn) acc.ensureFresh() else null
         val cached = qqSongCache[mid]
         val mediaMid = cached?.mediaMid.orEmpty()
-        // QQ 的母带(AI00)/全景声(Q000,Q001)/OGG640(O801) 实测返回加密容器且无 ekey：只探测明文档位 Hi-Res→FLAC→320K→128K
-        val chain = QqQuality.plainChain(preferredQuality)
+        // v2.2.2：母带(AI00)/全景声(Q000/Q001)/Hi-Res(F000)/FLAC/OGG640 的 purl 现为明文 .flac/.ogg（实测），恢复完整降级链；
+        // 仅当某档返回 .mflac/.mgg 加密容器（无 ekey）时跳过该档，继续取下一档。
+        val chain = QqQuality.chain(preferredQuality)
         val resp = client.getVkey(mid, mediaMid, chain, cred)
         val reqs = QqCodec.buildRequests(chain, mid, mediaMid)
-        // QQ 的部分高档位直链是加密容器（.mflac/.mgg）且不返回 ekey：短期内无法解密，跳过这些加密项取第一个可播的明文项
-        var picked = QqCodec.pickFirstPlayable(reqs, resp)
-        if (picked != null) {
-            val ext0 = picked.first.probe.ext
-            if (ext0 == ".mflac" || ext0 == ".mgg") {
-                val resp2 = resp // 同一次响应里换下一个非加密项
-                for (r in reqs) {
-                    if (r.probe.ext == ".mflac" || r.probe.ext == ".mgg") continue
-                    val item = resp2.items.firstOrNull { it.filename.equals(r.filename, ignoreCase = true) } ?: continue
-                    if (item.purl.isBlank()) continue
-                    val sips = (resp2.dispatchSip + resp2.sip).filter { it.startsWith("http") }.distinct().ifEmpty { listOf(QqCodec.QQ_FALLBACK_SIP) }
-                    val purl = item.purl.trimStart('/')
-                    val u = if (purl.startsWith("http")) purl else sips.first().trimEnd('/') + "/" + purl
-                    picked = r to u
-                    break
-                }
-                if (picked != null && (picked.first.probe.ext == ".mflac" || picked.first.probe.ext == ".mgg")) {
-                    // 只拿到加密档位（无 ekey 无法解密）：按用户声明的音质给简短原因
-                    val want = preferredQuality.lowercase()
-                    val why = when (want) {
-                        QqQuality.MASTER -> "臻品母带在 QQ 音乐为加密格式且缺少解密密钥，暂不支持直接播放"
-                        QqQuality.ATMOS -> "全景声在 QQ 音乐为加密格式且缺少解密密钥，暂不支持直接播放"
-                        else -> "该档位在 QQ 音乐为加密格式且缺少解密密钥，暂不支持直接播放"
-                    }
-                    throw ApiException(null, "$why；请换 FLAC/320K/128K，或改用酷我来源", retryable = false)
-                }
-            }
-        }
+        val picked = QqCodec.pickFirstPlayable(reqs, resp)
         lastQqDowngrade = null
         if (picked == null) {
-            // 全部无权限：区分未登录 / 需要会员
-            val anyResult = resp.items.map { it.result }.distinct()
+            // 全部无权限：区分未登录 / 需要会员 / 仅返回加密容器
             if (cred == null) {
                 acc?.markExpired("QQ 音乐需要登录后才能播放：请到「设置 → QQ 音乐账号」扫码或粘贴 Cookie 登录")
-                throw ApiException(null, "QQ 音乐未登录：请到「设置 → QQ 音乐账号」扫码登录（未登录只能搜索与入库）", isAuth = false, retryable = false)
+                throw ApiException(null, "QQ 音乐未登录：请到「设置 → QQ 音乐账号」扫码登录", isAuth = true, retryable = false)
             }
+            if (com.wxmusic.app.core.QqCodec.hasOnlyEncrypted(resp)) {
+                throw ApiException(null, "QQ 音乐该曲只返回了加密格式（.mflac/.mgg）且缺少解密密钥，请换其他音质或来源", retryable = false)
+            }
+            val anyResult = resp.items.map { it.result }.distinct()
             val needVip = anyResult.any { it == 104003 }
             if (needVip) throw ApiException(null, "QQ 音乐无可播音质（账号权限不足或登录态已失效，请重新登录或换其他来源）", retryable = false)
             throw ApiException(null, "QQ 音乐获取播放地址失败（${QqCodec.resultText(anyResult.firstOrNull() ?: -1)}）")
@@ -215,21 +192,21 @@ class SearchRepository(
         val (req, url) = picked
         val key = req.probe.key
         val prefKey = when (preferredQuality.lowercase()) {
-            QqQuality.MASTER, QqQuality.ATMOS -> QqQuality.HIRES
+            QqQuality.MASTER -> QqQuality.MASTER
+            QqQuality.ATMOS -> QqQuality.ATMOS
             QqQuality.HIRES -> QqQuality.HIRES; QqQuality.FLAC -> QqQuality.FLAC
-            QqQuality.OGG640 -> QqQuality.OGG640; QqQuality.K320 -> QqQuality.K320; QqQuality.K128 -> QqQuality.K128; else -> QqQuality.FLAC
+            QqQuality.OGG640 -> QqQuality.OGG640; QqQuality.K320 -> QqQuality.K320; QqQuality.K128 -> QqQuality.K128
+            else -> QqQuality.FLAC
         }
         if (key != prefKey) {
-            val asked = if (preferredQuality.equals("master", true)) "母带（QQ 下加密）" else if (preferredQuality.equals("atmos", true)) "全景声（QQ 下加密）" else QqQuality.label(prefKey)
-            lastQqDowngrade = if (cred == null) "QQ 音乐未登录，已降级为 ${QqQuality.label(key)} 试听" else "当前账号无 $asked 权限，已自动降级为 ${QqQuality.label(key)}"
+            lastQqDowngrade = if (cred == null) "QQ 音乐未登录，已降级为 ${QqQuality.label(key)} 试听"
+            else "当前账号无 ${QqQuality.label(prefKey)} 权限，已自动降级为 ${QqQuality.label(key)}"
         }
         val size = cached?.qualityInfo?.firstOrNull { it.key == key }?.size ?: 0L
         val rawExt = req.probe.ext.trimStart('.')
-        val encrypted = rawExt == "mflac" || rawExt == "mgg"
-        val ext = if (encrypted) "flac" else rawExt   // 目前高解析直链若为加密容器，无 ekey 无法解密：标记 encryption 由上层拦截
-        val type = when (rawExt) { "flac", "mflac" -> "flac"; "ogg", "mgg" -> "ogg"; "mp4", "mmp4" -> "m4a"; else -> "mp3" }
-        return ResolvedUrl(url = url, quality = key, type = type, size = size, bitrate = cached?.qualityInfo?.firstOrNull { it.key == key }?.bitrate ?: 0, ext = ext, fromCache = false,
-            encryption = if (encrypted) "qq-enc" else "", requestedQuality = preferredQuality.lowercase(), realFormat = type,
+        val type = when (rawExt) { "flac" -> "flac"; "ogg" -> "ogg"; "mp4" -> "m4a"; else -> "mp3" }
+        return ResolvedUrl(url = url, quality = key, type = type, size = size, bitrate = cached?.qualityInfo?.firstOrNull { it.key == key }?.bitrate ?: 0, ext = rawExt, fromCache = false,
+            encryption = "", requestedQuality = preferredQuality.lowercase(), realFormat = type,
             note = lastQqDowngrade ?: "")
     }
 
@@ -354,11 +331,12 @@ class SearchRepository(
         return merged to errors
     }
 
-    /** QQ 音乐搜索（0 积分）；结果按相关度排序，并缓存 Song 供后续解析使用 media_mid。pageStart 为上一页返回的 next_page_start */
+    /** QQ 音乐搜索（0 积分，v2.2.2 起需登录）：主用 desktop 接口（page_num 翻页），结果缓存 Song 供解析使用 media_mid */
     suspend fun searchQq(query: String, page: Int = 1, pageStart: JsonObject? = null): List<Song> {
         val client = qq ?: return emptyList()
-        val root = client.search(query, page, pageStart)
-        val pg = QqCodec.parseSearch(root)
+        val cred = qqAcc?.let { if (it.isLoggedIn) it.ensureFresh() else null }
+        val root = client.search(query, page, pageStart, cred)
+        val pg = QqCodec.parseSearch(root, page)
         if (page == 1) qqNextStart.remove(query) else qqNextStart[query]?.remove(page)
         pg.nextPageStart?.let { ns -> qqNextStart.getOrPut(query) { HashMap() }[page + 1] = ns }
         for (s in pg.songs) rememberSong(s)
@@ -371,7 +349,7 @@ class SearchRepository(
         return searchQq(query, page, start)
     }
 
-    /** QQ 账号音源是否可用（客户端已初始化；搜索本身无需登录） */
+    /** QQ 账号音源是否可用（客户端已初始化；v2.2.2 起搜索需登录） */
     fun hasQqSource(): Boolean = qq != null
     /** 当前是否已登录 QQ 音乐账号 */
     fun qqLoggedIn(): Boolean = qqAcc?.isLoggedIn == true

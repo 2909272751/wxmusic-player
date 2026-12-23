@@ -260,12 +260,25 @@ object QualityChooser {
             val qi = infos.firstOrNull { it.key.lowercase() == key }
             val (ok, reason) = when (src) {
                 Src.QQ_ACCT -> when (key) {
-                    // QQ 账号的母带/全景声/OGG640 直链为加密容器且不含 ekey（实测），明确置灰并说明
-                    Quality.MASTER -> false to (if (has("master")) "QQ 账号下加密，暂不支持" else "该曲无母带资源")
-                    Quality.ATMOS -> false to (if (has("atmos")) "QQ 账号下加密，暂不支持" else "该曲无全景声资源")
+                    // v2.2.2：QQ 的母带(AI00)/全景声(Q000/Q001)/Hi-Res/FLAC/OGG640 现返回明文 .flac/.ogg（实测），
+                    // 按歌曲声明的 file.size_* 与登录态允许选择；真正返回 .mflac/.mgg 时才在解析层跳过并降级。
+                    Quality.MASTER -> when {
+                        !has("master") -> false to "该曲无母带资源"
+                        !qqLoggedIn -> false to "需登录 QQ"
+                        else -> true to ""
+                    }
+                    Quality.ATMOS -> when {
+                        !has("atmos") -> false to "该曲无全景声资源"
+                        !qqLoggedIn -> false to "需登录 QQ"
+                        else -> true to ""
+                    }
                     Quality.HIRES -> if (has("hires")) true to "需 SVIP 权限" else if (has("flac")) true to "该曲无 Hi-Res，取 FLAC" else false to "该曲无无损资源"
                     Quality.FLAC -> if (has("flac", "hires")) (true to (if (qqLoggedIn) "" else "需登录 QQ")) else false to "该曲无无损资源"
-                    Quality.OGG640 -> false to (if (has("ogg640")) "QQ 账号下加密，暂不支持" else "该曲无 640K 资源")
+                    Quality.OGG640 -> when {
+                        !has("ogg640") -> false to "该曲无 640K 资源"
+                        !qqLoggedIn -> false to "需登录 QQ"
+                        else -> true to ""
+                    }
                     Quality.K320 -> if (has("320k")) (true to (if (qqLoggedIn) "" else "需登录 QQ")) else false to "该曲无 320K 资源"
                     else -> if (has("128k")) true to "" else false to "该曲无 128K 资源"
                 }

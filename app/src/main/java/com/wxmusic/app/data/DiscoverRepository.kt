@@ -191,7 +191,8 @@ class DiscoverRepository(
         if (type == SearchType.ALBUM) {
             val out = LinkedHashMap<String, CollectionCard>()
             sm?.first?.forEach { out[it.id] = it }
-            val songs = runCatching { q.search(keyword, 1) }.getOrNull()
+            val cred = qqAccount?.let { if (it.isLoggedIn) it.ensureFresh() else null }
+            val songs = runCatching { q.search(keyword, 1, cred = cred) }.getOrNull()
             if (songs != null) for (c in QqDiscoverCodec.albumsFromSongSearch(songs)) out.putIfAbsent(c.id, c)
             return out.values.toList()
         }
@@ -220,7 +221,8 @@ class DiscoverRepository(
         val q = requireQq()
         val out = LinkedHashMap<String, ArtistCard>()
         runCatching { q.searchSmartbox(keyword) }.getOrNull()?.let { root -> QqDiscoverCodec.parseSmartbox(root).second.forEach { out[it.id] = it } }
-        runCatching { q.search(keyword, 1) }.getOrNull()?.let { root -> QqDiscoverCodec.artistsFromSongSearch(root).forEach { out.putIfAbsent(it.id, it) } }
+        val cred = qqAccount?.let { if (it.isLoggedIn) it.ensureFresh() else null }
+        runCatching { q.search(keyword, 1, cred = cred) }.getOrNull()?.let { root -> QqDiscoverCodec.artistsFromSongSearch(root).forEach { out.putIfAbsent(it.id, it) } }
         return out.values.toList()
     }
 
@@ -252,13 +254,14 @@ class DiscoverRepository(
         val q = requireQq()
         val key = "$singerMid|$singerName"
         val st = qqArtistCursors.getOrPut(key) { QqArtistCursor() }
+        val cred = qqAccount?.let { if (it.isLoggedIn) it.ensureFresh() else null }
         qqArtistMutex.withLock {
             var guard = 0
             val target = page * com.wxmusic.app.core.QqArtistPager.PAGE_SIZE
             while (!st.exhausted && st.songs.size < target && guard < com.wxmusic.app.core.QqArtistPager.MAX_SCAN_PAGES) {
                 guard++
-                val root = q.search(singerName, st.nextPageId, st.nextPageStart)
-                val pg = com.wxmusic.app.core.QqCodec.parseSearch(root)
+                val root = q.search(singerName, st.nextPageId, st.nextPageStart, cred = cred)
+                val pg = com.wxmusic.app.core.QqCodec.parseSearch(root, st.nextPageId)
                 val found = QqDiscoverCodec.songsBySinger(root, singerMid)
                 val merged = com.wxmusic.app.core.QqArtistPager.merge(st.songs, found)
                 st.songs.clear(); st.songs.addAll(merged)

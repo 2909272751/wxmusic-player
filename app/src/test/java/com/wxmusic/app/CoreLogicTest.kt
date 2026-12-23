@@ -11,6 +11,7 @@ import com.wxmusic.app.core.DiscoverCodec
 import com.wxmusic.app.core.CollectionCard
 import com.wxmusic.app.core.ArtistCard
 import com.wxmusic.app.data.KuwoFail
+import com.wxmusic.app.data.PointLedger
 import com.wxmusic.app.data.KuwoClient
 import com.wxmusic.app.core.ResolvedUrl
 import com.wxmusic.app.core.RecommendLogic
@@ -218,16 +219,18 @@ class CoreLogicTest {
         val wy = Song(id = "4", title = "t", artist = "a", source = Src.WANGYI, qualities = listOf("hires", "flac", "320k", "128k"))
         val wyo = QualityChooser.optionsFor(wy).associateBy { it.key }
         assertTrue(wyo["flac"]!!.available && wyo["320k"]!!.available); assertFalse(wyo["master"]!!.available)
-        // QQ 账号：母带/全景声/OGG640 实测为加密容器 → 置灰并说明「QQ 账号下加密，暂不支持」；Hi-Res/FLAC/320K/128K 可选
+        // QQ 账号（v2.2.2 实测）：母带/全景声/OGG640 现为明文 .flac/.ogg → 登录后按声明可选；真正加密(.mflac/.mgg)时才在解析层跳过
         val qq = Song(id = "5", title = "t", artist = "a", source = Src.QQ_ACCT, qualities = listOf("master", "atmos", "hires", "flac", "ogg640", "320k", "128k"))
         val qo = QualityChooser.optionsFor(qq).associateBy { it.key }
-        assertFalse(qo["master"]!!.available); assertEquals("QQ 账号下加密，暂不支持", qo["master"]!!.reason)
-        assertFalse(qo["atmos"]!!.available); assertFalse(qo["ogg640"]!!.available)
+        assertTrue(qo["master"]!!.available && qo["atmos"]!!.available && qo["ogg640"]!!.available)
         assertTrue(qo["hires"]!!.available && qo["flac"]!!.available && qo["320k"]!!.available && qo["128k"]!!.available)
-        // 未声明可用音质的 QQ 曲目：高档位按「有资源」可选，仍受加密限制
+        // 未登录：高档位提示需登录
+        val qoOut = QualityChooser.optionsFor(qq, qqLoggedIn = false).associateBy { it.key }
+        assertFalse(qoOut["master"]!!.available); assertEquals("需登录 QQ", qoOut["master"]!!.reason)
+        // 未声明可用音质的 QQ 曲目：高档位按「有资源」可选
         val qq2 = Song(id = "6", title = "t", artist = "a", source = Src.QQ_ACCT, qualities = emptyList())
         val qo2 = QualityChooser.optionsFor(qq2).associateBy { it.key }
-        assertFalse(qo2["master"]!!.available); assertTrue(qo2["flac"]!!.available && qo2["hires"]!!.available)
+        assertTrue(qo2["master"]!!.available && qo2["flac"]!!.available && qo2["hires"]!!.available)
     }
 
     // ------------------------------------------------------------ 评分 / 合并去重
@@ -755,6 +758,19 @@ class V130LogicTest {
         // 种子本身是变体时不因变体扣分
         val vseed = Song(source = Src.KUWO, id = "v", title = "晴天 (Live)", artist = "周杰伦")
         assertTrue(RecommendLogic.score(vseed, Song(source = Src.KUWO, id = "x", title = "七里香 (Live)", artist = "周杰伦")) >= 3.0)
+    }
+
+    /** v2.2.2：QQ 账号搜索/解析不计入积分统计 */
+    @Test fun points_qqSearchAndResolveAreFree() {
+        val ledger = PointLedger(null)
+        ledger.addSearch(Src.QQ_ACCT)
+        ledger.addResolve(Src.QQ_ACCT, Quality.FLAC)
+        ledger.addResolve(Src.QQ_ACCT, Quality.MASTER)
+        assertEquals(0.0, ledger.total.value, 0.0001)
+        assertEquals(0.0, ledger.savedPoints.value, 0.0001)
+        assertEquals(0.0, ledger.last.value?.points ?: 0.0, 0.0001)
+        ledger.addSearch(Src.KUWO)
+        assertTrue(ledger.total.value > 0.0)
     }
 
     /** v2.2.1：系统媒体卡上一首/下一首可用性 + 自动补歌数量/去重 */

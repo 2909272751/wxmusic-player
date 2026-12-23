@@ -81,10 +81,55 @@ class QqClient(
         return ApiCodec.parseObject(body)
     }
 
-    // ------------------------------------------------------------ 搜索（无需登录）
+    // ------------------------------------------------------------ 搜索（v2.2.2：主用 desktop 接口，需登录 Cookie）
 
-    /** 搜索一页（每页约 10 首）；page 从 1 开始，翻页时携带上一页的 page_start */
-    suspend fun search(keyword: String, page: Int = 1, pageStart: JsonObject? = null): JsonObject = withContext(Dispatchers.IO) {
+    /**
+     * 搜索一页（20 首，page 从 1 开始）。
+     * v2.2.2：旧 `music.adaptor.SearchAdaptor / do_search_v2` 已返回 code=2001 且空列表（接口失效/风控），
+     * 主接口改为 `music.search.SearchCgiService / DoSearchForQQMusicDesktop`（必须带登录 Cookie，page_num 翻页）；
+     * 主接口失败或无结果时回退旧 do_search_v2（携带上一页 page_start）兜底。
+     */
+    suspend fun search(keyword: String, page: Int = 1, pageStart: JsonObject? = null, cred: QqCredential? = null): JsonObject = withContext(Dispatchers.IO) {
+        if (cred == null || !cred.isValid) {
+            throw ApiException(null, "QQ 音乐搜索需要登录：请到「设置 → QQ 音乐账号」扫码或粘贴 Cookie 登录", isAuth = true, retryable = false)
+        }
+        val desktop = runCatching { desktopSearch(keyword, page, cred) }.getOrNull()
+        if (desktop != null) {
+            val pg = QqCodec.parseSearch(desktop, page)
+            if (pg.songs.isNotEmpty() || pg.total > 0) return@withContext desktop
+        }
+        try {
+            legacySearch(keyword, page, pageStart)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (desktop != null) desktop else throw e
+        }
+    }
+
+    /** 主接口：music.search.SearchCgiService / DoSearchForQQMusicDesktop（需登录 Cookie） */
+    private suspend fun desktopSearch(keyword: String, page: Int, cred: QqCredential): JsonObject {
+        val uin = cred.musicid.takeIf { it.isNotBlank() } ?: "0"
+        val payload = buildJsonObject {
+            put("comm", buildJsonObject {
+                put("ct", "19"); put("cv", "1859"); put("uin", uin); put("format", "json")
+            })
+            putJsonObject("req_0") {
+                put("module", "music.search.SearchCgiService")
+                put("method", "DoSearchForQQMusicDesktop")
+                put("param", buildJsonObject {
+                    put("num_per_page", 20)
+                    put("page_num", page)
+                    put("query", keyword)
+                    put("search_type", 0)
+                })
+            }
+        }
+        return postMusicu(payload, cookie = cred.cookieHeader())
+    }
+
+    /** 兜底：旧 do_search_v2（匿名/带 Cookie 都可能被风控，仅作主接口失败时回退） */
+    private suspend fun legacySearch(keyword: String, page: Int, pageStart: JsonObject?): JsonObject {
         val comm = buildJsonObject { for ((k, v) in WEB_COMM) put(k, if (v is Int) JsonPrimitive(v) else JsonPrimitive(v.toString())) }
         val param = buildJsonObject {
             put("search_type", 100)
@@ -101,7 +146,7 @@ class QqClient(
                 put("module", "music.adaptor.SearchAdaptor"); put("method", "do_search_v2"); put("param", param)
             }
         }
-        postMusicu(payload)
+        return postMusicu(payload)
     }
 
     // ------------------------------------------------------------ vkey（需登录态；无登录态也能探测：全部返回 104003）

@@ -33,10 +33,14 @@ object QqArtistPager {
     /** 下一页的 page_id（上游 nextpage<=0 时退化为 +1，仍会被 exhausted 拦住） */
     fun nextPageId(nextPage: Int, current: Int): Int = if (nextPage > 0) nextPage else current + 1
 
-    /** 是否已无更多搜索页：nextpage<=0 或 nextpage_start 为空 */
+    /**
+     * 是否已无更多搜索页：nextpage<=0 → 到底；
+     * 主接口（desktop，page_num 翻页）没有 nextpage_start，nextPage>0 即还有下一页；
+     * 旧接口若给了 cursor 但为空对象，也视为到底。
+     */
     fun isExhausted(nextPage: Int, nextStart: JsonObject?): Boolean {
         if (nextPage <= 0) return true
-        if (nextStart == null) return true
+        if (nextStart == null) return false
         val t = nextStart.toString().trim()
         return t == "{}" || t == "null"
     }

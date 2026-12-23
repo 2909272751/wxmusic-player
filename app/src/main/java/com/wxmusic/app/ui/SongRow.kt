@@ -352,7 +352,7 @@ private fun SongQualityDetail(app: WxApp, song: Song, fromRecords: Boolean, modi
                         // 设为本曲首选音质：在线播放与下载都优先走该档位（已在播放当前曲则立即按新音质重解析）
                         app.setSongPref(song.key, q.key)
                         if (app.playback.current.value?.key == song.key) app.playback.setSongQuality(q.key)
-                        app.showToast("《${song.title}》首选音质：${Quality.badge(q.key)}" + if (q.key == Quality.MASTER) "（臻品母带 · QMC 实时解密）" else "")
+                        app.showToast("《${song.title}》首选音质：${Quality.badge(q.key)}" + if (q.key == Quality.MASTER && song.source == Src.KUWO) "（臻品母带 · QMC 实时解密）" else "")
                     }.padding(vertical = 2.dp) else Modifier.padding(vertical = 2.dp)
                 ),
                 verticalAlignment = Alignment.CenterVertically
@@ -366,7 +366,7 @@ private fun SongQualityDetail(app: WxApp, song: Song, fromRecords: Boolean, modi
                 Spacer(Modifier.width(8.dp))
                 Box(Modifier.width(52.dp), contentAlignment = Alignment.CenterEnd) {
                     when {
-                        isUserPick -> Text(if (q.key == Quality.MASTER) "首选·加密" else "首选", color = Palette.Accent2, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                        isUserPick -> Text(if (q.key == Quality.MASTER && song.source == Src.KUWO) "首选·加密" else "首选", color = Palette.Accent2, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                         isTarget && userPick != null -> Text("将解析", color = Palette.Accent, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                         isTarget -> Text("默认", color = Palette.Accent, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                         q.key == Quality.MASTER && song.source == Src.KUWO -> Text("选母带", color = Palette.Gold, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))

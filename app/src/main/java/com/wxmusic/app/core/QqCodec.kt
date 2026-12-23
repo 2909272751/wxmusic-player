@@ -98,14 +98,6 @@ object QqQuality {
         else -> FULL
     }
 
-    /** 仅明文档位探测链（Hi-Res → FLAC → 320K → 128K）：母带/全景声/OGG640 在 QQ 返回加密容器且无 ekey，实际解析用这条 */
-    fun plainChain(preferred: String): List<QqProbe> = when (preferred.lowercase()) {
-        K128 -> listOf(K128_P)
-        K320 -> listOf(K320_P, K128_P)
-        FLAC -> listOf(FLAC_P, K320_P, K128_P)
-        else -> listOf(HIRES_P, FLAC_P, K320_P, K128_P)
-    }
-
     fun label(key: String): String = when (key.lowercase()) {
         MASTER -> "臻品母带"
         ATMOS -> "全景声"
@@ -168,13 +160,27 @@ object QqCodec {
     // ------------------------------------------------------------- 搜索响应
 
     /**
-     * 解析 music.adaptor.SearchAdaptor / do_search_v2 的响应。
-     * 入参为整个 musicu.fcg 响应（或仅 req_0）。
+     * 解析 QQ 搜索响应（v2.2.2）：
+     * - 主接口 `music.search.SearchCgiService / DoSearchForQQMusicDesktop`：`req_0.data.body.song.list`
+     *   （page_num 翻页，无 cursor）；
+     * - 兜底旧接口 `music.adaptor.SearchAdaptor / do_search_v2`：`data.body.item_song.items` + `meta.nextpage_start`。
+     * [page] 用于计算 desktop 的下一页页码。
      */
-    fun parseSearch(root: JsonObject, platformCtx: Boolean = true): QqSearchPage {
+    fun parseSearch(root: JsonObject, page: Int = 1): QqSearchPage {
         val req0 = root["req_0"] as? JsonObject ?: root
         val data = req0["data"] as? JsonObject
         val body = data?.get("body") as? JsonObject
+        // 主接口：body.song.list
+        val desktopSong = body?.get("song") as? JsonObject
+        val desktopList = desktopSong?.get("list") as? JsonArray
+        if (desktopList != null) {
+            val songs = desktopList.mapNotNull { normalizeSearchItem(it) }
+            val total = desktopSong["totalnum"]?.primitiveInt() ?: desktopSong["total_num"]?.primitiveInt() ?: songs.size
+            val hasMore = if (total > 0) page * 20 < total else songs.size >= 20
+            val nextPage = if (hasMore) page + 1 else -1
+            return QqSearchPage(songs, total, hasMore, nextPage, null)
+        }
+        // 兜底旧接口
         val itemSong = body?.get("item_song") as? JsonObject
         val items = itemSong?.get("items") as? JsonArray ?: JsonArray(emptyList())
         val songs = items.mapNotNull { normalizeSearchItem(it) }
@@ -183,6 +189,14 @@ object QqCodec {
         val nextPage = meta?.get("nextpage")?.primitiveInt() ?: -1
         val nextStart = meta?.get("nextpage_start") as? JsonObject
         return QqSearchPage(songs, total, nextPage > 0, nextPage, nextStart)
+    }
+
+    /** 文件名 / purl 是否为 QQ 加密容器（.mflac / .mgg 等）：这类没有 ekey 无法解密，解析时跳过并降级 */
+    fun isEncryptedName(nameOrUrl: String): Boolean {
+        val n = nameOrUrl.substringBefore('?').substringBefore('#').lowercase()
+        return n.endsWith(".mflac") || n.endsWith(".mflac0") || n.endsWith(".mflac2") ||
+            n.endsWith(".mgg") || n.endsWith(".mgg0") || n.endsWith(".mgg1") || n.endsWith(".mgg3") ||
+            n.contains(".mflac?") || n.contains(".mgg?")
     }
 
     fun normalizeSearchItem(el: JsonElement): Song? {
@@ -268,17 +282,17 @@ object QqCodec {
     private fun strList(el: JsonElement?): List<String> = (el as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf { s -> s.isNotBlank() } } ?: emptyList()
 
     /**
-     * 从 vkey 响应里按请求顺序挑选第一个有权限的结果。
-     * 返回 (命中的请求项, 可播直链)。全部无权限返回 null。
+     * 从 vkey 响应里按请求顺序挑选第一个有权限的结果（v2.2.2：跳过 .mflac/.mgg 加密容器）。
+     * 返回 (命中的请求项, 可播直链)。全部无权限/全部加密返回 null。
      */
     fun pickFirstPlayable(reqs: List<QqProbeRequest>, resp: QqVkeyResponse): Pair<QqProbeRequest, String>? {
-        val sips = (resp.sip + resp.dispatchSip).filter { it.startsWith("http") }.distinct()
         // 优先顺序：调度中心 sip（更稳）→ req_0.sip → 兜底域名
         val orderedSips = (resp.dispatchSip + resp.sip).filter { it.startsWith("http") }.distinct().ifEmpty { listOf(QQ_FALLBACK_SIP) }
         for (r in reqs) {
             val name = r.filename.lowercase()
             val item = resp.items.firstOrNull { it.filename.lowercase() == name } ?: continue
             if (item.purl.isBlank()) continue
+            if (isEncryptedName(item.filename) || isEncryptedName(item.purl)) continue
             val purl = item.purl.trimStart('/')
             val base = orderedSips.firstOrNull { s -> s.isNotBlank() } ?: QQ_FALLBACK_SIP
             val url = if (purl.startsWith("http")) purl else base.trimEnd('/') + "/" + purl
@@ -286,6 +300,10 @@ object QqCodec {
         }
         return null
     }
+
+    /** 响应里是否存在「有 purl 但都是加密容器」的项（用于给出准确的错误原因） */
+    fun hasOnlyEncrypted(resp: QqVkeyResponse): Boolean =
+        resp.items.any { it.purl.isNotBlank() } && resp.items.filter { it.purl.isNotBlank() }.all { isEncryptedName(it.filename) || isEncryptedName(it.purl) }
 
     const val QQ_FALLBACK_SIP = "https://isure.stream.qqmusic.qq.com/"
 

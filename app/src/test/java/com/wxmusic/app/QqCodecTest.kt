@@ -1,6 +1,7 @@
 package com.wxmusic.app
 
 import com.wxmusic.app.core.QqCodec
+import com.wxmusic.app.core.QqDiscoverCodec
 import com.wxmusic.app.core.QqCredential
 import com.wxmusic.app.core.QqProbe
 import com.wxmusic.app.core.QqQuality
@@ -98,6 +99,52 @@ class QqCodecTest {
         assertEquals(listOf("320k", "128k"), QqQuality.chain("320k").map { it.key })
         assertEquals(listOf("128k"), QqQuality.chain("128k").map { it.key })
         assertEquals(listOf("master", "atmos", "atmos", "hires", "flac", "ogg640", "320k", "128k"), QqQuality.chain("master").map { it.key })
+    }
+
+    private val desktopSample = """{"code":0,"req_0":{"code":0,"data":{"body":{"song":{"list":[
+      {"mid":"0039MnYb0qxYhV","name":"晴天","singer":[{"name":"周杰伦","mid":"0025NhlN2yWrP4"}],"album":{"name":"叶惠美","mid":"000MkMni19ClKG"},"interval":269,
+       "file":{"media_mid":"003Qui1q2u1Zho","size_flac":55397039,"size_320mp3":10792943,"size_128mp3":4317292,"size_new":[186980254,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}},
+      {"mid":"004Fs2FP1EvZYc","name":"七里香","singer":[{"name":"周杰伦","mid":"0025NhlN2yWrP4"},{"name":"嘉宾","mid":"0099"}],"album":{"name":"七里香","mid":"000N"},"interval":299,
+       "file":{"media_mid":"004Q","size_flac":50000000,"size_new":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}}
+    ],"totalnum":120}}}}}"""
+
+    /** v2.2.2：主接口 desktop（body.song.list）解析 + 专辑/歌手聚合 */
+    @Test fun search_desktopInterface_parsesAndAggregates() {
+        val root = QqCodec.json.parseToJsonElement(desktopSample) as kotlinx.serialization.json.JsonObject
+        val pg = QqCodec.parseSearch(root, page = 1)
+        assertEquals(2, pg.songs.size)
+        assertEquals(120, pg.total)
+        assertTrue(pg.hasMore)
+        assertEquals(2, pg.nextPage)
+        assertNull(pg.nextPageStart)
+        val s = pg.songs[0]
+        assertEquals("晴天", s.title); assertEquals("周杰伦", s.artist)
+        assertEquals("003Qui1q2u1Zho", s.mediaMid)
+        assertTrue(s.qualities.contains("master") && s.qualities.contains("flac"))
+        // 分段聚合（专辑/歌手）用同一份 desktop 结果
+        assertEquals("000MkMni19ClKG", QqDiscoverCodec.albumsFromSongSearch(root).first().id)
+        assertTrue(QqDiscoverCodec.artistsFromSongSearch(root).any { it.id == "0025NhlN2yWrP4" })
+        assertEquals(1, QqDiscoverCodec.songsBySinger(root, "0099").size)
+        // 下一页到底
+        assertEquals(-1, QqCodec.parseSearch(root, page = 6).nextPage)
+    }
+
+    /** v2.2.2：加密容器识别 + pickFirstPlayable 跳过 .mflac/.mgg */
+    @Test fun vkey_skipsEncryptedContainers() {
+        assertTrue(QqCodec.isEncryptedName("C400003Qui1q2u1Zho.mflac"))
+        assertTrue(QqCodec.isEncryptedName("http://aqqmusic.tc.qq.com/M800x.mgg?vkey=1"))
+        assertFalse(QqCodec.isEncryptedName("AI00003Qui1q2u1Zho.flac"))
+        val json = """{"req_0":{"data":{"sip":["http://aqqmusic.tc.qq.com/"],"midurlinfo":[
+          {"filename":"AI00003Qui1q2u1Zho.flac","purl":"AI00003Qui1q2u1Zho.mflac?vkey=1","result":0},
+          {"filename":"M800003Qui1q2u1Zho.mp3","purl":"M800003Qui1q2u1Zho.mp3?vkey=2","result":0}
+        ]}},"req_1":{"data":{"sip":["http://ws.stream.qqmusic.qq.com/"]}}}"""
+        val resp = QqCodec.parseVkey(QqCodec.json.parseToJsonElement(json) as kotlinx.serialization.json.JsonObject)
+        val picked = QqCodec.pickFirstPlayable(QqCodec.buildRequests(QqQuality.chain("master"), "0039MnYb0qxYhV", "003Qui1q2u1Zho"), resp)
+        assertEquals("320k", picked!!.first.probe.key)
+        assertFalse(QqCodec.hasOnlyEncrypted(resp))
+        val onlyEnc = QqCodec.parseVkey(QqCodec.json.parseToJsonElement("""{"req_0":{"data":{"midurlinfo":[{"filename":"AI00003Qui1q2u1Zho.flac","purl":"AI00003Qui1q2u1Zho.mflac?vkey=1","result":0}]}}}""") as kotlinx.serialization.json.JsonObject)
+        assertNull(QqCodec.pickFirstPlayable(QqCodec.buildRequests(QqQuality.chain("master"), "0039MnYb0qxYhV", "003Qui1q2u1Zho"), onlyEnc))
+        assertTrue(QqCodec.hasOnlyEncrypted(onlyEnc))
     }
 
     @Test fun vkey_allNoPermission_returnsNull() {
