@@ -128,6 +128,7 @@ fun SearchPage(
 ) {
     val st = ctrl.state
     val settings by app.settings.state.collectAsStateWithLifecycle()
+    // v2.2.18：收藏 = 我的歌单（records 是其镜像，继续用于行内心形状态）
     val records by app.store.records.collectAsStateWithLifecycle()
     val localList by app.store.local.collectAsStateWithLifecycle()
     val online by app.online.collectAsStateWithLifecycle()
@@ -200,7 +201,7 @@ fun SearchPage(
                     ) {
                         Icon(Icons.Rounded.WifiOff, null, tint = Palette.Warn, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("离线中 · 入库记录与已下载文件仍可 0 积分播放", color = Palette.Warn, style = MaterialTheme.typography.bodySmall)
+                        Text("离线中 · 我的歌单与已下载文件仍可 0 积分播放", color = Palette.Warn, style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 // v2.2.0：首次启动/未填写 Key 时，搜索前直接引导去设置（不再内置测试 Key）
@@ -264,7 +265,7 @@ fun SearchPage(
                             onSelect = { key ->
                                 if (key == source) return@SourceChip
                                 if (key == Src.QQ_ACCT && !app.qqAccount.isLoggedIn && !app.settings.state.value.qqTipShown) {
-                                    // 首次选 QQ 账号：提示登录方式（未登录仅能搜索与入库，播放需登录）
+                                    // 首次选 QQ 账号：提示登录方式（未登录仅能搜索与收藏，播放需登录）
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     app.settings.update { it.copy(qqTipShown = true) }
                                     onRequestQqLogin?.invoke()
@@ -344,7 +345,7 @@ fun SearchPage(
         if (searchType == 0) item(key = "resultHead") {
             Column(Modifier.padding(horizontal = 20.dp)) {
                 when {
-                    // v2.2.10：入库记录命中不再用绿色大横幅，改为普通结果摘要行 + 右侧小「在线搜索」
+                    // v2.2.18：歌单命中改用普通结果摘要行 + 右侧小「在线搜索」
                     st.fromRecords -> ResultSummary(
                         query = st.query, source = source, count = st.results.size,
                         arrived = emptyList(), points = 0.0,
@@ -391,7 +392,7 @@ fun SearchPage(
             }
         } else if (searchType == 0 && st.query.isBlank() && display.isEmpty()) {
             item(key = "idle") {
-                IdleHome(records, localList, onNavigateLibrary)
+                IdleHome(app.store.myPlaylist()?.songs?.size ?: 0, localList, onNavigateLibrary)
             }
         }
 
@@ -411,10 +412,11 @@ fun SearchPage(
                 },
                 onToggleRecord = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    if (song.isRecorded && st.fromRecords) {
-                        app.toggleRecord(song)
-                        ctrl.refreshFromRecords(RecordMatch.match(st.query, app.store.records.value))
-                    } else app.toggleRecord(song)
+                    app.toggleRecord(song)
+                    if (st.fromRecords) {
+                        // 歌单命中列表里移出一首后立即刷新该列表
+                        ctrl.refreshFromRecords(RecordMatch.match(st.query, app.store.allPlaylistSongs()))
+                    }
                 },
                 onDownload = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

@@ -1,0 +1,64 @@
+package com.wxmusic.app.core
+
+/**
+ * v2.2.18：「我的歌单」系统歌单与「入库」合并的纯逻辑（JVM 单测覆盖）。
+ *
+ * - 固定 id [ID]，名称「我的歌单」，置顶、不可删除、不可重命名；
+ * - 旧「入库记录」（records）首次启动整体迁入「我的歌单」（按 key 去重、保留 recordedAt 顺序）；
+ * - 外部歌单加入本地歌单时同名复用（不再要求用户起名）。
+ */
+object MyPlaylist {
+    const val ID = "pl_my"
+    const val NAME = "我的歌单"
+
+    fun isSystem(id: String?): Boolean = id == ID
+
+    /** 保证「我的歌单」存在且置顶（放在首位）；返回新列表 */
+    fun ensure(playlists: List<LocalPlaylist>, now: Long = System.currentTimeMillis()): List<LocalPlaylist> {
+        val mine = playlists.firstOrNull { it.id == ID }
+            ?: LocalPlaylist(id = ID, name = NAME, createdAt = now, updatedAt = now)
+        val others = playlists.filter { it.id != ID }
+        return listOf(if (mine.name == NAME) mine else mine.copy(name = NAME)) + others
+    }
+
+    /**
+     * 把旧「入库记录」迁入「我的歌单」（幂等：按 key 去重，重复执行不会重复添加）。
+     * [records] 为原有顺序（新→旧）；迁移后「我的歌单」里按 recordedAt 新→旧排列。
+     */
+    fun migrateRecords(records: List<Song>, playlists: List<LocalPlaylist>, now: Long = System.currentTimeMillis()): List<LocalPlaylist> {
+        val base = ensure(playlists, now)
+        if (records.isEmpty()) return base
+        val mine = base.first { it.id == ID }
+        val existing = mine.songs.map { it.key }.toHashSet()
+        val incoming = records
+            .filter { !it.isLocal && it.title.isNotBlank() }
+            .distinctBy { it.key }
+            .filter { existing.add(it.key) }
+            .map { it.copy(queueTag = "") }
+        if (incoming.isEmpty()) return base
+        val merged = (incoming + mine.songs)
+            .distinctBy { it.key }
+            .sortedByDescending { it.recordedAt }
+        return listOf(
+            mine.copy(songs = merged, updatedAt = now)
+        ) + base.drop(1)
+    }
+
+    /**
+     * 按名称找歌单（忽略首尾空白与大小写），找不到则新建。用于「整张外部歌单加入本地歌单」：
+     * 直接使用外部歌单原名，同名复用。
+     * @return (歌单, 是否为新建)
+     */
+    fun byNameOrCreate(name: String, playlists: List<LocalPlaylist>, newId: String, now: Long = System.currentTimeMillis()): Pair<LocalPlaylist, Boolean> {
+        val n = name.trim().ifBlank { "未命名歌单" }.take(30)
+        if (n == NAME) {
+            val mine = playlists.firstOrNull { it.id == ID } ?: LocalPlaylist(id = ID, name = NAME, createdAt = now, updatedAt = now)
+            return mine to (mine.id != ID || playlists.none { it.id == ID })
+        }
+        playlists.firstOrNull { it.id != ID && it.name.trim().equals(n, ignoreCase = true) }?.let { return it to false }
+        return LocalPlaylist(id = newId, name = n, createdAt = now, updatedAt = now) to true
+    }
+
+    /** 是否允许重命名/删除（系统歌单不允许） */
+    fun canModify(id: String?): Boolean = !isSystem(id)
+}

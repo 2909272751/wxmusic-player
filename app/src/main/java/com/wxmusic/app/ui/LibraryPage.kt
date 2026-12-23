@@ -80,22 +80,17 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun LibraryPage(app: WxApp, bottomContentPadding: PaddingValues, onGoSearch: () -> Unit, modifier: Modifier = Modifier) {
-    val records by app.store.records.collectAsStateWithLifecycle()
     val local by app.store.local.collectAsStateWithLifecycle()
     val tasks by app.downloads.tasks.collectAsStateWithLifecycle()
     val current by app.playback.current.collectAsStateWithLifecycle()
     val playbackRunning by app.playback.isPlaying.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
+    // v2.2.18：0 本地 / 1 歌单 / 2 下载（「入库」并入「我的歌单」，「最近播放」区块移除）
     var tab by remember { mutableIntStateOf(0) }
-    var pendingDeleteRecord by remember { mutableStateOf<Song?>(null) }
-    var pendingRecentAll by remember { mutableStateOf(false) }
-    var showAllRecent by remember { mutableStateOf(false) }
     var pendingDeleteLocal by remember { mutableStateOf<Song?>(null) }
     val activeCount = tasks.count { it.active || it.paused }
     val playlists by app.store.playlists.collectAsStateWithLifecycle()
-    val recentPlays by app.playback.recent.collectAsStateWithLifecycle()
-    val current2 by app.playback.current.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) { runCatching { app.store.refreshLocal() } }
 
@@ -118,32 +113,13 @@ fun LibraryPage(app: WxApp, bottomContentPadding: PaddingValues, onGoSearch: () 
                 Spacer(Modifier.height(12.dp))
                 Text("我的曲库", style = MaterialTheme.typography.displayMedium, color = Palette.TextPrimary)
                 Spacer(Modifier.height(6.dp))
-                Text("入库记录与本地文件都可 0 积分播放，离线也能听", style = MaterialTheme.typography.bodyMedium, color = Palette.TextSecondary)
+                Text("我的歌单与本地文件都可 0 积分播放，离线也能听", style = MaterialTheme.typography.bodyMedium, color = Palette.TextSecondary)
                 Spacer(Modifier.height(18.dp))
-                // 统计四栏：入库 / 本地 / 歌单 / 下载任务
+                // v2.2.18：统计三栏：本地 / 歌单 / 下载任务
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatTile("入库", "${records.size}", "首 · 0 积分", Palette.Good, tab == 0, Modifier.weight(1f)) { tab = 0 }
-                    StatTile("本地", "${local.size}", Text.fmtSize(local.sumOf { it.localSize }).ifBlank { "0 KB" }, Palette.Accent2, tab == 1, Modifier.weight(1f)) { tab = 1 }
-                    StatTile("歌单", "${playlists.size}", "本地歌单", Palette.Gold, tab == 3, Modifier.weight(1f)) { tab = 3 }
+                    StatTile("本地", "${local.size}", Text.fmtSize(local.sumOf { it.localSize }).ifBlank { "0 KB" }, Palette.Accent2, tab == 0, Modifier.weight(1f)) { tab = 0 }
+                    StatTile("歌单", "${playlists.size}", "含我的歌单", Palette.Gold, tab == 1, Modifier.weight(1f)) { tab = 1 }
                     StatTile("下载", "$activeCount", if (activeCount > 0) "进行中" else "空闲", Palette.Accent, tab == 2, Modifier.weight(1f)) { tab = 2 }
-                }
-                if (recentPlays.isNotEmpty() && tab != 3) {
-                    Spacer(Modifier.height(12.dp))
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Eyebrow("最近播放 · ${recentPlays.size}", Palette.TextTertiary, Modifier.weight(1f))
-                        Text("全部", color = Palette.Accent2, style = MaterialTheme.typography.labelSmall, modifier = Modifier.pressScale(0.93f, true) { pendingRecentAll = true }.padding(4.dp))
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for ((i, r) in recentPlays.take(12).withIndex()) {
-                            Column(Modifier.width(84.dp).pressScale(0.95f, true) { app.playback.playFrom(recentPlays, i) }) {
-                                CoverImage(r, Modifier.size(84.dp), RoundedCornerShape(14.dp))
-                                Spacer(Modifier.height(4.dp))
-                                Text(r.title, color = if (current2?.key == r.key) Palette.Accent2 else Palette.TextPrimary, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 11.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(r.artist, color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
                 }
                 Spacer(Modifier.height(10.dp))
             }
@@ -151,39 +127,6 @@ fun LibraryPage(app: WxApp, bottomContentPadding: PaddingValues, onGoSearch: () 
 
         when (tab) {
             0 -> {
-                if (records.isEmpty()) {
-                    item(key = "recEmpty") {
-                        StateMessage(
-                            title = "还没有入库记录",
-                            subtitle = "点行尾 ☆ 入库 · 0 积分",
-                            icon = { Icon(Icons.Rounded.Star, null, tint = Palette.Good, modifier = Modifier.size(28.dp)) },
-                            actionText = "去搜索", onAction = onGoSearch, accent = Palette.Good, modifier = Modifier.padding(horizontal = 8.dp)
-                        )
-                    }
-                } else {
-                    item(key = "recTip") {
-                        Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.width(3.dp).height(12.dp).clip(CircleShape).background(Palette.Good))
-                            Spacer(Modifier.width(8.dp))
-                            Text("${records.size} 首已入库 · 搜索优先命中 · 在线播放首解析约 0.5–1 分", color = Palette.TextTertiary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    itemsIndexed(records, key = { _, s -> "rec-" + s.key }) { idx, song ->
-                        SongRow(
-                            app = app, song = song, index = idx, recorded = true, localMatch = app.store.findLocalFor(song),
-                            fromRecords = true, playing = current?.key == song.key, playbackRunning = playbackRunning,
-                            modifier = Modifier.animateItem(),
-                            onPlay = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                app.playback.playFrom(records, idx)
-                            },
-                            onDownload = { app.downloads.enqueue(song, app.settings.state.value.downloadQuality) },
-                            onRemove = { pendingDeleteRecord = song }
-                        )
-                    }
-                }
-            }
-            1 -> {
                 if (local.isEmpty()) {
                     item(key = "localEmpty") {
                         StateMessage(
@@ -215,10 +158,10 @@ fun LibraryPage(app: WxApp, bottomContentPadding: PaddingValues, onGoSearch: () 
                     }
                 }
             }
-            3 -> {
+            1 -> {
                 item(key = "playlists") { PlaylistSection(app = app, nav = app.discoverNav) }
             }
-            else -> {
+            2 -> {
                 val finishedCount = tasks.count { it.status == DownloadStatus.COMPLETED || it.status == DownloadStatus.FAILED }
                 if (tasks.isEmpty()) {
                     item(key = "taskEmpty") {
@@ -246,19 +189,6 @@ fun LibraryPage(app: WxApp, bottomContentPadding: PaddingValues, onGoSearch: () 
         }
     }
 
-    if (pendingRecentAll) {
-        pendingRecentAll = false
-        app.playback.playFrom(recentPlays, 0)
-    }
-    pendingDeleteRecord?.let { s ->
-        ConfirmDialog(
-            title = "移除入库记录？",
-            message = "《${s.title}》- ${s.artist}\n只删除这条本地记录（不影响已下载的文件），之后搜索它需要重新在线搜索。",
-            confirmText = "移除", danger = true,
-            onConfirm = { app.store.removeRecord(s.source, s.id); app.showToast("已从入库记录移除"); pendingDeleteRecord = null },
-            onDismiss = { pendingDeleteRecord = null }
-        )
-    }
     pendingDeleteLocal?.let { s ->
         ConfirmDialog(
             title = "删除本地文件？",

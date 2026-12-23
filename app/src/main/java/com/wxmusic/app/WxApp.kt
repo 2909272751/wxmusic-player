@@ -183,16 +183,16 @@ class WxApp : Application() {
         }
     }
 
-    /** 入库（0 积分）：只保存歌曲信息；已入库则移除。返回操作后是否处于已入库状态 */
+    /** v2.2.18：收藏 = 加入/移出「我的歌单」（0 积分）。返回操作后是否已收藏 */
     fun toggleRecord(song: Song): Boolean {
         if (song.isLocal) return false
         return if (store.isRecorded(song.source, song.id)) {
             store.removeRecord(song.source, song.id)
-            showToast("已从入库记录移除")
+            showToast("已从我的歌单移除")
             false
         } else {
             store.addRecord(song)
-            showToast("已入库（只记录不下载，之后搜索优先命中、0 积分）")
+            showToast("已加入我的歌单（0 积分，之后搜索优先命中）")
             true
         }
     }

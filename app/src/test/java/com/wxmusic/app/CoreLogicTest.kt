@@ -19,6 +19,7 @@ import com.wxmusic.app.core.PlaybackRestore
 import com.wxmusic.app.core.PlayMode
 import com.wxmusic.app.core.PlaybackNav
 import com.wxmusic.app.core.CacheFreshness
+import com.wxmusic.app.core.MyPlaylist
 import com.wxmusic.app.core.PlaybackSnapshot
 import com.wxmusic.app.core.QualityChooser
 import com.wxmusic.app.core.QualityInfo
@@ -774,7 +775,40 @@ class V130LogicTest {
         assertTrue(ledger.total.value > 0.0)
     }
 
-    /** v2.2.14：播放地址/ekey 时效与「会员到期」文案归一 */
+    /** v2.2.18：「入库记录 → 我的歌单」迁移（幂等/去重/顺序）与系统歌单保护 */
+    @Test fun myPlaylist_migrateAndProtect() {
+        val now = 1_000L
+        val r1 = Song(source = Src.KUWO, id = "1", title = "A").copy(recordedAt = 300L)
+        val r2 = Song(source = Src.KUWO, id = "2", title = "B").copy(recordedAt = 200L)
+        val r3dup = Song(source = Src.KUWO, id = "1", title = "A").copy(recordedAt = 100L)
+        val other = LocalPlaylist(id = "pl_x", name = "粤语金曲", songs = listOf(Song(source = Src.KUWO, id = "9", title = "Z")))
+        val out = MyPlaylist.migrateRecords(listOf(r1, r2, r3dup), listOf(other), now)
+        assertEquals(MyPlaylist.ID, out.first().id)                 // 我的歌单置顶
+        assertEquals(MyPlaylist.NAME, out.first().name)
+        assertEquals(listOf("1", "2"), out.first().songs.map { it.id })  // 去重且按 recordedAt 新→旧
+        assertEquals(2, out.size)                                   // 原歌单保留
+        // 幂等：再迁移一次不重复加歌
+        val again = MyPlaylist.migrateRecords(listOf(r1, r2), out, now)
+        assertEquals(2, again.first().songs.size)
+        // 已有我的歌单也能被 ensure 提到首位
+        val mixed = listOf(other, LocalPlaylist(id = MyPlaylist.ID, name = "随便起", songs = emptyList()))
+        val ensured = MyPlaylist.ensure(mixed, now)
+        assertEquals(MyPlaylist.ID, ensured.first().id)
+        assertEquals(MyPlaylist.NAME, ensured.first().name)
+        // 系统歌单不可改名/删除
+        assertFalse(MyPlaylist.canModify(MyPlaylist.ID))
+        assertTrue(MyPlaylist.canModify("pl_x"))
+        // 同名复用（外部歌单原名）
+        val (pl1, created1) = MyPlaylist.byNameOrCreate("粤语金曲", out, "pl_new", now)
+        assertEquals("pl_x", pl1.id); assertFalse(created1)
+        val (pl2, created2) = MyPlaylist.byNameOrCreate(" 周杰伦 ", out, "pl_new", now)
+        assertEquals("周杰伦", pl2.name); assertTrue(created2)
+        // 名称为「我的歌单」时落到系统歌单上，不新建
+        val (pl3, created3) = MyPlaylist.byNameOrCreate("我的歌单", out, "pl_new", now)
+        assertEquals(MyPlaylist.ID, pl3.id); assertFalse(created3)
+    }
+
+        /** v2.2.14：播放地址/ekey 时效与「会员到期」文案归一 */
     @Test fun cacheFreshness_ttlAndVipMessage() {
         assertEquals(30 * 60_000L, CacheFreshness.urlMaxAgeMs("kuwo"))
         assertEquals(Long.MAX_VALUE, CacheFreshness.urlMaxAgeMs("wangyi"))

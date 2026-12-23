@@ -793,7 +793,7 @@ fun SongMoreSheet(
                 }
             }
             Spacer(Modifier.height(10.dp))
-            Text("点击歌曲行直接播放；☆ 收藏＝入库（0 积分，之后搜索优先命中）。", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall)
+            Text("点击歌曲行直接播放；♡ 收藏＝加入「我的歌单」（0 积分，之后搜索优先命中）。", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall)
         }
     }
 }

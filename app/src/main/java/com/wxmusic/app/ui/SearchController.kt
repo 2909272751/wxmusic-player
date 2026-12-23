@@ -150,7 +150,7 @@ class SearchController(private val app: WxApp, private val scope: kotlinx.corout
     }
 
     /**
-     * 回车 / 点搜索：先匹配本地入库记录（0 积分，不调用 API）；未命中再在线搜索。
+     * 回车 / 点搜索：先匹配「我的歌单/本地歌单」（0 积分，不调用 API）；未命中再在线搜索。
      * confirmed=true 表示用户已在积分提示里确认。
      */
     fun submit(query: String, source: String, confirmed: Boolean = false, forceFromRecords: Boolean = false) {
@@ -159,7 +159,8 @@ class SearchController(private val app: WxApp, private val scope: kotlinx.corout
         state = state.copy(query = q)
         app.settings.pushSearchHistory(q)
         if (!forceFromRecords) {
-            val hits = RecordMatch.match(q, app.store.records.value)
+            // v2.2.18：入库并入歌单 → 先匹配全部本地歌单（我的歌单 + 自定义歌单）
+            val hits = RecordMatch.match(q, app.store.allPlaylistSongs())
             if (hits.isNotEmpty()) {
                 job?.cancel()
                 seq++
@@ -174,7 +175,7 @@ class SearchController(private val app: WxApp, private val scope: kotlinx.corout
     /** QQ 账号音源直连腾讯、不消耗万象积分：不弹积分提示 */
     private fun needsPointsTip(source: String): Boolean = source == com.wxmusic.app.core.Src.QQ_ACCT
 
-    /** 「仍要在线搜索（消耗积分）」：跳过入库记录匹配，直接在线搜索 */
+    /** 「仍要在线搜索（消耗积分）」：跳过歌单匹配，直接在线搜索 */
     fun searchOnlineFromRecords(source: String) {
         val q = state.query.trim()
         if (q.isEmpty()) return
@@ -267,7 +268,7 @@ class SearchController(private val app: WxApp, private val scope: kotlinx.corout
 
     fun retry(source: String) = online(state.query, source)
 
-    /** 入库记录视图内移除条目后，实时刷新命中列表 */
+    /** 歌单命中视图内移出条目后，实时刷新命中列表 */
     fun refreshFromRecords(hits: List<Song>) {
         state = state.copy(results = hits)
     }

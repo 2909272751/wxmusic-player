@@ -136,7 +136,7 @@ class MainActivity : ComponentActivity() {
 
     /**
      * v2.0.4：ColorOS 流体云深链。
-     * - wxmusic://media/like：系统心形按钮 → 只对**当前播放曲**切换入库（toggleRecord），随后记录流触发媒体元数据刷新；
+     * - wxmusic://media/like：系统心形按钮 → 只对**当前播放曲**加入/移出「我的歌单」（toggleRecord），随后记录流触发媒体元数据刷新；
      * - wxmusic://media/lyrics：歌词入口 → 打开全屏播放页；无当前曲时忽略。
      */
     private fun handleDeepLink(intent: Intent?) {
@@ -509,7 +509,7 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
         if (showPointsIntro) {
             ConfirmDialog(
                 title = "聚合音乐",
-                message = "在线搜索与解析会消耗万象数据 API 的积分（入库、命中入库记录、本地文件、QQ音乐账号音源为 0 积分）。",
+                message = "在线搜索与解析会消耗万象数据 API 的积分（我的歌单、本地文件、QQ音乐账号音源为 0 积分）。",
                 confirmText = "我知道了", danger = false, dontShowAgain = true,
                 onConfirm = { app.settings.markPointsTipShown(); showPointsIntro = false },
                 onDismiss = { app.settings.markPointsTipShown(); showPointsIntro = false }
@@ -537,7 +537,7 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
             }
             ConfirmDialog(
                 title = "即将消耗积分在线搜索",
-                message = "${def?.label ?: "自动"} · $pts · 先匹配入库记录（命中 0 积分）",
+                message = "${def?.label ?: "自动"} · $pts · 先匹配我的歌单（命中 0 积分）",
                 confirmText = "继续搜索", danger = false, dontShowAgain = true,
                 onConfirm = {
                     prefs.edit().putBoolean("online_tip_shown", true).apply()
