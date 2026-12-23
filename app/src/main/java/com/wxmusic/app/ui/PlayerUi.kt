@@ -117,6 +117,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -238,7 +239,15 @@ fun MiniPlayerBar(app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifie
                 .then(
                     if (haze != null) Modifier.glassHaze(haze, RoundedCornerShape(24.dp), blur = 22.dp, brand = tint)
                         .border(1.2.dp, GlassTokens.borderBrush, RoundedCornerShape(24.dp)).glassHighlight(RoundedCornerShape(24.dp))
-                    else Modifier.clip(RoundedCornerShape(24.dp)).background(Brush.horizontalGradient(listOf(tuneColor(tint, 0.58f), Color.White.copy(alpha = 0.06f), Color(0xFF1A1712))))
+                    // v2.2.7：静态回退与 Haze 玻璃对齐（深色基底 + 10% 主色 + 8%→2% 白渐变），避免有/无 Haze 切换跳色
+                    else Modifier.clip(RoundedCornerShape(24.dp)).background(
+                        Brush.verticalGradient(
+                            listOf(
+                                androidx.compose.ui.graphics.lerp(Color(0xFF16151A), tint, 0.10f).copy(alpha = 0.72f),
+                                Color.White.copy(alpha = 0.02f).compositeOver(Color(0xFF16151A).copy(alpha = 0.78f))
+                            )
+                        )
+                    )
                         .border(1.2.dp, GlassTokens.borderBrush, RoundedCornerShape(24.dp)).glassHighlight(RoundedCornerShape(24.dp))
                 )
         ) {
@@ -525,6 +534,11 @@ private fun NowPlayingContent(
     BackHandler(enabled = fullLyrics) { fullLyrics = false }
 
     Box(Modifier.fillMaxSize()) {
+        // v2.2.7：底部暗角，把播放页与下方迷你条在视觉上分开（避免收起时贴在一起）
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(64.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.30f))))
+        )
         // ---------- 背景：封面模糊 + 主色调渐变 ----------
         if (song != null && song.artwork.isNotBlank()) {
             val ctx = LocalContext.current

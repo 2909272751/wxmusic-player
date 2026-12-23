@@ -338,9 +338,10 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
 
     // v2.0.0：真实背景模糊（Haze）只用于浮动层（底部导航 / 迷你播放条）；性能模式或低端机自动回退静态玻璃
     val lowEnd = remember { runCatching { (Runtime.getRuntime().maxMemory() / (1024 * 1024)) < 256 && android.os.Build.VERSION.SDK_INT < 31 }.getOrDefault(false) }
-    // v2.1.2：全屏播放页/队列打开时底层被完全遮住 → 暂停 Haze 实时模糊与 pager 合成（省 GPU）
-    val pageHidden = npMounted || queueOpen || dnav.detail != null
-    val hazeOn = !settings.perfMode && !lowEnd && !pageHidden
+    // v2.2.7：不再因全屏播放页/队列/详情覆盖而关闭 Haze —— 覆盖层是叠在上面的动画层，底层迷你条始终存在；
+    // 若在收起动画结束时才开 Haze，会用未预热的模糊结果重绘，造成约 0.5s 的变暗突变（真机录屏确认）。
+    // 现在 Haze 只由性能模式/低端机决定，全程常开（首帧已预热）。
+    val hazeOn = !settings.perfMode && !lowEnd
     val hazeState = remember { HazeState() }
     // 页边界微光（overscroll 改为边缘亮起 8% 白，而不是系统拉伸）
     var edgeGlow by remember { mutableFloatStateOf(0f) }
