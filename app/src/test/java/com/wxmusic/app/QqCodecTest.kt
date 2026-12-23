@@ -5,6 +5,10 @@ import com.wxmusic.app.core.QqDiscoverCodec
 import com.wxmusic.app.core.QqCredential
 import com.wxmusic.app.core.QqProbe
 import com.wxmusic.app.core.QqQuality
+import com.wxmusic.app.core.QqSearchCodec
+import com.wxmusic.app.core.QqSearchPool
+import com.wxmusic.app.core.QqSign
+import com.wxmusic.app.core.QqEndpoint
 import com.wxmusic.app.core.Quality
 import com.wxmusic.app.core.Src
 import org.junit.Assert.assertEquals
@@ -145,6 +149,67 @@ class QqCodecTest {
         val onlyEnc = QqCodec.parseVkey(QqCodec.json.parseToJsonElement("""{"req_0":{"data":{"midurlinfo":[{"filename":"AI00003Qui1q2u1Zho.flac","purl":"AI00003Qui1q2u1Zho.mflac?vkey=1","result":0}]}}}""") as kotlinx.serialization.json.JsonObject)
         assertNull(QqCodec.pickFirstPlayable(QqCodec.buildRequests(QqQuality.chain("master"), "0039MnYb0qxYhV", "003Qui1q2u1Zho"), onlyEnc))
         assertTrue(QqCodec.hasOnlyEncrypted(onlyEnc))
+    }
+
+    /** v2.2.2：zzc 签名（与 Python 参考实现交叉验证的固定向量） */
+    @Test fun sign_zzc_matchesReferenceVector() {
+        val payload = """{"comm":{"ct":"19","cv":"1859","uin":"123456","format":"json"},"req_0":{"module":"music.search.SearchCgiService","method":"DoSearchForQQMusicDesktop","param":{"num_per_page":20,"page_num":1,"query":"晴天 周杰伦","search_type":0}}}"""
+        assertEquals("D6E1FE590E81D699EED9347E7E00F35093C76233", QqSign.sha1HexUpper(payload))
+        val sign = QqSign.zzc(payload)
+        assertEquals("zzce956e99j8znz9tt7gvf7y4fbkab1rxmgwe69d900e", sign)
+        assertEquals(44, sign.length)
+        assertTrue(sign.startsWith("zzc"))
+        assertEquals(sign, QqSign.zzc(payload))   // 确定性
+        assertFalse(sign.contains("+") || sign.contains("/") || sign.contains("=") || sign.contains("\\"))
+        assertEquals("", QqSign.zzc(""))
+    }
+
+    /** v2.2.2：搜索备用池的冷却 / 恢复 / 首选提升 */
+    @Test fun searchPool_healthOrderAndCooldown() {
+        var t = 1_000L
+        val pool = QqSearchPool(now = { t })
+        assertEquals(listOf(QqEndpoint.DESKTOP, QqEndpoint.CLIENT_SEARCH, QqEndpoint.SEARCH_CP, QqEndpoint.SMARTBOX), pool.order())
+        // 连续失败 2 次 → 冷却，排到最后
+        pool.markFail(QqEndpoint.DESKTOP)
+        assertFalse(pool.isCooling(QqEndpoint.DESKTOP))
+        pool.markFail(QqEndpoint.DESKTOP)
+        assertTrue(pool.isCooling(QqEndpoint.DESKTOP))
+        assertEquals(QqEndpoint.DESKTOP, pool.order().last())
+        assertEquals(QqEndpoint.CLIENT_SEARCH, pool.order().first())
+        // 成功 → 提为首选
+        pool.markOk(QqEndpoint.CLIENT_SEARCH)
+        assertEquals(QqEndpoint.CLIENT_SEARCH, pool.order().first())
+        // 冷却 10 分钟后恢复
+        t += 600_001L
+        assertFalse(pool.isCooling(QqEndpoint.DESKTOP))
+        assertEquals(QqEndpoint.CLIENT_SEARCH, pool.order().first())   // 首选仍保持
+        pool.markOk(QqEndpoint.DESKTOP)
+        assertEquals(QqEndpoint.DESKTOP, pool.order().first())
+    }
+
+    /** v2.2.2：备用接口响应归一（client_search_cp / search_cp 旧字段 / smartbox 联想） */
+    @Test fun searchCodec_normalizesBackupInterfaces() {
+        val clientSearch = QqCodec.json.parseToJsonElement("""{"code":0,"data":{"song":{"list":[
+          {"mid":"001","name":"晴天","interval":269,"singer":[{"name":"周杰伦","mid":"0025"}],"album":{"name":"叶惠美","mid":"000M"},"file":{"media_mid":"003Q","size_flac":55397039}}
+        ],"totalnum":100}}}""") as kotlinx.serialization.json.JsonObject
+        val a = QqCodec.parseSearch(QqSearchCodec.normalizeClientSearch(clientSearch), 1)
+        assertEquals(1, a.songs.size); assertEquals("晴天", a.songs[0].title); assertEquals("003Q", a.songs[0].mediaMid)
+        assertEquals("000M", QqDiscoverCodec.albumsFromSongSearch(QqSearchCodec.normalizeClientSearch(clientSearch)).first().id)
+
+        val searchCp = QqCodec.json.parseToJsonElement("""{"data":{"song":{"list":[
+          {"songmid":"002","songname":"七里香","interval":299,"singer":[{"name":"周杰伦"}],"albumname":"七里香","media_mid":"004Q"}
+        ],"totalnum":50}}}""") as kotlinx.serialization.json.JsonObject
+        val b = QqCodec.parseSearch(QqSearchCodec.normalizeSearchCp(searchCp), 1)
+        assertEquals(1, b.songs.size); assertEquals("七里香", b.songs[0].title); assertEquals("002", b.songs[0].id)
+        assertEquals("004Q", b.songs[0].mediaMid); assertEquals("七里香", b.songs[0].album); assertEquals("周杰伦", b.songs[0].artist)
+
+        val smartbox = QqCodec.json.parseToJsonElement("""{"data":{"song":{"itemlist":[{"name":"晴天","singer":"周杰伦","mid":"003"},{"name":"","singer":"x","mid":"004"}]}}}""") as kotlinx.serialization.json.JsonObject
+        val c = QqCodec.parseSearch(QqSearchCodec.normalizeSmartbox(smartbox, "晴天 周杰伦"), 1)
+        assertEquals(1, c.songs.size); assertEquals("003", c.songs[0].id); assertEquals("周杰伦", c.songs[0].artist)
+
+        // 翻页：desktop 结构 totalnum=100，page1 还有下一页
+        assertTrue(QqCodec.parseSearch(QqSearchCodec.normalizeClientSearch(clientSearch), 1).hasMore)
+        assertEquals(-1, QqCodec.parseSearch(QqSearchCodec.normalizeClientSearch(clientSearch), 5).nextPage)
     }
 
     @Test fun vkey_allNoPermission_returnsNull() {

@@ -36,6 +36,7 @@ class QqClient(
 ) {
     companion object {
         const val MUSICU = "https://u.y.qq.com/cgi-bin/musicu.fcg"
+        const val MUSICS = "https://u.y.qq.com/cgi-bin/musics.fcg"
         const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
         /** 搜索无需登录；此处 uin 固定为 0 */
@@ -81,33 +82,81 @@ class QqClient(
         return ApiCodec.parseObject(body)
     }
 
-    // ------------------------------------------------------------ 搜索（v2.2.2：主用 desktop 接口，需登录 Cookie）
+    /** v2.2.2：musics.fcg 带 zzc 签名的 POST（签名对 body 原文计算；失败时上层回退不带签名的 postMusicu） */
+    private fun postSigned(payload: JsonObject, cookie: String? = null, referer: String = "https://y.qq.com/"): JsonObject {
+        val raw = payload.toString()
+        val sign = com.wxmusic.app.core.QqSign.zzc(raw)
+        if (sign.isBlank()) return postMusicu(payload, cookie, referer)
+        val url = "$MUSICS?_=${System.currentTimeMillis()}&sign=$sign"
+        val rb = Request.Builder().url(url).header("User-Agent", UA).header("Referer", referer)
+            .post(raw.toRequestBody(JSON_MEDIA))
+        if (!cookie.isNullOrBlank()) rb.header("Cookie", cookie)
+        return ApiCodec.parseObject(execute(rb.build()))
+    }
+
+    /** 先签名（musics.fcg）→ 失败回退不带签名（musicu.fcg）；都失败抛最后一次异常 */
+    private fun postWithFallback(payload: JsonObject, cookie: String? = null, referer: String = "https://y.qq.com/", useSign: Boolean = true): JsonObject {
+        if (!useSign) return postMusicu(payload, cookie, referer)
+        return try {
+            val r = postSigned(payload, cookie, referer)
+            val code = ((r["req_0"] as? JsonObject)?.get("code") as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
+            val topCode = (r["code"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
+            if (code != 0 || topCode != 0) throw ApiException(code.takeIf { it != 0 } ?: topCode, "签名通道返回 code=$code")
+            r
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            postMusicu(payload, cookie, referer)
+        }
+    }
+
+    // ------------------------------------------------------------ 搜索备用池（v2.2.2）
+
+    /** 搜索接口健康度/顺序（内存）：desktop 优先 → client_search_cp → search_cp → smartbox 兜底 */
+    val searchPool = com.wxmusic.app.core.QqSearchPool()
 
     /**
-     * 搜索一页（20 首，page 从 1 开始）。
-     * v2.2.2：旧 `music.adaptor.SearchAdaptor / do_search_v2` 已返回 code=2001 且空列表（接口失效/风控），
-     * 主接口改为 `music.search.SearchCgiService / DoSearchForQQMusicDesktop`（必须带登录 Cookie，page_num 翻页）；
-     * 主接口失败或无结果时回退旧 do_search_v2（携带上一页 page_start）兜底。
+     * 搜索一页（page 从 1 开始），走备用池：健康度优先 + 顺序回退。
+     * 每个接口失败/空/非 0 都记入健康度（连续 2 次冷却 10 分钟），成功则提为首选；
+     * 全部失败抛出可行动错误（含每个接口的失败原因摘要），不静默空列表。
+     * 翻页：desktop 用 page_num、client_search_cp / search_cp 用 p，同一 page 语义通用。
      */
     suspend fun search(keyword: String, page: Int = 1, pageStart: JsonObject? = null, cred: QqCredential? = null): JsonObject = withContext(Dispatchers.IO) {
         if (cred == null || !cred.isValid) {
             throw ApiException(null, "QQ 音乐搜索需要登录：请到「设置 → QQ 音乐账号」扫码或粘贴 Cookie 登录", isAuth = true, retryable = false)
         }
-        val desktop = runCatching { desktopSearch(keyword, page, cred) }.getOrNull()
-        if (desktop != null) {
-            val pg = QqCodec.parseSearch(desktop, page)
-            if (pg.songs.isNotEmpty() || pg.total > 0) return@withContext desktop
+        val errors = ArrayList<String>()
+        var last: Throwable? = null
+        for (ep in searchPool.order()) {
+            try {
+                val root: JsonObject = when (ep) {
+                    com.wxmusic.app.core.QqEndpoint.DESKTOP -> desktopSearch(keyword, page, cred)
+                    com.wxmusic.app.core.QqEndpoint.CLIENT_SEARCH -> com.wxmusic.app.core.QqSearchCodec.normalizeClientSearch(getJson(clientSearchUrl(keyword, page), "https://y.qq.com/portal/search.html"))
+                    com.wxmusic.app.core.QqEndpoint.SEARCH_CP -> com.wxmusic.app.core.QqSearchCodec.normalizeSearchCp(getJson(searchCpUrl(keyword, page)))
+                    com.wxmusic.app.core.QqEndpoint.SMARTBOX -> com.wxmusic.app.core.QqSearchCodec.normalizeSmartbox(searchSmartboxBlocking(keyword), keyword)
+                    else -> continue
+                }
+                val pg = QqCodec.parseSearch(root, page)
+                if (pg.songs.isEmpty()) {
+                    searchPool.markFail(ep)
+                    errors += "${com.wxmusic.app.core.QqEndpoint.label(ep)}：无结果"
+                    continue
+                }
+                searchPool.markOk(ep)
+                return@withContext root
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                searchPool.markFail(ep)
+                errors += "${com.wxmusic.app.core.QqEndpoint.label(ep)}：${(e as? ApiException)?.msg ?: e.message ?: e.javaClass.simpleName}"
+                last = e
+            }
         }
-        try {
-            legacySearch(keyword, page, pageStart)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (desktop != null) desktop else throw e
-        }
+        val summary = errors.joinToString("；")
+        throw ApiException(null, "QQ 音乐搜索暂时不可用（已尝试 ${errors.size} 个接口）：$summary", retryable = true, cause2 = last)
     }
 
-    /** 主接口：music.search.SearchCgiService / DoSearchForQQMusicDesktop（需登录 Cookie） */
+    /** 主接口：music.search.SearchCgiService / DoSearchForQQMusicDesktop（需登录 Cookie；v2.2.2 起先签名 musics.fcg 再回退 musicu.fcg） */
     private suspend fun desktopSearch(keyword: String, page: Int, cred: QqCredential): JsonObject {
         val uin = cred.musicid.takeIf { it.isNotBlank() } ?: "0"
         val payload = buildJsonObject {
@@ -125,28 +174,19 @@ class QqClient(
                 })
             }
         }
-        return postMusicu(payload, cookie = cred.cookieHeader())
+        return postWithFallback(payload, cookie = cred.cookieHeader())
     }
 
-    /** 兜底：旧 do_search_v2（匿名/带 Cookie 都可能被风控，仅作主接口失败时回退） */
-    private suspend fun legacySearch(keyword: String, page: Int, pageStart: JsonObject?): JsonObject {
-        val comm = buildJsonObject { for ((k, v) in WEB_COMM) put(k, if (v is Int) JsonPrimitive(v) else JsonPrimitive(v.toString())) }
-        val param = buildJsonObject {
-            put("search_type", 100)
-            put("query", keyword)
-            put("page_num", 15)
-            put("page_id", page)
-            put("highlight", false)
-            put("grp", false)
-            if (pageStart != null) put("page_start", pageStart)
-        }
-        val payload = buildJsonObject {
-            put("comm", comm)
-            putJsonObject("req_0") {
-                put("module", "music.adaptor.SearchAdaptor"); put("method", "do_search_v2"); put("param", param)
-            }
-        }
-        return postMusicu(payload)
+    private fun clientSearchUrl(keyword: String, page: Int): String =
+        "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?w=${com.wxmusic.app.core.UrlCodec.encode(keyword)}&format=json&n=20&p=$page&cr=1&new_json=1"
+
+    private fun searchCpUrl(keyword: String, page: Int): String =
+        "https://c.y.qq.com/soso/fcgi-bin/search_cp?w=${com.wxmusic.app.core.UrlCodec.encode(keyword)}&format=json&n=20&p=$page"
+
+    /** smartbox 阻塞版（备用池在 IO 协程里按顺序调用） */
+    private suspend fun searchSmartboxBlocking(keyword: String): JsonObject {
+        val url = "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?_=${System.currentTimeMillis()}&key=${com.wxmusic.app.core.UrlCodec.encode(keyword)}&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=yqq&needNewCode=0"
+        return getJson(url)
     }
 
     // ------------------------------------------------------------ vkey（需登录态；无登录态也能探测：全部返回 104003）
@@ -180,7 +220,7 @@ class QqClient(
                 put("param", buildJsonObject { put("guid", guid); put("uid", "0"); put("use_new_domain", 1); put("use_ipv6", 1) })
             }
         }
-        val root = postMusicu(payload, cookie = cred?.cookieHeader(), referer = "https://y.qq.com/")
+        val root = postWithFallback(payload, cookie = cred?.cookieHeader(), referer = "https://y.qq.com/")
         QqCodec.parseVkey(root)
     }
 
