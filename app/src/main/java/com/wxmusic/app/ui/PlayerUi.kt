@@ -333,6 +333,7 @@ fun MiniPlayerBar(app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifie
                     playing = isPlaying,
                     compact = true,
                     accent = progressAccentOf(tint),
+                    reducedFx = app.settings.state.value.perfMode,
                     onSeek = { app.playback.seekTo(it) },
                     modifier = Modifier.padding(horizontal = 14.dp)
                 )
@@ -838,6 +839,7 @@ private fun SeekBarHost(app: WxApp, enabled: Boolean, songDurationMs: Long, acce
         enabled = enabled,
         playing = isPlaying,
         accent = accent,
+        reducedFx = app.settings.state.value.perfMode,
         onSeek = { ms ->
             app.playback.seekTo(ms)
             onUserSeek()

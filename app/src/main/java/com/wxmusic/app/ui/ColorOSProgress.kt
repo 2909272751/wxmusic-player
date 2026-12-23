@@ -17,11 +17,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -29,14 +32,21 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.runtime.rememberCoroutineScope
 import com.wxmusic.app.core.Text
+import kotlinx.coroutines.launch
 
 /**
  * ColorOS 17「凝光视效」进度条（v2.2.0，参照官方媒体卡 docs/screenshots/coloros17-niguang.png）：
@@ -70,6 +80,69 @@ object ColorOSProgressTokens {
     val compactTouchHeight = 40.dp
 }
 
+/**
+ * v2.2.9：凝光"活"时钟 —— 60fps 用 withFrameNanos 外推进度（不按 ticker 跳），
+ * 同时记录速度（frac/s）与相位秒数；暂停时 snap 到真实值并冻结相位，零帧请求。
+ * 只写 State（在 Canvas draw 里读取 → 仅重绘，不重组）。
+ */
+@Stable
+class ProgressAnim {
+    var frac by mutableFloatStateOf(0f)
+    var speed by mutableFloatStateOf(0f)
+    var sec by mutableFloatStateOf(0f)
+}
+
+@Composable
+fun rememberProgressAnim(positionMs: Long, durationMs: Long, playing: Boolean, active: Boolean = true): ProgressAnim {
+    val anim = remember { ProgressAnim() }
+    val dur = durationMs.coerceAtLeast(1L)
+    LaunchedEffect(positionMs, dur, playing, active) {
+        val base = positionMs.coerceAtLeast(0L)
+        if (!playing || !active) {
+            anim.frac = (base.toFloat() / dur).coerceIn(0f, 1f)
+            anim.speed = 0f
+            return@LaunchedEffect
+        }
+        var t0 = 0L
+        var lastT = 0L
+        var lastFrac = (base.toFloat() / dur).coerceIn(0f, 1f)
+        while (true) {
+            withFrameNanos { now ->
+                if (t0 == 0L) { t0 = now; lastT = now }
+                val f = ((base + (now - t0) / 1_000_000L).toFloat() / dur).coerceIn(0f, 1f)
+                val dt = ((now - lastT).coerceAtLeast(1L)) / 1_000_000_000f
+                val v = kotlin.math.abs(f - lastFrac) / dt
+                anim.speed = anim.speed * 0.86f + v * 0.14f
+                anim.frac = f
+                anim.sec = (now - t0) / 1_000_000_000f
+                lastT = now
+                lastFrac = f
+            }
+        }
+    }
+    return anim
+}
+
+/** 60fps 呼吸/流光时钟（State 持有：Canvas draw 读取 → 只重绘不重组）；[active]=false 时冻结 */
+@Stable
+class GlowClock { var sec by mutableFloatStateOf(0f) }
+
+@Composable
+fun rememberGlowClock(active: Boolean): GlowClock {
+    val clock = remember { GlowClock() }
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
+        var t0 = 0L
+        while (true) {
+            withFrameNanos { now ->
+                if (t0 == 0L) t0 = now
+                clock.sec = (now - t0) / 1_000_000_000f
+            }
+        }
+    }
+    return clock
+}
+
 /** v2.2.6：封面主色 → 进度色（过暗混白 30%，过艳降饱和 15%；无封面用品牌橙金） */
 fun progressAccentOf(albumColor: Color?): Color {
     val base = albumColor ?: return ColorOSProgressTokens.defaultAccent
@@ -87,13 +160,11 @@ fun progressAccentOf(albumColor: Color?): Color {
 }
 
 /**
- * 统一绘制（v2.2.6 按 ColorOS 17 实测重做）：
- * - 轨道 4dp 全圆角、深灰半透明，无描边/无内高光；缓冲白 22%；
- * - 已播放段：从 [accent]（尾部 85%）线性过渡到近白，最后 12% 变成纯白热核（官方实测头 8–10px 为 (255,254,254)）；
- * - 小拖影：不是头部圆光晕，而是从头部向**左**斜向拉出的彗尾——椭圆柔光（约 44×12dp，中心偏头左 18dp）+ 一条更细更长的尾（60×5dp），
- *   向左渐隐、右侧不溢出；颜色 = 进度色柔光；
- * - 静止无圆点/光滴；拖动时头部 6dp 白点；
- * - 可选很淡的内部流光（alpha ≤0.10，播放中 30fps）。
+ * 统一绘制（v2.2.9「活的光」）：
+ * - 几何保持真机实测：轨道 4dp、颜色随封面、头部白热核、向左彗尾；
+ * - 动态：[sec] 驱动头部呼吸与两条流动高光；[speed]（frac/s）动态拉长/收窄彗尾；
+ * - 质量：径向渐变 6 段平滑衰减；主拖尾 3 层；大条且 API 29+ 用加色混合（Plus），低端/性能模式降级；
+ * - 全部在 draw 阶段读取 state，只重绘不重组。
  */
 private fun DrawScope.drawColorOSProgress(
     frac: Float,
@@ -103,100 +174,111 @@ private fun DrawScope.drawColorOSProgress(
     showThumb: Boolean,
     accent: Color = ColorOSProgressTokens.defaultAccent,
     glowScale: Float = 1f,
-    flowPhase: Float = -1f,
+    sec: Float = 0f,
+    speed: Float = 0f,
     compact: Boolean = false,
-    dragDir: Float = 0f
+    dragDir: Float = 0f,
+    reducedFx: Boolean = false
 ) {
     val safeFrac = if (frac.isNaN()) 0f else frac.coerceIn(0f, 1f)
     val safeBuf = if (bufFrac.isNaN()) 0f else bufFrac.coerceIn(0f, 1f)
     val cy = size.height / 2
     val top = cy - trackH / 2
     val r = CornerRadius(trackH / 2, trackH / 2)
-    // 1) 轨道（全圆角，无描边/内高光）
+    // 轨道 + 缓冲
     drawRoundRect(ColorOSProgressTokens.track, Offset(0f, top), Size(size.width, trackH), r)
-    // 2) 缓冲段
-    if (safeBuf > 0.01f) {
-        drawRoundRect(ColorOSProgressTokens.buffered, Offset(0f, top), Size(size.width * safeBuf, trackH), r)
-    }
+    if (safeBuf > 0.01f) drawRoundRect(ColorOSProgressTokens.buffered, Offset(0f, top), Size(size.width * safeBuf, trackH), r)
     val w = size.width * safeFrac
     if (w <= 0.5f) return
     val bandW = w.coerceAtLeast(trackH)
-    // 3) 已播放光带：accent（尾，85%）→ 近白（头 12%）
-    val whiteStop = ColorOSProgressTokens.headWhite
-    val brush = Brush.horizontalGradient(
-        0f to accent.copy(alpha = 0.85f),
-        0.55f to accent,
-        0.88f to lerp(accent, whiteStop, 0.92f),
-        1f to whiteStop,
-        startX = 0f,
-        endX = bandW
+    // 颜色层次：尾深、中纯、头亮
+    val tailC = lerp(accent, Color.Black, 0.15f)
+    val midC = accent
+    val brightC = lerp(accent, Color.White, 0.55f)
+    drawRoundRect(
+        Brush.horizontalGradient(0f to tailC.copy(alpha = 0.88f), 0.55f to midC, 0.88f to brightC, 1f to ColorOSProgressTokens.headWhite, startX = 0f, endX = bandW),
+        Offset(0f, top), Size(bandW, trackH), r
     )
-    drawRoundRect(brush, Offset(0f, top), Size(bandW, trackH), r)
-    // 4) 小拖影（彗尾）：只在头左侧，向左渐隐；右侧不溢出
+    // 头部呼吸（2.6s 周期）
+    val breathe = 1f + 0.10f * kotlin.math.sin(2.0 * Math.PI * sec / 2.6).toFloat()
+    val breatheA = 0.90f + 0.08f * kotlin.math.sin(2.0 * Math.PI * sec / 2.6 + 0.6).toFloat()
     val headX = (w + (if (dragging) dragDir.coerceIn(-1f, 1f) * 1.5.dp.toPx() else 0f)).coerceIn(0f, size.width)
     val head = Offset(headX, cy)
     val s = (if (compact) 0.55f else 1f) * glowScale
-    // 主拖尾：椭圆，中心偏头左 18dp，宽 44dp 高 12dp
-    val tw = 44.dp.toPx() * s
-    val th = 12.dp.toPx() * s
-    val tcx = (headX - 18.dp.toPx() * s).coerceIn(0f, size.width)
-    drawOval(
-        Brush.radialGradient(
-            listOf(accent.copy(alpha = 0.55f), accent.copy(alpha = 0.20f), Color.Transparent),
-            center = Offset(tcx, cy), radius = maxOf(tw, th) / 2
-        ),
-        topLeft = Offset((tcx - tw / 2).coerceAtLeast(-tw / 2), cy - th / 2),
-        size = Size(tw, th)
-    )
-    // 细长尾：中心偏头左 30dp，宽 60dp 高 5dp
-    val tw2 = 60.dp.toPx() * s
-    val th2 = 5.dp.toPx() * s
-    val tcx2 = (headX - 30.dp.toPx() * s).coerceIn(0f, size.width)
-    drawOval(
-        Brush.radialGradient(
-            listOf(accent.copy(alpha = 0.25f), Color.Transparent),
-            center = Offset(tcx2, cy), radius = maxOf(tw2, th2) / 2
-        ),
-        topLeft = Offset((tcx2 - tw2 / 2).coerceAtLeast(-tw2 / 2), cy - th2 / 2),
-        size = Size(tw2, th2)
-    )
-    // 5) 头部热核：靠近头的白色亮段（已在渐变里，这里补一点径向提亮）
-    drawCircle(
-        Brush.radialGradient(
-            listOf(Color.White.copy(alpha = 0.90f), Color.White.copy(alpha = 0.30f), Color.Transparent),
-            center = head, radius = trackH * 2.2f
-        ),
-        radius = trackH * 2.2f, center = head
-    )
-    // 6) 可选的淡流光
-    if (flowPhase >= 0f && bandW > trackH * 3f) {
-        val p = flowPhase - kotlin.math.floor(flowPhase)
-        val band = bandW * 0.30f
-        val cx = -band + (bandW + band * 2f) * p
-        val sx = (cx - band).coerceAtLeast(-band)
-        val ex = (cx + band).coerceAtMost(bandW + band)
-        if (ex > sx) {
-            drawRoundRect(
-                Brush.linearGradient(
-                    listOf(Color.Transparent, Color.White.copy(alpha = 0.10f), Color.Transparent),
-                    start = Offset(sx, top), end = Offset(ex, top + trackH)
-                ),
-                Offset(0f, top), Size(bandW, trackH), r
-            )
+    val plus = !reducedFx && android.os.Build.VERSION.SDK_INT >= 29
+    val blend = if (plus) BlendMode.Plus else BlendMode.SrcOver
+    // 速度拖尾：基础 38dp，速度越快越长（最多 1.2 倍额外），拖动时额外 1.15×
+    val speedK = (speed * 8f).coerceIn(0f, 1.2f)
+    val dragK = if (dragging) 1.15f else 1f
+    val baseLen = 38.dp.toPx() * s * dragK * (1f + speedK)
+    fun tailLayer(lenDp: Float, hDp: Float, alpha: Float, offsetDp: Float, phase: Float) {
+        val tw = (lenDp * (baseLen / (38.dp.toPx() * s * dragK).coerceAtLeast(1f))).dp.toPx()
+        val th = hDp.dp.toPx() * s
+        val wob = 1f + 0.05f * kotlin.math.sin(2.0 * Math.PI * sec / 3.1 + phase).toFloat()
+        val cx = (headX - offsetDp.dp.toPx() * s - tw * 0.18f).coerceIn(-tw, size.width)
+        drawOval(
+            Brush.radialGradient(
+                listOf(accent.copy(alpha = alpha * wob), accent.copy(alpha = alpha * 0.35f), Color.Transparent),
+                center = Offset(cx, cy), radius = maxOf(tw, th) / 2
+            ),
+            topLeft = Offset(cx - tw / 2, cy - th / 2), size = Size(tw, th), blendMode = blend
+        )
+    }
+    tailLayer(60f, 14f, if (reducedFx) 0.16f else 0.22f, 24f, 0f)
+    tailLayer(44f, 11f, if (reducedFx) 0.28f else 0.40f, 18f, 1.3f)
+    tailLayer(78f, 4f, if (reducedFx) 0.10f else 0.16f, 30f, 2.4f)
+    // 内部流动高光（两条，周期 2.4s / 3.7s），裁在已播放段内
+    if (bandW > trackH * 3f) {
+        clipRect(0f, top, bandW, top + trackH) {
+            fun flow(pPeriod: Float, alpha: Float, phase: Float) {
+                val p = ((sec / pPeriod) + phase) - kotlin.math.floor((sec / pPeriod) + phase)
+                val band = bandW * 0.32f
+                val cx = -band + (bandW + band * 2f) * p
+                val sx = (cx - band).coerceAtLeast(-band)
+                val ex = (cx + band).coerceAtMost(bandW + band)
+                if (ex > sx) drawRect(
+                    Brush.horizontalGradient(
+                        listOf(Color.Transparent, Color.White.copy(alpha = alpha * 0.55f), Color.White.copy(alpha = alpha), Color.White.copy(alpha = alpha * 0.55f), Color.Transparent),
+                        startX = sx, endX = ex
+                    ),
+                    Offset(0f, top), Size(bandW, trackH), blendMode = blend
+                )
+            }
+            flow(2.4f, if (reducedFx) 0.12f else 0.30f, 0f)
+            flow(3.7f, if (reducedFx) 0.06f else 0.12f, 0.37f)
         }
     }
-    // 7) 拖动白点
+    // 头部热核：6 段平滑衰减 + 横向拉伸（1.6:1）
+    val dw = 10.dp.toPx() * s * breathe * dragK
+    val dh = 4.5.dp.toPx() * s * breathe * dragK
+    val glowR = maxOf(dw, dh)
+    drawOval(
+        Brush.radialGradient(
+            listOf(
+                Color(0xFFFFFDF6).copy(alpha = (0.75f * breatheA).coerceIn(0f, 1f)),
+                Color(0xFFFFF3E2).copy(alpha = 0.55f),
+                accent.copy(alpha = 0.35f),
+                accent.copy(alpha = 0.18f),
+                accent.copy(alpha = 0.07f),
+                Color.Transparent
+            ),
+            center = head, radius = glowR
+        ),
+        topLeft = Offset(head.x - dw / 2, head.y - dh / 2), size = Size(dw * 2f, dh * 2f), blendMode = blend
+    )
+    // 拖动白点
     if (showThumb && dragging) {
-        drawCircle(ColorOSProgressTokens.thumb, radius = ColorOSProgressTokens.thumbSize.toPx() / 2f, center = head)
+        drawCircle(ColorOSProgressTokens.thumb, radius = ColorOSProgressTokens.thumbSize.toPx() / 2f, center = head, blendMode = blend)
     }
 }
 
-/** 迷你条 / 歌词页用的细进度线（2dp、无 thumb，同一套凝光配色） */
+/** 迷你条 / 歌词页用的细进度线（2dp、无 thumb）：同一套凝光，简易时钟呼吸 + 无速度拖尾 */
 @Composable
-fun ColorOSProgressTrack(frac: Float, modifier: Modifier = Modifier, height: Dp = 2.dp, accent: Color = ColorOSProgressTokens.defaultAccent) {
+fun ColorOSProgressTrack(frac: Float, modifier: Modifier = Modifier, height: Dp = 2.dp, accent: Color = ColorOSProgressTokens.defaultAccent, playing: Boolean = true) {
     val f = if (frac.isNaN()) 0f else frac.coerceIn(0f, 1f)
+    val clock = rememberGlowClock(playing)
     Canvas(modifier.fillMaxWidth().height(height)) {
-        drawColorOSProgress(f, 0f, size.height, dragging = false, showThumb = false, accent = accent, glowScale = 0.9f, flowPhase = -1f, compact = true)
+        drawColorOSProgress(f, 0f, size.height, dragging = false, showThumb = false, accent = accent, glowScale = 0.9f, sec = clock.sec, compact = true)
     }
 }
 
@@ -215,6 +297,7 @@ fun ColorOSSeekBar(
     playing: Boolean = true,
     compact: Boolean = false,
     accent: Color = ColorOSProgressTokens.defaultAccent,
+    reducedFx: Boolean = false,
     onSeek: (Long) -> Unit,
     onDoubleTapSeek: ((deltaMs: Long) -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -222,20 +305,20 @@ fun ColorOSSeekBar(
     var dragging by remember { mutableStateOf(false) }
     var dragMs by remember { mutableFloatStateOf(0f) }
     var dragDir by remember { mutableFloatStateOf(0f) }
-    // v2.2.4：流光相位只在播放中且未拖动时运行（30fps，暂停即退出）
-    val flowPhase = rememberAmbientPhase(active = playing && !dragging, periodMs = ColorOSProgressTokens.flowPeriodMs, fps = 30)
     val haptic = LocalHapticFeedback.current
     val dur = durationMs.coerceAtLeast(1L)
+    // v2.2.9：60fps 连续外推进度（ticker 只做校正），暂停/拖动时 snap 到真实值
+    val anim = rememberProgressAnim(positionMs = positionMs, durationMs = dur, playing = playing, active = playing && !dragging)
+    // 呼吸/流光用独立连续时钟（不随 ticker 重置），暂停/拖动冻结
+    val clock = rememberGlowClock(playing && !dragging)
     val target = ((if (dragging) dragMs.toLong() else positionMs).toFloat() / dur).coerceIn(0f, 1f)
-    // 播放中平滑跟随（220ms 线性），暂停/拖动不动画
-    val animated by animateFloatAsState(
-        targetValue = target,
-        animationSpec = if (!dragging && playing) tween(ColorOSProgressTokens.animMs, easing = LinearEasing) else tween(0),
-        label = "oppoSeek"
-    )
-    val frac = if (dragging) target else animated
+    val frac = if (dragging) target else anim.frac
     val bufFrac = (bufferedMs.toFloat() / dur).coerceIn(0f, 1f)
     val shownMs = (frac * dur).toLong()
+    // v2.2.9：tap 涟漪（在点击处扩张淡出的柔光）
+    val scope = rememberCoroutineScope()
+    val ripple = remember { Animatable(1f) }
+    var rippleX by remember { mutableFloatStateOf(0.5f) }
 
     Column(modifier = modifier.fillMaxWidth()) {
         Canvas(
@@ -297,7 +380,13 @@ fun ColorOSSeekBar(
                 .pointerInput(enabled, durationMs, onDoubleTapSeek != null, compact) {
                     if (!enabled || compact) return@pointerInput
                     detectTapGestures(
-                        onTap = { off -> onSeek(((off.x / size.width).coerceIn(0f, 1f) * dur).toLong()) },
+                        onTap = { off ->
+                            val f = (off.x / size.width).coerceIn(0f, 1f)
+                            rippleX = f
+                            scope.launch { ripple.snapTo(0f); ripple.animateTo(1f, tween(140, easing = LinearOutSlowInEasing)) }
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSeek((f * dur).toLong())
+                        },
                         onDoubleTap = if (onDoubleTapSeek == null) null else { off ->
                             val delta = if (off.x < size.width / 2f) -10_000L else 10_000L
                             onDoubleTapSeek.invoke(delta)
@@ -306,11 +395,20 @@ fun ColorOSSeekBar(
                 }
         ) {
             val baseH = if (compact) ColorOSProgressTokens.compactTrackHeight else (if (dragging) ColorOSProgressTokens.trackHeightDragging else ColorOSProgressTokens.trackHeight)
+            // tap 涟漪
+            if (ripple.value < 1f) {
+                val rp = ripple.value
+                val cx = size.width * rippleX
+                val rr = size.width * 0.05f + size.width * 0.12f * rp
+                drawCircle(
+                    Brush.radialGradient(listOf(Color.White.copy(alpha = 0.35f * (1f - rp)), Color.Transparent), center = Offset(cx, size.height / 2), radius = rr),
+                    radius = rr, center = Offset(cx, size.height / 2)
+                )
+            }
             drawColorOSProgress(
                 frac, bufFrac, baseH.toPx(), dragging = dragging, showThumb = true, accent = accent,
-                glowScale = if (compact) 1f else 1f,
-                flowPhase = if (compact) -1f else flowPhase,   // 迷你条不做流光（省电）
-                compact = compact, dragDir = dragDir
+                sec = clock.sec, speed = if (dragging) 0f else anim.speed,
+                compact = compact, dragDir = dragDir, reducedFx = reducedFx
             )
         }
         if (!compact) {
