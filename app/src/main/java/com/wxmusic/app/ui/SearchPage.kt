@@ -344,9 +344,11 @@ fun SearchPage(
         if (searchType == 0) item(key = "resultHead") {
             Column(Modifier.padding(horizontal = 20.dp)) {
                 when {
-                    st.fromRecords -> RecordsHitBanner(
-                        count = st.results.size, query = st.query, sourceLabel = Sources.label(source),
-                        onOnline = { ctrl.searchOnlineFromRecords(source) }
+                    // v2.2.10：入库记录命中不再用绿色大横幅，改为普通结果摘要行 + 右侧小「在线搜索」
+                    st.fromRecords -> ResultSummary(
+                        query = st.query, source = source, count = st.results.size,
+                        arrived = emptyList(), points = 0.0,
+                        recordsHit = true, onOnline = { ctrl.searchOnlineFromRecords(source) }
                     )
                     searching && display.isNotEmpty() -> InlineProgress(query = st.query, source = source, done = st.progressDone, total = st.progressTotal, arrived = st.arrivedSources, count = display.size)
                     searching -> Unit

@@ -275,6 +275,11 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
     val pickerSongs by app.playlistPicker.collectAsStateWithLifecycle()
     var queueOpen by remember { mutableStateOf(false) }
     var npMounted by remember { mutableStateOf(openNowPlaying.value) }
+    // v2.2.10：迷你条上滑跟手展开进度（0..1）；拖动中让全屏页露出到手指位置
+    val npDrag = remember { mutableFloatStateOf(0f) }
+    val npDragging = remember { mutableStateOf(false) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val screenHPx = with(density) { androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
     var qqLoginOpen by remember { mutableStateOf(false) }
     val toastState by app.toast.collectAsStateWithLifecycle()
     val settings by app.settings.state.collectAsStateWithLifecycle()
@@ -435,7 +440,14 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
 
         // ---------- 底部：迷你播放条 + 导航栏（v2.0.0：Haze 实时模糊玻璃） ----------
         Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) {
-            MiniPlayerBar(app = app, onExpand = { if (current != null) openNowPlaying.value = true }, haze = if (hazeOn) hazeState else null)
+            MiniPlayerBar(
+                app = app,
+                onExpand = { if (current != null) openNowPlaying.value = true },
+                haze = if (hazeOn) hazeState else null,
+                npDrag = npDrag,
+                npDragging = npDragging,
+                onNpDragEnd = { }
+            )
             Spacer(Modifier.height(8.dp))
             BottomNav(
                 pagerState = pagerState, activeDownloads = activeCount,
@@ -460,12 +472,15 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
         }
 
         // ---------- 全屏播放页（从底部上滑展开、下拉收起） ----------
-        if (npMounted) {
+        // v2.2.10：拖动迷你条时立即挂载，p 从 npDrag 当前值开始 → 手指拖到哪就露出到哪
+        if (npMounted || npDragging.value || openNowPlaying.value) {
             NowPlayingSheet(
                 app = app, visible = openNowPlaying.value,
                 onCollapse = { openNowPlaying.value = false },
                 onOpenQueue = { queueOpen = true },
-                onHidden = { npMounted = false }
+                onHidden = { npMounted = false; npDrag.floatValue = 0f },
+                npDrag = npDrag,
+                npDragging = npDragging.value
             )
         }
         // ---------- 播放队列抽屉 ----------

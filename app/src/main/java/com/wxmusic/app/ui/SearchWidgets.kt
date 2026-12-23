@@ -333,39 +333,6 @@ internal fun HotChip(text: String, highlighted: Boolean, onClick: () -> Unit) {
 
 // ====================================================================== 结果头部组件
 
-/** 命中入库记录横幅：0 积分 + 「仍要在线搜索（消耗积分）」 */
-@Composable
-internal fun RecordsHitBanner(count: Int, query: String, sourceLabel: String, onOnline: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
-            .background(Brush.horizontalGradient(listOf(Palette.Good.copy(alpha = 0.16f), Palette.Good.copy(alpha = 0.04f))))
-            .border(1.dp, Palette.Good.copy(alpha = 0.36f), RoundedCornerShape(22.dp)).padding(16.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(38.dp).clip(CircleShape).background(Palette.Good.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.CloudDone, null, tint = Palette.Good, modifier = Modifier.size(20.dp))
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text("已入库记录 · $count 首（未消耗积分）", color = Palette.Good, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                Text("直接播放 0 积分", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                modifier = Modifier.clip(CircleShape).background(Palette.TextPrimary).pressScale(0.94f, true, onOnline).padding(horizontal = 16.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("仍要在线搜索（消耗积分）", color = Palette.Ink, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold))
-            }
-            Spacer(Modifier.width(12.dp))
-            val key = Sources.ALL.firstOrNull { it.label == sourceLabel }?.key ?: Sources.AUTO
-            val pts = Sources.def(key)?.points ?: 1.5
-            Text("$sourceLabel · 约 ${pts.fmtPts()} 积分/次", color = Palette.TextTertiary, style = MaterialTheme.typography.bodySmall)
-        }
-    }
-}
 
 /** 自动搜索渐进进度条：显示已到达的来源 */
 @Composable
@@ -399,11 +366,17 @@ internal fun InlineProgress(query: String, source: String, done: Int, total: Int
 }
 
 @Composable
-internal fun ResultSummary(query: String, source: String, count: Int, arrived: List<String>, points: Double) {
+internal fun ResultSummary(
+    query: String, source: String, count: Int, arrived: List<String>, points: Double,
+    recordsHit: Boolean = false, onOnline: (() -> Unit)? = null
+) {
     Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             val arrivedLabel = (Sources.AUTO_KEYS + Src.QQ_ACCT).filter { it in arrived }.joinToString(" + ") { Sources.label(it) }
-            Eyebrow(if (source == Sources.AUTO) "RESULTS · ${arrivedLabel.ifBlank { "在线搜索" }}" else "RESULTS · ${Sources.label(source)}", Palette.Accent2)
+            Eyebrow(
+                if (recordsHit) "RECORDS · 入库记录" else if (source == Sources.AUTO) "RESULTS · ${arrivedLabel.ifBlank { "在线搜索" }}" else "RESULTS · ${Sources.label(source)}",
+                if (recordsHit) Palette.Good else Palette.Accent2
+            )
             Spacer(Modifier.height(5.dp))
             Row(verticalAlignment = Alignment.Bottom) {
                 Text("“$query”", color = Palette.TextPrimary, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
@@ -411,7 +384,22 @@ internal fun ResultSummary(query: String, source: String, count: Int, arrived: L
                 Text("$count 首", color = Palette.TextSecondary, style = MaterialTheme.typography.bodyMedium)
             }
             Spacer(Modifier.height(2.dp))
-            Text("本次在线操作 ≈${points.fmtPts()} 积分 · 点音质标签看明细", color = Palette.TextTertiary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                if (recordsHit) "入库记录直接播放 0 积分 · 未调用在线接口" else "本次在线操作 ≈${points.fmtPts()} 积分 · 点音质标签看明细",
+                color = Palette.TextTertiary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (recordsHit && onOnline != null) {
+            Spacer(Modifier.width(10.dp))
+            Row(
+                Modifier.clip(CircleShape).background(Color(0x0FFFFFFF)).border(1.dp, Palette.LineStrong, CircleShape)
+                    .pressScale(0.94f, true, onOnline).padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Search, null, tint = Palette.Accent2, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("在线搜索", color = Palette.Accent2, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+            }
         }
     }
 }

@@ -206,7 +206,13 @@ private fun tuneColor(c: Color, mix: Float = 0.5f): Color {
 // ====================================================================== 迷你播放条（悬浮胶囊）
 
 @Composable
-fun MiniPlayerBar(app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifier, haze: dev.chrisbanes.haze.HazeState? = null) {
+fun MiniPlayerBar(
+    app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifier,
+    haze: dev.chrisbanes.haze.HazeState? = null,
+    npDrag: androidx.compose.runtime.MutableFloatState? = null,
+    npDragging: androidx.compose.runtime.MutableState<Boolean>? = null,
+    onNpDragEnd: ((open: Boolean) -> Unit)? = null
+) {
     val current by app.playback.current.collectAsStateWithLifecycle()
     val isPlaying by app.playback.isPlaying.collectAsStateWithLifecycle()
     val buffering by app.playback.buffering.collectAsStateWithLifecycle()
@@ -220,6 +226,10 @@ fun MiniPlayerBar(app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifie
     val song = current
     val tint = rememberAlbumColor(song)
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val screenHPx = with(androidx.compose.ui.platform.LocalDensity.current) {
+        androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp.toPx()
+    }.coerceAtLeast(1f)
     // v1.5.1：播放时迷你条第二行显示当前歌词（无歌词/未播放/已还原待播时退回歌名/状态文案）
     val lyricLine: String? = remember(lyricState, lyricIdx, isPlaying) {
         com.wxmusic.app.core.MiniLyric.pick(lyricState.lines.map { it.text }, lyricState.plain, lyricIdx, isPlaying)
@@ -236,23 +246,61 @@ fun MiniPlayerBar(app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifie
             modifier = Modifier
                 .padding(horizontal = 14.dp)
                 .fillMaxWidth()
+                .graphicsLayer {
+                    val d = npDrag?.floatValue ?: 0f
+                    translationY = -d * 24.dp.toPx()
+                    val sc = 1f - d * 0.06f
+                    scaleX = sc; scaleY = sc
+                    alpha = 1f - d * 0.35f
+                }
                 .pressScale(0.985f, true, onExpand)
-                // v2.2.8：迷你条上滑展开（与播放页下拉收起对称）；只消费垂直拖动，不影响点击/进度条/横滑
+                // v2.2.10：上滑跟手 —— 手指拖到哪，全屏页就露出到哪（npDrag 0..1），松手按阈值弹簧衔接
                 .pointerInput(song.key) {
                     var acc = 0f
+                    var lastDrag = 0f
+                    var lastAt = 0L
                     detectVerticalDragGestures(
-                        onDragStart = { acc = 0f },
-                        onDragCancel = { acc = 0f },
+                        onDragStart = {
+                            acc = 0f; lastDrag = 0f
+                            lastAt = android.os.SystemClock.uptimeMillis()
+                            npDragging?.value = true
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        },
+                        onDragCancel = { acc = 0f; lastDrag = 0f; npDrag?.floatValue = 0f; npDragging?.value = false },
                         onDragEnd = {
-                            if (acc <= -40.dp.toPx()) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val now = android.os.SystemClock.uptimeMillis()
+                            val dt = ((now - lastAt).coerceAtLeast(16L)) / 1000f
+                            val vUp = -lastDrag / dt      // 向上为正（px/s）
+                            val d = npDrag?.floatValue ?: 0f
+                            val open = d > 0.22f || vUp > 600f
+                            acc = 0f; lastDrag = 0f
+                            onNpDragEnd?.invoke(open)
+                            if (open) {
+                                npDragging?.value = false
                                 onExpand()
+                            } else {
+                                // 未达阈值：跟手值弹簧回落到 0（页面滑回底部），再取消拖动态
+                                scope.launch {
+                                    androidx.compose.animation.core.animate(
+                                        initialValue = d, targetValue = 0f, initialVelocity = 0f,
+                                        animationSpec = androidx.compose.animation.core.spring(
+                                            dampingRatio = 0.9f,
+                                            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+                                            visibilityThreshold = 0.001f
+                                        )
+                                    ) { v, _ -> npDrag?.floatValue = v }
+                                    npDrag?.floatValue = 0f
+                                    npDragging?.value = false
+                                }
                             }
-                            acc = 0f
                         },
                         onVerticalDrag = { change, drag ->
                             change.consume()
                             acc += drag
+                            lastDrag = drag
+                            lastAt = android.os.SystemClock.uptimeMillis()
+                            // 以屏幕高度为基准：向上拖满一屏 ≈ 露出约 1.15 屏
+                            npDrag?.floatValue = (-acc / screenHPx * 1.15f).coerceIn(0f, 1f)
                         }
                     )
                 }
@@ -354,7 +402,11 @@ fun MiniPlayerBar(app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifie
  * - 向上滑（较快）仍切换封面/歌词（保留原交互）；打开时内容区 60ms 后淡入上移（错峰）。
  */
 @Composable
-fun NowPlayingSheet(app: WxApp, visible: Boolean, onCollapse: () -> Unit, onOpenQueue: () -> Unit, onHidden: () -> Unit = {}) {
+fun NowPlayingSheet(
+    app: WxApp, visible: Boolean, onCollapse: () -> Unit, onOpenQueue: () -> Unit, onHidden: () -> Unit = {},
+    npDrag: androidx.compose.runtime.MutableFloatState? = null,
+    npDragging: Boolean = false
+) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val screenH = LocalConfiguration.current.screenHeightDp.dp
@@ -363,6 +415,8 @@ fun NowPlayingSheet(app: WxApp, visible: Boolean, onCollapse: () -> Unit, onOpen
 
     // p：0 = 收起（屏幕下方）… 1 = 展开。只在 graphicsLayer / 手势里读取，不进组合（避免每帧重组）
     var p by remember { mutableFloatStateOf(0f) }
+    // v2.2.10：上滑跟手展开的起始进度（迷你条拖动时写入）
+    val startP = npDrag?.floatValue ?: 0f
     var rendered by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
     val showLyrics = remember { mutableStateOf(false) }
@@ -397,10 +451,19 @@ fun NowPlayingSheet(app: WxApp, visible: Boolean, onCollapse: () -> Unit, onOpen
         }
     }
 
+    // v2.2.10：拖动迷你条时挂载页面，并让 p 直接跟随 npDrag（在 graphicsLayer 读取，不重组内容）
+    LaunchedEffect(npDragging) {
+        if (npDragging) { rendered = true; closing = false }
+    }
+
     // visible 驱动：打开动画 / 外部收起（返回键、收起按钮）先动画再销毁
     LaunchedEffect(visible) {
         if (visible) {
-            if (!rendered) { rendered = true; p = 0f }
+            if (!rendered) rendered = true
+            // 从迷你条跟手拖动到的位置衔接（未拖动则为 0），不闪回底部
+            val d = (npDrag?.floatValue ?: 0f).coerceIn(0f, 1f)
+            if (d > p) p = d
+            npDrag?.floatValue = 0f
             closing = false
             launchTo(1f)
         } else if (rendered) {
@@ -420,7 +483,7 @@ fun NowPlayingSheet(app: WxApp, visible: Boolean, onCollapse: () -> Unit, onOpen
         onDispose { app.playback.nowPlayingExpanded = false }
     }
 
-    if (!rendered && !visible) return
+    if (!rendered && !visible && !npDragging) return
 
     // 歌词列表 overscroll：列表已到顶仍继续下拉 → 剩余位移转给页面下拉；列表未到顶时先滚列表（列表自己消费，不经过这里）
     val nestedConn = remember(heightPx) {
@@ -456,7 +519,9 @@ fun NowPlayingSheet(app: WxApp, visible: Boolean, onCollapse: () -> Unit, onOpen
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                val pc = p.coerceIn(0f, 1f)
+                // 拖动中：页面进度 = max(弹簧 p, 迷你条拖动进度)，只读 layer 不重组
+                val dragP = if (npDragging) (npDrag?.floatValue ?: 0f) else 0f
+                val pc = maxOf(p, dragP).coerceIn(0f, 1f)
                 translationY = (1f - pc) * heightPx
                 val sc = 1f - (1f - pc) * 0.07f
                 scaleX = sc; scaleY = sc
