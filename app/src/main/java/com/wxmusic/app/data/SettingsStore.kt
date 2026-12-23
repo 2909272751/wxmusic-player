@@ -39,8 +39,8 @@ data class AppSettings(
 
 class SettingsStore(app: Context) {
     companion object {
-        /** 开发测试 Key，用户可在设置页改成自己的 Key */
-        const val DEFAULT_KEY = "sk-f2f32c3f150b67cdcebb144d8e39b904"
+        /** v2.2.0：默认不内置任何 Key（公开发布前移除真实测试 Key）。未填写时在线搜索/解析不可用，界面会引导到设置填写 */
+        const val DEFAULT_KEY = ""
         private const val PREF = "wx_settings"
     }
 

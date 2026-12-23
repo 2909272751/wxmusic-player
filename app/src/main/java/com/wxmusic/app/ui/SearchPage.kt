@@ -203,6 +203,23 @@ fun SearchPage(
                         Text("离线中 · 入库记录与已下载文件仍可 0 积分播放", color = Palette.Warn, style = MaterialTheme.typography.bodySmall)
                     }
                 }
+                // v2.2.0：首次启动/未填写 Key 时，搜索前直接引导去设置（不再内置测试 Key）
+                if (online && settings.apiKey.isBlank()) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                            .background(Palette.Accent.copy(alpha = 0.10f))
+                            .border(1.dp, Palette.Accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                            .pressScale(0.985f, true, onNavigateSettings)
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Key, null, tint = Palette.Accent2, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("尚未填写万象数据 API Key · 在线搜索与解析不可用", color = Palette.Accent2, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        Text("去填写", color = Palette.Accent2, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                    }
+                }
                 Spacer(Modifier.height(14.dp))
             }
         }

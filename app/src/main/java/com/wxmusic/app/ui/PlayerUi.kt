@@ -230,7 +230,6 @@ fun MiniPlayerBar(app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifie
         modifier = modifier
     ) {
         if (song == null) return@AnimatedVisibility
-        val frac = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
         Box(
             modifier = Modifier
                 .padding(horizontal = 14.dp)
@@ -297,9 +296,16 @@ fun MiniPlayerBar(app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifie
                         Icon(Icons.Rounded.SkipNext, "下一首", tint = Color.White, modifier = Modifier.size(26.dp))
                     }
                 }
-                // 细进度条（v2.1.0：与 ColorOS 系统媒体卡一致的白色细线，无 thumb）
-                ColorOSProgressTrack(frac, Modifier.padding(horizontal = 14.dp))
-                Spacer(Modifier.height(5.dp))
+                // v2.2.0：迷你条进度可点按/拖动 seek（凝光色，compact 形态；26dp 透明触控热区，不挡播放/下一首按钮）
+                ColorOSSeekBar(
+                    positionMs = position,
+                    durationMs = duration,
+                    enabled = duration > 0,
+                    playing = isPlaying,
+                    compact = true,
+                    onSeek = { app.playback.seekTo(it) },
+                    modifier = Modifier.padding(horizontal = 14.dp)
+                )
             }
         }
     }

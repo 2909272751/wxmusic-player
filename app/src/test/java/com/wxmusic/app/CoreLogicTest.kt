@@ -381,7 +381,7 @@ class CoreLogicTest {
         assertEquals("%E5%91%A8%E6%9D%B0%E4%BC%A6%20%E6%99%B4%E5%A4%A9", UrlCodec.encode("周杰伦 晴天"))
         assertEquals("bLnv0PqDX_qAlIqapc%2BOkw%3D%3D", UrlCodec.encode("bLnv0PqDX_qAlIqapc+Okw=="))
         assertEquals("a-b_c.d!e~f*g'h(i)", UrlCodec.encode("a-b_c.d!e~f*g'h(i)"))
-        assertEquals("sk-f2f32c3f150b67cdcebb144d8e39b904", UrlCodec.encode("sk-f2f32c3f150b67cdcebb144d8e39b904"))
+        assertEquals("sk-test-000", UrlCodec.encode("sk-test-000"))
     }
 
     @Test fun fmtTime_and_safeName_and_normKey() {

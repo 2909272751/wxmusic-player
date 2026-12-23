@@ -52,7 +52,6 @@ import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
@@ -102,7 +101,6 @@ import com.wxmusic.app.core.Src
 import com.wxmusic.app.core.Text
 import com.wxmusic.app.data.ApiClient
 import com.wxmusic.app.data.MediaHttpFactory
-import com.wxmusic.app.data.SettingsStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -242,11 +240,6 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                             } finally {
                                 verifying = false
                             }
-                        }
-                    }
-                    if (keyInput.trim() != SettingsStore.DEFAULT_KEY) {
-                        RoundIconButton(size = 42.dp, background = Color(0x0FFFFFFF), border = Palette.LineStrong, onClick = { keyInput = SettingsStore.DEFAULT_KEY; app.showToast("已恢复为默认测试 Key，记得点保存") }) {
-                            Icon(Icons.Rounded.RestartAlt, "恢复默认 Key", tint = Palette.TextSecondary, modifier = Modifier.size(19.dp))
                         }
                     }
                 }
