@@ -303,6 +303,7 @@ fun MiniPlayerBar(app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifie
                     enabled = duration > 0,
                     playing = isPlaying,
                     compact = true,
+                    accent = progressAccentOf(tint),
                     onSeek = { app.playback.seekTo(it) },
                     modifier = Modifier.padding(horizontal = 14.dp)
                 )
@@ -713,13 +714,14 @@ private fun NowPlayingContent(
             if (fullLyrics) {
                 // 全屏歌词：仅保留细进度条 + 迷你控制条
                 Spacer(Modifier.height(4.dp))
-                LyricsMiniControlsHost(app = app, isPlaying = isPlaying, busy = resolving || buffering, song = song)
+                LyricsMiniControlsHost(app = app, isPlaying = isPlaying, busy = resolving || buffering, song = song, accent = progressAccentOf(albumColor))
             }
             // ---------- 进度条 ----------
             if (!fullLyrics) SeekBarHost(
                 app = app,
                 enabled = !resolving,
                 songDurationMs = song.duration * 1000L,
+                accent = progressAccentOf(albumColor),
                 onUserSeek = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
                 modifier = Modifier.padding(horizontal = 24.dp)
             )
@@ -788,7 +790,7 @@ private fun NowPlayingContent(
 
 /** v2.1.4：进度条宿主 —— 只在这里订阅 100ms 的 position/duration/buffered，重组范围限定在进度条本身 */
 @Composable
-private fun SeekBarHost(app: WxApp, enabled: Boolean, songDurationMs: Long, onUserSeek: () -> Unit, modifier: Modifier = Modifier) {
+private fun SeekBarHost(app: WxApp, enabled: Boolean, songDurationMs: Long, accent: Color, onUserSeek: () -> Unit, modifier: Modifier = Modifier) {
     val position by app.playback.positionMs.collectAsStateWithLifecycle()
     val duration by app.playback.durationMs.collectAsStateWithLifecycle()
     val buffered by app.playback.bufferedMs.collectAsStateWithLifecycle()
@@ -801,6 +803,7 @@ private fun SeekBarHost(app: WxApp, enabled: Boolean, songDurationMs: Long, onUs
         bufferedMs = buffered,
         enabled = enabled,
         playing = isPlaying,
+        accent = accent,
         onSeek = { ms ->
             app.playback.seekTo(ms)
             onUserSeek()
@@ -828,15 +831,15 @@ private fun LyricsPanelHost(
 
 /** v2.1.4：全屏歌词底部迷你条宿主 —— 订阅 position/duration */
 @Composable
-private fun LyricsMiniControlsHost(app: WxApp, isPlaying: Boolean, busy: Boolean, song: Song) {
+private fun LyricsMiniControlsHost(app: WxApp, isPlaying: Boolean, busy: Boolean, song: Song, accent: Color) {
     val position by app.playback.positionMs.collectAsStateWithLifecycle()
     val duration by app.playback.durationMs.collectAsStateWithLifecycle()
-    LyricsMiniControls(app, isPlaying, busy, position, if (duration > 0) duration else song.duration * 1000L, song.title, song.artist)
+    LyricsMiniControls(app, isPlaying, busy, position, if (duration > 0) duration else song.duration * 1000L, song.title, song.artist, accent)
 }
 
 /** 全屏歌词底部的迷你控制条：歌名 + 细进度 + 上一首/播放/下一首 */
 @Composable
-private fun LyricsMiniControls(app: WxApp, isPlaying: Boolean, busy: Boolean, position: Long, duration: Long, songTitle: String, artist: String) {
+private fun LyricsMiniControls(app: WxApp, isPlaying: Boolean, busy: Boolean, position: Long, duration: Long, songTitle: String, artist: String, accent: Color) {
     val frac = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -858,7 +861,7 @@ private fun LyricsMiniControls(app: WxApp, isPlaying: Boolean, busy: Boolean, po
         }
         Spacer(Modifier.height(10.dp))
         // v2.1.0/2.1.2：与 ColorOS 系统一致的白色细线进度（2dp，无 thumb）
-        ColorOSProgressTrack(frac, modifier = Modifier.fillMaxWidth(), height = 2.dp)
+        ColorOSProgressTrack(frac, modifier = Modifier.fillMaxWidth(), height = 2.dp, accent = accent)
     }
 }
 
