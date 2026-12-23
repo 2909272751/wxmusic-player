@@ -247,10 +247,15 @@ class PlaybackController(private val app: WxApp) {
             /** v2.2.8：ForwardingPlayer 的 isCommandAvailable 委托给裸 player；必须覆写，否则 MediaSessionLegacyStub 判定不可点 */
             override fun isCommandAvailable(command: Int): Boolean = getAvailableCommands().contains(command)
 
-            override fun seekToNext() { Log.i(TAG, "sessionPlayer.seekToNext -> next()"); next() }
-            override fun seekToNextMediaItem() { Log.i(TAG, "sessionPlayer.seekToNextMediaItem -> next()"); next() }
-            override fun seekToPrevious() { Log.i(TAG, "sessionPlayer.seekToPrevious -> previous()"); previous() }
-            override fun seekToPreviousMediaItem() { Log.i(TAG, "sessionPlayer.seekToPreviousMediaItem -> previous()"); previous() }
+            // v2.2.15 P0 修复：对象体内 `next()`/`previous()` 会解析为 ForwardingPlayer 自己的成员
+            // （转发给裸 ExoPlayer，只有 1 个 MediaItem → 什么都不做）→ 锁屏/流体云/媒体键的下一首一直无效。
+            // 必须显式调用外层控制器的 `this@PlaybackController.next()` / `this@PlaybackController.previous()`。
+            override fun seekToNext() { Log.i(TAG, "sessionPlayer.seekToNext -> controller.next()"); this@PlaybackController.next() }
+            override fun seekToNextMediaItem() { Log.i(TAG, "sessionPlayer.seekToNextMediaItem -> controller.next()"); this@PlaybackController.next() }
+            override fun seekToPrevious() { Log.i(TAG, "sessionPlayer.seekToPrevious -> controller.previous()"); this@PlaybackController.previous() }
+            override fun seekToPreviousMediaItem() { Log.i(TAG, "sessionPlayer.seekToPreviousMediaItem -> controller.previous()"); this@PlaybackController.previous() }
+            // ForwardingPlayer.hasNext() 委托给裸 player（恒 false）→ 映射到队列（Player 无 hasPrevious 成员）
+            override fun hasNext(): Boolean = canNext()
             override fun getNextMediaItemIndex(): Int = if (canNext()) 0 else C.INDEX_UNSET
             override fun getPreviousMediaItemIndex(): Int = if (canPrevious()) 0 else C.INDEX_UNSET
         }
