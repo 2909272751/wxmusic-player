@@ -267,14 +267,26 @@ fun CoverImage(song: Song, modifier: Modifier = Modifier, shape: Shape = Rounded
             Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color(0x55FFFFFF), modifier = Modifier.size(22.dp))
         }
     }
+    // v2.2.16：切歌时先用上一张封面垫着（不闪“音符占位图”），新封面加载完成后再替换
+    var lastModel by remember { mutableStateOf<Any?>(null) }
     Box(modifier = modifier.clip(shape)) {
+        val lm = lastModel
+        if (lm != null && lm != model) {
+            coil.compose.AsyncImage(
+                model = ImageRequest.Builder(ctx).data(lm).size(560).build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
         if (model == null) placeholder()
         else SubcomposeAsyncImage(
             model = ImageRequest.Builder(ctx).data(model).crossfade(260).size(560).build(),
             contentDescription = song.title,
             contentScale = ContentScale.Crop,
-            loading = { placeholder() },
-            error = { placeholder() },
+            loading = { if (lm == null || lm == model) placeholder() },
+            error = { if (lm == null || lm == model) placeholder() },
+            onSuccess = { lastModel = model },
             modifier = Modifier.fillMaxSize()
         )
     }

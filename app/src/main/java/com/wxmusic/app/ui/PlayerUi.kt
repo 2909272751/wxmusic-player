@@ -163,15 +163,18 @@ import kotlin.math.roundToInt
 fun rememberAlbumColor(song: Song?): Color {
     val ctx = LocalContext.current
     val fallback = Color(0xFFB85A18)
-    val color by produceState<Color>(initialValue = fallback, song?.artwork, song?.title, song?.artist) {
-        val s = song ?: return@produceState
+    // v2.2.16：切歌时不要先闪回 fallback 橙色 —— 记住上一首的颜色，等新封面取色完成再替换
+    val holder = remember { mutableStateOf(fallback) }
+    LaunchedEffect(song?.artwork, song?.title, song?.artist) {
+        val s = song ?: return@LaunchedEffect
         val app = ctx.applicationContext as? WxApp
         val local = app?.store?.coverFile(s)
-        val data: Any = if (local != null && local.exists() && local.length() > 0) local else s.artwork.ifBlank { return@produceState }
-        if (data is String && !data.startsWith("http")) return@produceState
-        value = runCatching { extractColor(ctx, data) }.getOrNull() ?: fallback
+        val data: Any = if (local != null && local.exists() && local.length() > 0) local else s.artwork.ifBlank { return@LaunchedEffect }
+        if (data is String && !data.startsWith("http")) return@LaunchedEffect
+        val c = runCatching { extractColor(ctx, data) }.getOrNull() ?: fallback
+        holder.value = c
     }
-    return color
+    return holder.value
 }
 
 private suspend fun extractColor(ctx: android.content.Context, data: Any): Color? = withContext(Dispatchers.IO) {

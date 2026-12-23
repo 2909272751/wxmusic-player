@@ -252,8 +252,8 @@ class PlaybackController(private val app: WxApp) {
             // 必须显式调用外层控制器的 `this@PlaybackController.next()` / `this@PlaybackController.previous()`。
             override fun seekToNext() { Log.i(TAG, "sessionPlayer.seekToNext -> controller.next()"); this@PlaybackController.next() }
             override fun seekToNextMediaItem() { Log.i(TAG, "sessionPlayer.seekToNextMediaItem -> controller.next()"); this@PlaybackController.next() }
-            override fun seekToPrevious() { Log.i(TAG, "sessionPlayer.seekToPrevious -> controller.previous()"); this@PlaybackController.previous() }
-            override fun seekToPreviousMediaItem() { Log.i(TAG, "sessionPlayer.seekToPreviousMediaItem -> controller.previous()"); this@PlaybackController.previous() }
+            override fun seekToPrevious() { Log.i(TAG, "sessionPlayer.seekToPrevious -> controller.previous(restartIfLong=false)"); this@PlaybackController.previous(restartIfLong = false) }
+            override fun seekToPreviousMediaItem() { Log.i(TAG, "sessionPlayer.seekToPreviousMediaItem -> controller.previous(restartIfLong=false)"); this@PlaybackController.previous(restartIfLong = false) }
             // ForwardingPlayer.hasNext() 委托给裸 player（恒 false）→ 映射到队列（Player 无 hasPrevious 成员）
             override fun hasNext(): Boolean = canNext()
             override fun getNextMediaItemIndex(): Int = if (canNext()) 0 else C.INDEX_UNSET
@@ -738,11 +738,12 @@ class PlaybackController(private val app: WxApp) {
         }
     }
 
-    fun previous() {
+    fun previous(restartIfLong: Boolean = true) {
         val q = _queue.value
         if (q.isEmpty()) return
-        // 播放超过 3 秒时“上一首”先回到本曲开头（与主流播放器一致）
-        if (_positionMs.value > 3000L) {
+        // v2.2.16：系统媒体卡/锁屏/流体云的“上一首”直接切上一首（用户反馈：播放到一半先回本曲开头要按两次，体验不对）；
+        // 站内按钮保留“>3 秒先回本曲开头”的常见习惯（restartIfLong = true）。
+        if (restartIfLong && _positionMs.value > 3000L) {
             seekTo(0L)
             return
         }
@@ -1073,8 +1074,10 @@ class PlaybackController(private val app: WxApp) {
         currentUrl = ""
         _error.value = null
         _restored.value = false
-        // 解析前先清掉上一首的旧地址，界面显示「待续播位置 / 歌曲时长」
-        _resolvedInfo.value = null
+        // v2.2.16：切到另一首歌时不清旧地址、不提前 stop 播放器 —— 旧歌继续播到新地址解析完成，
+        // 再从同一帧换成新曲目（避免“停止→空白/待解析→重新播放”的闪一下）。同一首重载（重试/换音质）保持原逻辑。
+        val switchingTrack = _current.value?.key != song.key
+        if (!switchingTrack) _resolvedInfo.value = null
         _current.value = song
         _positionMs.value = resumeAtMs
         _durationMs.value = song.duration.toLong() * 1000L
@@ -1099,7 +1102,8 @@ class PlaybackController(private val app: WxApp) {
         }
 
         val p = player
-        p.stop()
+        // v2.2.16：切歌时不 stop（旧歌继续播到 setMedia 换曲那一刻），只保留播放意图
+        if (!switchingTrack) p.stop()
         p.playWhenReady = autoPlay
 
         // 歌词与解析并行（本地文件没有在线歌词）
