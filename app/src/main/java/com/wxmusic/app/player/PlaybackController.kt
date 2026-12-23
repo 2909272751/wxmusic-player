@@ -365,6 +365,10 @@ class PlaybackController(private val app: WxApp) {
                 runCatching { player.currentPosition }.getOrNull()?.takeIf { it >= 0 }?.let { _positionMs.value = it }
                 persistIfDue(important = true)
             }
+            if (isPlaying) {
+                // v2.2.13：每次真正开始播放都检查一次自动补歌（断点续播/暂停继续/系统下一首等路径）
+                scope.launch(Dispatchers.Main.immediate) { delay(600); maybeSmartContinue("playing") }
+            }
             tickerSignal.value += 1
             onPlayerChanged?.invoke()
         }
@@ -582,15 +586,16 @@ class PlaybackController(private val app: WxApp) {
      * 由控制器在切歌/开始播放后调用：不足则异步取相似推荐追加到队尾（0.5–1.5 积分，当天同种子缓存 0 积分）；
      * 关闭「智能续播」不补；同一时间只跑一个补歌任务，失败静默重试一次；补完刷新 MediaSession 命令。
      */
-    private fun maybeSmartContinue() {
-        if (!app.settings.state.value.smartContinue) { Log.i(TAG, "smartContinue: skip (disabled)"); return }
+    private fun maybeSmartContinue(reason: String = "") {
+        val tag = if (reason.isBlank()) "smartContinue" else "smartContinue($reason)"
+        if (!app.settings.state.value.smartContinue) { Log.i(TAG, "$tag: skip disabled"); return }
         val q = _queue.value
         val idx = _index.value
-        if (q.isEmpty() || idx !in q.indices) return
+        if (q.isEmpty() || idx !in q.indices) { Log.i(TAG, "$tag: skip bad queue q=${q.size} idx=$idx"); return }
         val need = com.wxmusic.app.core.PlaybackNav.needUpcoming(q.size, idx, 2)
-        if (need == 0) return
-        if (continueJob?.isActive == true) { Log.i(TAG, "smartContinue: skip (job active)"); return }
-        Log.i(TAG, "smartContinue: start need=$need q=${q.size} idx=$idx src=${app.settings.state.value.defaultSource}")
+        if (need == 0) { Log.i(TAG, "$tag: skip enough upcoming q=${q.size} idx=$idx"); return }
+        if (continueJob?.isActive == true) { Log.i(TAG, "$tag: skip job active q=${q.size} idx=$idx"); return }
+        Log.i(TAG, "$tag: start need=$need q=${q.size} idx=$idx src=${app.settings.state.value.defaultSource}")
         continueJob = scope.launch {
             val seed = _current.value ?: _queue.value.getOrNull(_index.value) ?: return@launch
             val prefSrc = app.settings.state.value.defaultSource
@@ -612,7 +617,7 @@ class PlaybackController(private val app: WxApp) {
                     if (attempt == 0) delay(1500)
                 }
             }
-            Log.i(TAG, "smartContinue: done added=$added q=${_queue.value.size}")
+            Log.i(TAG, "smartContinue: done added=$added q=${_queue.value.size} src=${app.settings.state.value.defaultSource}")
             if (added == 0) _continueNote.value = null else notifyQueueChanged(force = true)
         }
     }
@@ -823,7 +828,7 @@ class PlaybackController(private val app: WxApp) {
     /** v2.2.12：兜底——每次全屏播放页打开（或回到前台）都检查一次补歌；maybeSmartContinue 内部只对「之后不足 2 首」生效，已有补歌结果时不会重复消耗积分 */
     fun onNowPlayingOpened() {
         // v2.2.12：当前之后不足 2 首就补（按当前默认音源）；已有结果/开关关闭不会重复花积分
-        scope.launch(Dispatchers.Main.immediate) { delay(300); maybeSmartContinue() }
+        scope.launch(Dispatchers.Main.immediate) { delay(300); maybeSmartContinue("nowPlayingOpened") }
     }
 
     fun onAppForeground() {
@@ -1014,7 +1019,7 @@ class PlaybackController(private val app: WxApp) {
         // v2.2.1：系统媒体卡上一首/下一首可用性随队列刷新（只触发 PlayerInfo 刷新，不打断播放）
         notifyQueueChanged(force = true)
         // 智能续播 / 自动补歌：保证当前之后至少 2 首（关闭「智能续播」则不补），不打断当前播放
-        scope.launch { delay(300); maybeSmartContinue() }
+        scope.launch { delay(300); maybeSmartContinue("startLoad") }
 
         val p = player
         p.stop()
