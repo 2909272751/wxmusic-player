@@ -600,7 +600,7 @@ fun QualityOptionsList(
  * - 用全屏宽 Dialog 自绘，不依赖 Experimental Material3 API
  */
 @Composable
-private fun BottomSheetHost(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+internal fun BottomSheetHost(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     val scope = rememberCoroutineScope()
     val progress = remember { Animatable(0f) }
     var closing by remember { mutableStateOf(false) }

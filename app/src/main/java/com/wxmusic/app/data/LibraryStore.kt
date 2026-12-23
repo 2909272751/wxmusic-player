@@ -246,6 +246,19 @@ class LibraryStore(private val app: Context) {
         return removed
     }
 
+    /**
+     * v2.2.20：合并歌单（去重追加后删除源歌单；「我的歌单」不可作为源被删除）。
+     * @return (实际新增数（-1 = 源是系统歌单，拒绝）, 目标合并后总数)
+     */
+    @Synchronized
+    fun mergePlaylist(sourceId: String, targetId: String): Pair<Int, Int> {
+        val (out, res) = com.wxmusic.app.core.MyPlaylist.merge(sourceId, targetId, _playlists.value)
+        if (res.added < 0) return -1 to 0
+        _playlists.value = com.wxmusic.app.core.MyPlaylist.ensure(out)
+        savePlaylists()
+        return res.added to res.total
+    }
+
     fun playlist(id: String): com.wxmusic.app.core.LocalPlaylist? = _playlists.value.firstOrNull { it.id == id }
 
     /** 记录搜索历史（去重置顶，最多 30 条，持久化） */

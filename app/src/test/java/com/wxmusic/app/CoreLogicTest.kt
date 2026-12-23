@@ -827,6 +827,30 @@ class V130LogicTest {
         assertEquals(3, n3); assertTrue(r3.isEmpty())
     }
 
+        /** v2.2.20：歌单合并（去重、系统歌单保护、源删除） */
+    @Test fun myPlaylist_merge() {
+        val a = Song(source = Src.KUWO, id = "1", title = "A")
+        val b = Song(source = Src.KUWO, id = "2", title = "B")
+        val c = Song(source = Src.WANGYI, id = "3", title = "C")
+        val mine = LocalPlaylist(id = MyPlaylist.ID, name = MyPlaylist.NAME, songs = listOf(a))
+        val p1 = LocalPlaylist(id = "pl_a", name = "A 单", songs = listOf(a, b))
+        val p2 = LocalPlaylist(id = "pl_b", name = "B 单", songs = listOf(b, c))
+        val all = listOf(mine, p1, p2)
+        // p1 → p2：去重后只新增 C，源 p1 被删除
+        val (out, res) = MyPlaylist.merge("pl_a", "pl_b", all)
+        assertEquals(1, res.added)
+        assertEquals(3, res.total)
+        assertEquals(listOf(MyPlaylist.ID, "pl_b"), out.map { it.id })
+        assertEquals(listOf("2", "3", "1"), out.first { it.id == "pl_b" }.songs.map { it.id })
+        // 源是「我的歌单」：拒绝，且不改变任何歌单
+        val (out2, res2) = MyPlaylist.merge(MyPlaylist.ID, "pl_b", all)
+        assertEquals(-1, res2.added)
+        assertEquals(all, out2)
+        // 目标不存在 / 源目标相同：不动作
+        assertEquals(0, MyPlaylist.merge("pl_a", "pl_x", all).second.added)
+        assertEquals(0, MyPlaylist.merge("pl_a", "pl_a", all).second.added)
+    }
+
         /** v2.2.14：播放地址/ekey 时效与「会员到期」文案归一 */
     @Test fun cacheFreshness_ttlAndVipMessage() {
         assertEquals(30 * 60_000L, CacheFreshness.urlMaxAgeMs("kuwo"))

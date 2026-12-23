@@ -70,6 +70,31 @@ object MyPlaylist {
         return rest to (songs.size - rest.size)
     }
 
+    /** 合并结果：added = 实际新增数（-1 = 源是系统歌单，不允许删除源）；total = 目标歌单合并后总数 */
+    data class MergeResult(val added: Int, val total: Int)
+
+    /**
+     * v2.2.20：把 [source] 合并进 [target]（按 key 去重、保持目标原顺序、新歌追加到末尾）。
+     * 「我的歌单」不可作为源被删除（返回 added = -1，不改变任何歌单）；
+     * 源与目标相同或目标不存在返回 added = 0、total = 0。合并成功后源歌单被删除（除非源是系统歌单）。
+     */
+    fun merge(sourceId: String, targetId: String, playlists: List<LocalPlaylist>, now: Long = System.currentTimeMillis()): Pair<List<LocalPlaylist>, MergeResult> {
+        if (sourceId == targetId) return playlists to MergeResult(0, 0)
+        if (isSystem(sourceId)) return playlists to MergeResult(-1, 0)
+        val source = playlists.firstOrNull { it.id == sourceId } ?: return playlists to MergeResult(0, 0)
+        val target = playlists.firstOrNull { it.id == targetId } ?: return playlists to MergeResult(0, 0)
+        val keys = target.songs.map { it.key }.toHashSet()
+        val fresh = source.songs.filter { !it.isLocal && it.title.isNotBlank() && keys.add(it.key) }
+        val mergedTarget = target.copy(songs = target.songs + fresh, updatedAt = now)
+        val out = playlists.map {
+            when (it.id) {
+                targetId -> mergedTarget
+                else -> it
+            }
+        }.filter { it.id != sourceId }
+        return out to MergeResult(fresh.size, mergedTarget.songs.size)
+    }
+
     /** 是否允许重命名/删除（系统歌单不允许） */
     fun canModify(id: String?): Boolean = !isSystem(id)
 }

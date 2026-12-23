@@ -323,6 +323,39 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
     }
 }
 
+/** v2.2.20：歌单卡片长按菜单（BottomSheetHost 承载，纯文字动作列表） */
+@Composable
+private fun PlaylistActionSheet(title: String, subtitle: String, actions: List<Pair<String, () -> Unit>>, onDismiss: () -> Unit) {
+    BottomSheetHost(onDismiss = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Eyebrow("PLAYLIST", Palette.Accent2)
+                    Spacer(Modifier.height(3.dp))
+                    Text(title, style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                RoundIconButton(size = 32.dp, background = Color(0x0FFFFFFF), onClick = onDismiss) { Icon(Icons.Rounded.Close, "关闭", tint = Palette.TextSecondary, modifier = Modifier.size(17.dp)) }
+            }
+            Spacer(Modifier.height(12.dp))
+            Column(Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((label, act) in actions) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().pressScale(0.98f, true) { onDismiss(); act() }
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (label.startsWith("删除")) Palette.Bad.copy(alpha = 0.10f) else Color(0x0DFFFFFF))
+                            .border(1.dp, if (label.startsWith("删除")) Palette.Bad.copy(alpha = 0.4f) else Palette.Line, RoundedCornerShape(18.dp))
+                            .padding(horizontal = 16.dp, vertical = 15.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(label, color = if (label.startsWith("删除")) Color(0xFFFFC9D0) else Palette.TextPrimary, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** v2.2.18：深色/危险样式的小胶囊（多选工具条用） */
 @Composable
 private fun ActionPillDark(text: String, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
@@ -356,6 +389,10 @@ fun PlaylistSection(app: WxApp, nav: DiscoverNav, modifier: Modifier = Modifier)
     var creating by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
     var renaming by remember { mutableStateOf<com.wxmusic.app.core.LocalPlaylist?>(null) }
+    // v2.2.20：歌单卡片长按菜单（重命名 / 合并 / 删除）；合并 = 选目标歌单去重追加后删除源歌单
+    var menuFor by remember { mutableStateOf<com.wxmusic.app.core.LocalPlaylist?>(null) }
+    var mergeSource by remember { mutableStateOf<com.wxmusic.app.core.LocalPlaylist?>(null) }
+    var deleteFor by remember { mutableStateOf<com.wxmusic.app.core.LocalPlaylist?>(null) }
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("我的歌单 · ${playlists.size}", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
@@ -393,9 +430,13 @@ fun PlaylistSection(app: WxApp, nav: DiscoverNav, modifier: Modifier = Modifier)
         } else {
             for (pl in playlists) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).pressScale(0.98f, true) {
-                        nav.open(DetailTarget(DetailKind.SHEET, CollectionCard(id = pl.id, title = pl.name, artist = "我的歌单 · ${pl.songs.size} 首", artwork = pl.cover, worksNum = pl.songs.size, source = "local"), "local", playlistId = pl.id))
-                    }.clip(RoundedCornerShape(18.dp)).background(Palette.Surface).border(1.dp, Palette.Line, RoundedCornerShape(18.dp)).padding(10.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).combinedPressable(
+                        scaleDown = 0.98f,
+                        onClick = {
+                            nav.open(DetailTarget(DetailKind.SHEET, CollectionCard(id = pl.id, title = pl.name, artist = "我的歌单 · ${pl.songs.size} 首", artwork = pl.cover, worksNum = pl.songs.size, source = "local"), "local", playlistId = pl.id))
+                        },
+                        onLongClick = { menuFor = pl }
+                    ).clip(RoundedCornerShape(18.dp)).background(Palette.Surface).border(1.dp, Palette.Line, RoundedCornerShape(18.dp)).padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val isSystem = com.wxmusic.app.core.MyPlaylist.isSystem(pl.id)
@@ -433,6 +474,53 @@ fun PlaylistSection(app: WxApp, nav: DiscoverNav, modifier: Modifier = Modifier)
                 title = "重命名歌单", eyebrow = "RENAME PLAYLIST", placeholder = "歌单名称", initial = pl.name, confirmText = "保存",
                 onConfirm = { n -> val trimmed = n.trim(); if (trimmed.isNotEmpty()) { app.store.renamePlaylist(pl.id, trimmed); app.showToast("已重命名为《$trimmed》") } },
                 onDismiss = { renaming = null }
+            )
+        }
+        // v2.2.20：歌单卡片长按菜单
+        menuFor?.let { pl ->
+            val isSystem = com.wxmusic.app.core.MyPlaylist.isSystem(pl.id)
+            PlaylistActionSheet(
+                title = pl.name,
+                subtitle = "${pl.songs.size} 首" + (if (isSystem) " · 系统歌单" else ""),
+                actions = buildList {
+                    if (!isSystem) add("重命名" to { menuFor = null; renaming = pl })
+                    if (playlists.size > 1) add("合并到其他歌单…" to { menuFor = null; mergeSource = pl })
+                    if (!isSystem) add("删除歌单" to { menuFor = null; deleteFor = pl })
+                },
+                onDismiss = { menuFor = null }
+            )
+        }
+        // 合并：选择目标歌单（源为「我的歌单」时仅允许并入它，不允许删除它）
+        mergeSource?.let { src ->
+            val targets = playlists.filter { it.id != src.id }
+            PlaylistActionSheet(
+                title = "合并《${src.name}》到…",
+                subtitle = "去重追加后删除源歌单" + if (com.wxmusic.app.core.MyPlaylist.isSystem(src.id)) "（「我的歌单」本身保留）" else "",
+                actions = targets.map { t ->
+                    "《${t.name}》（${t.songs.size} 首）" to {
+                        val (added, total) = app.store.mergePlaylist(src.id, t.id)
+                        mergeSource = null
+                        app.showToast(
+                            when {
+                                added < 0 -> "「我的歌单」不能作为合并源删除"
+                                added == 0 && total == 0 -> "两个歌单都是空的，已删除源歌单"
+                                added == 0 -> "目标歌单已包含全部歌曲，源歌单已删除"
+                                else -> "已合并 $added 首到《${t.name}》" + if (com.wxmusic.app.core.MyPlaylist.isSystem(src.id)) "" else "，已删除《${src.name}》"
+                            },
+                            added < 0
+                        )
+                    }
+                },
+                onDismiss = { mergeSource = null }
+            )
+        }
+        deleteFor?.let { pl ->
+            ConfirmDialog(
+                title = "删除歌单《${pl.name}》？",
+                message = "只删除这个歌单（${pl.songs.size} 首），不会删除已下载的文件；歌曲仍在「我的歌单」或其他歌单里时不受影响。",
+                confirmText = "删除", danger = true,
+                onConfirm = { app.store.deletePlaylist(pl.id); app.showToast("已删除歌单《${pl.name}》"); deleteFor = null },
+                onDismiss = { deleteFor = null }
             )
         }
     }
