@@ -16,6 +16,7 @@ import com.wxmusic.app.core.ResolvedUrl
 import com.wxmusic.app.core.RecommendLogic
 import com.wxmusic.app.core.PlaybackRestore
 import com.wxmusic.app.core.PlayMode
+import com.wxmusic.app.core.PlaybackNav
 import com.wxmusic.app.core.PlaybackSnapshot
 import com.wxmusic.app.core.QualityChooser
 import com.wxmusic.app.core.QualityInfo
@@ -754,6 +755,35 @@ class V130LogicTest {
         // 种子本身是变体时不因变体扣分
         val vseed = Song(source = Src.KUWO, id = "v", title = "晴天 (Live)", artist = "周杰伦")
         assertTrue(RecommendLogic.score(vseed, Song(source = Src.KUWO, id = "x", title = "七里香 (Live)", artist = "周杰伦")) >= 3.0)
+    }
+
+    /** v2.2.1：系统媒体卡上一首/下一首可用性 + 自动补歌数量/去重 */
+    @Test fun playbackNav_upcomingAndButtons() {
+        assertEquals(0, PlaybackNav.upcomingCount(3, 2))
+        assertEquals(2, PlaybackNav.upcomingCount(3, 0))
+        assertEquals(0, PlaybackNav.upcomingCount(0, 0))
+        assertEquals(2, PlaybackNav.needUpcoming(1, 0))
+        assertEquals(1, PlaybackNav.needUpcoming(2, 0))
+        assertEquals(0, PlaybackNav.needUpcoming(3, 0))
+        assertEquals(2, PlaybackNav.needUpcoming(3, 2))   // 最后一首：后面 0 首，仍需补 2
+        // 单曲/非法 index 不置为可点
+        assertFalse(PlaybackNav.canNext(1, 0, false, 0, -1))
+        assertFalse(PlaybackNav.canPrevious(1, 0, false, 0, -1))
+        assertFalse(PlaybackNav.canNext(3, 5, false, 0, -1))
+        assertTrue(PlaybackNav.canNext(3, 1, false, 0, -1))
+        assertTrue(PlaybackNav.canPrevious(3, 1, false, 0, -1))
+        // 随机模式下按洗牌游标判断
+        assertTrue(PlaybackNav.canNext(3, 0, true, 3, 0))
+        assertFalse(PlaybackNav.canNext(3, 0, true, 3, 2))
+        assertFalse(PlaybackNav.canPrevious(3, 0, true, 3, 0))
+        assertTrue(PlaybackNav.canPrevious(3, 0, true, 3, 1))
+        // 补歌去重：排除已有、本地、空标题与自身重复
+        val a = Song(source = Src.KUWO, id = "1", title = "A")
+        val b = Song(source = Src.KUWO, id = "2", title = "B")
+        val local = Song(source = Src.LOCAL, id = "3", title = "C")
+        val blank = Song(source = Src.KUWO, id = "4", title = " ")
+        val out = PlaybackNav.dedupeUpcoming(setOf(a.key), listOf(a, b, b, local, blank))
+        assertEquals(listOf("kuwo|2"), out.map { it.key })
     }
 }
 

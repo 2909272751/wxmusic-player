@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.HeartRating
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -203,6 +204,83 @@ class PlaybackController(private val app: WxApp) {
                 p.addListener(playerListener)
                 attachTicker(p)
             }
+    }
+
+    /**
+     * 给 MediaSession 用的包装 Player（v2.2.1 P0）：
+     * ExoPlayer 始终只持有 1 个 MediaItem（地址按需解析），系统媒体卡/锁屏/流体云会因此认为
+     * 「下一首/上一首」不可用、把按钮置灰。这里把队列的 canNext/canPrevious 映射到 Player 的
+     * hasNext/hasPrevious 与可用命令，并把 seekToNext/Previous 转给控制器的 next()/previous()。
+     */
+    @OptIn(UnstableApi::class)
+    val sessionPlayer: Player by lazy {
+        object : ForwardingPlayer(player) {
+            override fun hasNextMediaItem(): Boolean = canNext()
+            override fun hasPreviousMediaItem(): Boolean = canPrevious()
+
+            override fun getAvailableCommands(): Player.Commands {
+                val base = super.getAvailableCommands()
+                val cn = canNext()
+                val cp = canPrevious()
+                val b = Player.Commands.Builder()
+                for (i in 0 until base.size()) {
+                    val cmd = base.get(i)
+                    val keep = when (cmd) {
+                        Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> cn
+                        Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> cp
+                        else -> true
+                    }
+                    if (keep) b.add(cmd)
+                }
+                if (cn) {
+                    if (!base.contains(Player.COMMAND_SEEK_TO_NEXT)) b.add(Player.COMMAND_SEEK_TO_NEXT)
+                    if (!base.contains(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)) b.add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                }
+                if (cp) {
+                    if (!base.contains(Player.COMMAND_SEEK_TO_PREVIOUS)) b.add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                    if (!base.contains(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)) b.add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                }
+                return b.build()
+            }
+
+            override fun seekToNext() { next() }
+            override fun seekToNextMediaItem() { next() }
+            override fun seekToPrevious() { previous() }
+            override fun seekToPreviousMediaItem() { previous() }
+            override fun getNextMediaItemIndex(): Int = if (canNext()) 0 else C.INDEX_UNSET
+            override fun getPreviousMediaItemIndex(): Int = if (canPrevious()) 0 else C.INDEX_UNSET
+        }
+    }
+
+    /** 队列是否还有下一首（系统媒体卡按钮可用性；与 [next] 的 ORDER/单曲行为一致） */
+    fun canNext(): Boolean = com.wxmusic.app.core.PlaybackNav.canNext(
+        _queue.value.size, _index.value, _playMode.value == PlayMode.SHUFFLE,
+        _shuffleOrder.value.size, _shuffleCursor.value
+    )
+
+    /** 队列是否还有上一首 */
+    fun canPrevious(): Boolean = com.wxmusic.app.core.PlaybackNav.canPrevious(
+        _queue.value.size, _index.value, _playMode.value == PlayMode.SHUFFLE,
+        _shuffleOrder.value.size, _shuffleCursor.value
+    )
+
+    /**
+     * 队列变化后让 MediaSession 重新读取 PlayerInfo（命令/上一首下一首可用性）：
+     * 用「原地 seek 到当前位置」触发一次 Player 事件，不改变播放位置、不打断播放；
+     * 仅在上次通知的 canNext/canPrevious 发生变化或 [force] 时执行。
+     */
+    private var notifiedCanNext: Boolean? = null
+    private var notifiedCanPrev: Boolean? = null
+    fun notifyQueueChanged(force: Boolean = false) {
+        val cn = canNext(); val cp = canPrevious()
+        if (!force && cn == notifiedCanNext && cp == notifiedCanPrev) return
+        notifiedCanNext = cn; notifiedCanPrev = cp
+        onPlayerThread {
+            val p = runCatching { player }.getOrNull() ?: return@onPlayerThread
+            if (p.mediaItemCount > 0 && p.currentMediaItemIndex >= 0) {
+                runCatching { p.seekTo(p.currentMediaItemIndex, p.currentPosition) }
+            }
+        }
     }
 
     private var tickerJob: Job? = null
@@ -436,6 +514,7 @@ class PlaybackController(private val app: WxApp) {
         continueConsumed = false
         if (_playMode.value == PlayMode.SHUFFLE) rebuildShuffle(q.size, _index.value.coerceAtLeast(0))
         persistIfDue(important = true)
+        notifyQueueChanged()
         return add.size
     }
 
@@ -450,6 +529,7 @@ class PlaybackController(private val app: WxApp) {
         continueConsumed = false
         resetShuffle(_index.value)
         persistIfDue(important = true)
+        notifyQueueChanged(force = true)
     }
 
     /** 插入为“下一首播放” */
@@ -461,6 +541,7 @@ class PlaybackController(private val app: WxApp) {
         continueConsumed = false
         _queue.value = q
         if (_playMode.value == PlayMode.SHUFFLE) rebuildShuffle(q.size, _index.value)
+        notifyQueueChanged()
     }
 
     /**
@@ -479,6 +560,7 @@ class PlaybackController(private val app: WxApp) {
         _continueNote.value = note
         if (_playMode.value == PlayMode.SHUFFLE) rebuildShuffle(q.size, _index.value.coerceAtLeast(0))
         persistIfDue(important = true)
+        notifyQueueChanged()
         return add.size
     }
 
@@ -488,18 +570,27 @@ class PlaybackController(private val app: WxApp) {
     fun shouldSmartContinue(): Boolean =
         com.wxmusic.app.core.RecommendLogic.shouldAutoContinue(_queue.value, _index.value, app.settings.state.value.smartContinue, continueConsumed, CONTINUE_THRESHOLD)
 
-    /** 由控制器在切歌/开始播放后调用：满足条件则异步生成相似推荐（0.5–1.5 积分）并追加；最多静默重试一次 */
+    /**
+     * v2.2.1：保证「当前之后至少 2 首」（系统媒体卡下一首首次播放就可用）。
+     * 由控制器在切歌/开始播放后调用：不足则异步取相似推荐追加到队尾（0.5–1.5 积分，当天同种子缓存 0 积分）；
+     * 关闭「智能续播」不补；同一时间只跑一个补歌任务，失败静默重试一次；补完刷新 MediaSession 命令。
+     */
     private fun maybeSmartContinue() {
-        if (!shouldSmartContinue()) return
-        continueConsumed = true
-        continueJob?.cancel()
+        if (!app.settings.state.value.smartContinue) return
+        val q = _queue.value
+        val idx = _index.value
+        if (q.isEmpty() || idx !in q.indices) return
+        if (com.wxmusic.app.core.PlaybackNav.needUpcoming(q.size, idx, 2) == 0) return
+        if (continueJob?.isActive == true) return
         continueJob = scope.launch {
             val seed = _current.value ?: _queue.value.getOrNull(_index.value) ?: return@launch
             _continueNote.value = "正在为你挑选与《${seed.title}》相似的歌曲…"
             var added = 0
             for (attempt in 0..1) {
                 try {
-                    val recs = app.recommender.similar(seed, limit = 8, exclude = _queue.value)
+                    // 排除队列（含当前/待播）与最近播放，减少重复；结果自带去重与本地过滤
+                    val exclude = (_queue.value + _recent.value.take(10)).distinctBy { it.key }
+                    val recs = app.recommender.similar(seed, limit = 8, exclude = exclude)
                     if (recs.isNotEmpty()) {
                         added = appendAutoRecommended(recs, seed)
                         break
@@ -510,7 +601,7 @@ class PlaybackController(private val app: WxApp) {
                     if (attempt == 0) delay(1500)
                 }
             }
-            if (added == 0) _continueNote.value = null
+            if (added == 0) _continueNote.value = null else notifyQueueChanged(force = true)
         }
     }
 
@@ -521,6 +612,7 @@ class PlaybackController(private val app: WxApp) {
         q.removeAt(position)
         val cur = _index.value
         _queue.value = q
+        notifyQueueChanged(force = true)
         if (q.isEmpty()) {
             stop()
             return
@@ -543,6 +635,7 @@ class PlaybackController(private val app: WxApp) {
         _index.value = -1
         _shuffleOrder.value = emptyList()
         _shuffleCursor.value = -1
+        notifyQueueChanged(force = true)
     }
 
     fun jumpTo(position: Int) {
@@ -899,8 +992,10 @@ class PlaybackController(private val app: WxApp) {
         lastSavedAt = 0L
         persistSnapshotNow(song)
         onPlayerChanged?.invoke()
-        // 智能续播：队列快播完且用户没新加歌 → 后台挑选相似推荐追加到队尾（不打断当前播放）
-        scope.launch { delay(1200); maybeSmartContinue() }
+        // v2.2.1：系统媒体卡上一首/下一首可用性随队列刷新（只触发 PlayerInfo 刷新，不打断播放）
+        notifyQueueChanged(force = true)
+        // 智能续播 / 自动补歌：保证当前之后至少 2 首（关闭「智能续播」则不补），不打断当前播放
+        scope.launch { delay(300); maybeSmartContinue() }
 
         val p = player
         p.stop()

@@ -44,7 +44,8 @@ class PlaybackService : MediaSessionService() {
             .putExtra(MainActivity.EXTRA_OPEN_NOW_PLAYING, true)
         val pi = PendingIntent.getActivity(this, 100, activityIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
-        val s = MediaSession.Builder(this, controller.player)
+        // v2.2.1：会话绑定包装 Player（把队列的上一首/下一首映射给系统媒体卡/锁屏/流体云）
+        val s = MediaSession.Builder(this, controller.sessionPlayer)
             .setId(SESSION_ID)
             .setSessionActivity(pi)
             .build()

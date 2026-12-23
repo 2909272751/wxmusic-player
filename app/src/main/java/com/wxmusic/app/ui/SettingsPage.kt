@@ -88,6 +88,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wxmusic.app.BuildConfig
@@ -127,6 +128,15 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
     }
     var tick by remember { mutableIntStateOf(0) }
 
+    // v2.2.1：设置页分组折叠（默认全部收起；同一时间只展开一组），摘要随设置实时更新
+    var openGroup by rememberSaveable { mutableStateOf<String?>(null) }
+    val qqCredHeader by app.qqAccount.credential.collectAsStateWithLifecycle()
+    val accSummary = "Key ${if (s.apiKey.isBlank()) "未填写" else "已配置"} · QQ ${if (qqCredHeader?.isValid == true) "已登录" else "未登录"}"
+    val playSummary = "${Quality.badge(s.defaultQuality)} · 手势${if (s.gesturesEnabled) "开" else "关"} · 续播${if (s.smartContinue) "开" else "关"}"
+    val pointsSummary = "≈${ledger.fmtPts()} 分 · ${com.wxmusic.app.core.PointRange.label(ledgerRange)}"
+    val storageSummary = "后台${if (batteryExempt) "已允许" else "受限"} · 缓存 ${MediaCachePolicy.label(s.maxCacheMb)}${if (s.perfMode) " · 性能模式" else ""}"
+    val aboutSummary = "v${BuildConfig.VERSION_NAME}"
+
     var keyInput by remember(s.apiKey) { mutableStateOf(s.apiKey) }
     var keyVisible by remember { mutableStateOf(false) }
     var verifying by remember { mutableStateOf(false) }
@@ -153,6 +163,7 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
     LaunchedEffect(tick) { refreshStats() }
 
     val listState = rememberLazyListState()
+    val open = openGroup   // v2.2.1：在组合期读取，保证展开/收起时 LazyColumn 内容重建
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize().verticalStretchOverscroll(listState).imePadding(),
@@ -169,9 +180,16 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
             }
         }
 
+        item(key = "gAccount") {
+            GroupHeader("01", "账号与音源", accSummary, openGroup == "gAccount") {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                openGroup = if (open == "gAccount") null else "gAccount"
+            }
+        }
+
         // ============ API Key ============
-        item(key = "apiKey") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "01", title = "万象数据 API Key", subtitle = null) {
+        if (open == "gAccount") item(key = "apiKey") {
+            SectionCard(Modifier.padding(horizontal = 16.dp).animateItem(), index = "", title = "万象数据 API Key", subtitle = null) {
                 val shape = RoundedCornerShape(16.dp)
                 val valid = keyInput.trim().startsWith("sk-") && keyInput.trim().length >= 16
                 val savedOk = keyInput.trim() == s.apiKey.trim()
@@ -258,13 +276,13 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
         }
 
         // ============ QQ 音乐账号（官方账号音源） ============
-        item(key = "qqAccount") {
+        if (open == "gAccount") item(key = "qqAccount") {
             val qqCred by app.qqAccount.credential.collectAsStateWithLifecycle()
             val qqStatus by app.qqAccount.status.collectAsStateWithLifecycle()
             var showQr by remember { mutableStateOf(false) }
             var showCookie by remember { mutableStateOf(false) }
             var checking by remember { mutableStateOf(false) }
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "02", title = "QQ 音乐账号 · 0 积分", subtitle = null) {
+            SectionCard(Modifier.padding(horizontal = 16.dp).animateItem(), index = "", title = "QQ 音乐账号 · 0 积分", subtitle = null) {
                 val cred = qqCred
                 if (cred != null && cred.isValid) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -383,8 +401,8 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
         }
 
         // ============ 音源管理（v2.0.0：首页显示哪些来源 + 排序 + 默认音源） ============
-        item(key = "src") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "03", title = "音源管理", subtitle = "首页显示与排序") {
+        if (open == "gAccount") item(key = "src") {
+            SectionCard(Modifier.padding(horizontal = 16.dp).animateItem(), index = "", title = "音源管理", subtitle = "首页显示与排序") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val order = remember(s.sourceOrder) { Sources.normalizeSourceOrder(s.sourceOrder) }
                     for ((i, key) in order.withIndex()) {
@@ -458,9 +476,16 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
             }
         }
 
+        item(key = "gPlay") {
+            GroupHeader("02", "播放与音质", playSummary, openGroup == "gPlay") {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                openGroup = if (open == "gPlay") null else "gPlay"
+            }
+        }
+
         // ============ 默认播放音质 ============
-        item(key = "qual") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "04", title = "默认播放音质", subtitle = null) {
+        if (open == "gPlay") item(key = "qual") {
+            SectionCard(Modifier.padding(horizontal = 16.dp).animateItem(), index = "", title = "默认播放音质", subtitle = null) {
                 QualityChoices(selected = s.defaultQuality) { key ->
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     app.settings.update { it.copy(defaultQuality = key) }
@@ -484,13 +509,13 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
         }
 
         // ============ 默认下载音质 ============
-        item(key = "dlQual") {
+        if (open == "gPlay") item(key = "dlQual") {
             val local by app.store.local.collectAsStateWithLifecycle()
             val dlFallback = remember(local) {
                 // 统计本地文件里实际降级下载的比例提示（有 320K/128K 本地文件时提示）
                 local.count { it.localQuality.isNotBlank() && !Quality.isLossless(it.localQuality) }
             }
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "05", title = "默认下载音质", subtitle = null) {
+            SectionCard(Modifier.padding(horizontal = 16.dp).animateItem(), index = "", title = "默认下载音质", subtitle = null) {
                 QualityChoices(selected = s.downloadQuality) { key ->
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     app.settings.update { it.copy(downloadQuality = key) }
@@ -503,9 +528,63 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
             }
         }
 
+        item(key = "gPoints") {
+            GroupHeader("03", "积分与统计", pointsSummary, openGroup == "gPoints") {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                openGroup = if (open == "gPoints") null else "gPoints"
+            }
+        }
+
+        // ============ 播放与歌词 ============
+        if (open == "gPlay") item(key = "play") {
+            SectionCard(Modifier.padding(horizontal = 16.dp).animateItem(), index = "", title = "播放 · 歌词", subtitle = null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Lyrics, null, tint = Palette.Accent2, modifier = Modifier.size(19.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("${(s.lyricFontScale * 100).toInt()}%", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
+                        Text("播放页歌词视图生效", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Row(
+                        Modifier.clip(CircleShape).background(Color(0x0FFFFFFF)).border(1.dp, Palette.LineStrong, CircleShape).pressScale(0.92f, true) { app.settings.update { it.copy(lyricFontScale = (it.lyricFontScale - 0.1f).coerceIn(0.8f, 1.4f)) } }.padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) { Text("A-", color = Palette.TextPrimary, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)) }
+                    Spacer(Modifier.width(8.dp))
+                    Row(
+                        Modifier.clip(CircleShape).background(Palette.BrandGradient).pressScale(0.92f, true) { app.settings.update { it.copy(lyricFontScale = (it.lyricFontScale + 0.1f).coerceIn(0.8f, 1.4f)) } }.padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) { Text("A+", color = Palette.Ink, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)) }
+                }
+                Spacer(Modifier.height(14.dp))
+                Hairline()
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("播放页手势", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
+                        Text("双击封面播放/暂停 · 封面左右滑切歌 · 双击进度条 ±10 秒", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                    }
+                    androidx.compose.material3.Switch(checked = s.gesturesEnabled, onCheckedChange = { v -> app.settings.setGesturesEnabled(v) }, colors = switchColors())
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("沉浸式歌词", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
+                        Text("上一句 / 当前句大字 / 下一句·句内进度；关闭为逐行长列表", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                    }
+                    androidx.compose.material3.Switch(checked = s.refinedLyrics, onCheckedChange = { v -> app.settings.update { it.copy(refinedLyrics = v) } }, colors = switchColors())
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("智能续播", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
+                        Text("始终为当前之后保留至少 2 首（约 0.5–1 积分/天，同种子缓存 0 积分）", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                    }
+                    androidx.compose.material3.Switch(checked = s.smartContinue, onCheckedChange = { v -> app.settings.update { it.copy(smartContinue = v) }; app.showToast(if (v) "已开启智能续播" else "已关闭智能续播") }, colors = switchColors())
+                }
+            }
+        }
+
         // ============ 积分（紧凑两行） ============
-        item(key = "points") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "06", title = "积分", subtitle = null) {
+        if (open == "gPoints") item(key = "points") {
+            SectionCard(Modifier.padding(horizontal = 16.dp).animateItem(), index = "", title = "积分", subtitle = null) {
                 // 统计范围：一天 / 一个月 / 永久（持久化到本机，重启不清零）
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     for (r in com.wxmusic.app.core.PointRange.LIST) {
@@ -532,9 +611,16 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
             }
         }
 
+        item(key = "gStorage") {
+            GroupHeader("04", "后台与存储", storageSummary, openGroup == "gStorage") {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                openGroup = if (open == "gStorage") null else "gStorage"
+            }
+        }
+
         // ============ 后台播放（保活设置：电池优化白名单 + 厂商后台管理指引 + 自律省电说明） ============
-        item(key = "background") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "07", title = "后台播放", subtitle = null) {
+        if (open == "gStorage") item(key = "background") {
+            SectionCard(Modifier.padding(horizontal = 16.dp).animateItem(), index = "", title = "后台播放", subtitle = null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(9.dp).clip(CircleShape).background(if (batteryExempt) Palette.Good else Palette.Warn))
                     Spacer(Modifier.width(8.dp))
@@ -582,56 +668,9 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
             }
         }
 
-        // ============ 播放与歌词 ============
-        item(key = "play") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "08", title = "播放 · 歌词", subtitle = null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Lyrics, null, tint = Palette.Accent2, modifier = Modifier.size(19.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("${(s.lyricFontScale * 100).toInt()}%", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
-                        Text("播放页歌词视图生效", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
-                    }
-                    Row(
-                        Modifier.clip(CircleShape).background(Color(0x0FFFFFFF)).border(1.dp, Palette.LineStrong, CircleShape).pressScale(0.92f, true) { app.settings.update { it.copy(lyricFontScale = (it.lyricFontScale - 0.1f).coerceIn(0.8f, 1.4f)) } }.padding(horizontal = 14.dp, vertical = 8.dp)
-                    ) { Text("A-", color = Palette.TextPrimary, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)) }
-                    Spacer(Modifier.width(8.dp))
-                    Row(
-                        Modifier.clip(CircleShape).background(Palette.BrandGradient).pressScale(0.92f, true) { app.settings.update { it.copy(lyricFontScale = (it.lyricFontScale + 0.1f).coerceIn(0.8f, 1.4f)) } }.padding(horizontal = 14.dp, vertical = 8.dp)
-                    ) { Text("A+", color = Palette.Ink, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)) }
-                }
-                Spacer(Modifier.height(14.dp))
-                Hairline()
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("播放页手势", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
-                        Text("双击封面播放/暂停 · 封面左右滑切歌 · 双击进度条 ±10 秒", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
-                    }
-                    androidx.compose.material3.Switch(checked = s.gesturesEnabled, onCheckedChange = { v -> app.settings.setGesturesEnabled(v) }, colors = switchColors())
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("沉浸式歌词", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
-                        Text("上一句 / 当前句大字 / 下一句·句内进度；关闭为逐行长列表", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
-                    }
-                    androidx.compose.material3.Switch(checked = s.refinedLyrics, onCheckedChange = { v -> app.settings.update { it.copy(refinedLyrics = v) } }, colors = switchColors())
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("智能续播", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
-                        Text("队列快播完时自动追加相似的歌（约 0.5–1 积分）", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
-                    }
-                    androidx.compose.material3.Switch(checked = s.smartContinue, onCheckedChange = { v -> app.settings.update { it.copy(smartContinue = v) }; app.showToast(if (v) "已开启智能续播" else "已关闭智能续播") }, colors = switchColors())
-                }
-            }
-        }
-
         // ============ 缓存与存储（v2.0.3：播放缓存上限可调；下载不设上限） ============
-        item(key = "cache") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "09", title = "缓存与存储", subtitle = null) {
+        if (open == "gStorage") item(key = "cache") {
+            SectionCard(Modifier.padding(horizontal = 16.dp).animateItem(), index = "", title = "缓存与存储", subtitle = null) {
                 CacheRow("播放缓存", Text.fmtSize(mediaCacheBytes).ifBlank { "0 KB" } + " / 上限 " + MediaCachePolicy.label(s.maxCacheMb), Palette.Accent2) { confirmClear = "media" }
                 CacheRow("封面缓存", Text.fmtSize(coverCacheBytes).ifBlank { "0 KB" }, Palette.Gold) { confirmClear = "cover" }
                 CacheRow("歌词缓存", Text.fmtSize(lyricCacheBytes).ifBlank { "0 KB" }, Palette.Good) { confirmClear = "lyric" }
@@ -686,9 +725,16 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
             }
         }
 
+        item(key = "gAbout") {
+            GroupHeader("05", "关于", aboutSummary, openGroup == "gAbout") {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                openGroup = if (open == "gAbout") null else "gAbout"
+            }
+        }
+
         // ============ 关于（极简） ============
-        item(key = "about") {
-            SectionCard(Modifier.padding(horizontal = 16.dp), index = "10", title = "关于", subtitle = null) {
+        if (open == "gAbout") item(key = "about") {
+            SectionCard(Modifier.padding(horizontal = 16.dp).animateItem(), index = "", title = "关于", subtitle = null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(48.dp).clip(RoundedCornerShape(15.dp)).background(Palette.BrandGradient), contentAlignment = Alignment.Center) {
                         Icon(Icons.Rounded.MusicNote, null, tint = Palette.Ink, modifier = Modifier.size(26.dp))
@@ -797,6 +843,34 @@ fun switchColors() = SwitchDefaults.colors(
     uncheckedBorderColor = Color(0x33FFFFFF)
 )
 
+/** v2.2.1：设置页可折叠分组头（编号 + 标题 + 当前值摘要 + 展开箭头） */
+@Composable
+private fun GroupHeader(index: String, title: String, summary: String, open: Boolean, onToggle: () -> Unit) {
+    Row(
+        Modifier.padding(horizontal = 16.dp).fillMaxWidth()
+            .glassSurface(RoundedCornerShape(24.dp)).glassHighlight(RoundedCornerShape(24.dp))
+            .pressScale(0.985f, true, onToggle)
+            .padding(horizontal = 15.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(index, color = Palette.Accent, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp, fontSize = 12.sp))
+        Spacer(Modifier.width(10.dp))
+        Box(Modifier.width(18.dp).height(1.dp).background(Palette.Accent.copy(alpha = 0.6f)))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Palette.TextPrimary)
+            Spacer(Modifier.height(3.dp))
+            Text(summary, style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.width(8.dp))
+        Icon(
+            if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+            if (open) "收起" else "展开",
+            tint = Palette.TextTertiary, modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
 /** 编辑式分组卡片：左上编号 + 标题 + 细分隔线 + 内容 */
 @Composable
 private fun SectionCard(modifier: Modifier = Modifier, index: String, title: String, subtitle: String?, content: @Composable () -> Unit) {
@@ -805,10 +879,12 @@ private fun SectionCard(modifier: Modifier = Modifier, index: String, title: Str
             .glassSurface(RoundedCornerShape(24.dp)).glassHighlight(RoundedCornerShape(24.dp)).padding(15.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(index, color = Palette.Accent, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp, fontSize = 12.sp))
-            Spacer(Modifier.width(10.dp))
-            Box(Modifier.width(18.dp).height(1.dp).background(Palette.Accent.copy(alpha = 0.6f)))
-            Spacer(Modifier.width(10.dp))
+            if (index.isNotBlank()) {
+                Text(index, color = Palette.Accent, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp, fontSize = 12.sp))
+                Spacer(Modifier.width(10.dp))
+                Box(Modifier.width(18.dp).height(1.dp).background(Palette.Accent.copy(alpha = 0.6f)))
+                Spacer(Modifier.width(10.dp))
+            }
             Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Palette.TextPrimary)
         }
         if (subtitle != null) {
