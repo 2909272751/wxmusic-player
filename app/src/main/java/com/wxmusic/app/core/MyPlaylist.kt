@@ -59,6 +59,17 @@ object MyPlaylist {
         return LocalPlaylist(id = newId, name = n, createdAt = now, updatedAt = now) to true
     }
 
+    /**
+     * v2.2.18：从歌单移除若干 key（不存在的 key 容错）。
+     * @return (剩余歌曲, 实际移除数量)
+     */
+    fun removeKeys(songs: List<Song>, keys: Collection<String>): Pair<List<Song>, Int> {
+        if (keys.isEmpty() || songs.isEmpty()) return songs to 0
+        val set = keys.toHashSet()
+        val rest = songs.filter { it.key !in set }
+        return rest to (songs.size - rest.size)
+    }
+
     /** 是否允许重命名/删除（系统歌单不允许） */
     fun canModify(id: String?): Boolean = !isSystem(id)
 }

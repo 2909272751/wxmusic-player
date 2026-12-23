@@ -1,5 +1,6 @@
 package com.wxmusic.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
@@ -119,6 +121,10 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
     var expandDesc by remember(target) { mutableStateOf(false) }
     var cacheHint by remember(target) { mutableStateOf("") }
     var renameOpen by remember(target) { mutableStateOf(false) }
+    // v2.2.18：歌单内多选删除（长按歌曲行进入）
+    var selectMode by remember(target) { mutableStateOf(false) }
+    val selectedKeys = remember(target) { androidx.compose.runtime.mutableStateOf<Set<String>>(emptySet()) }
+    var confirmRemove by remember(target) { mutableStateOf(false) }
 
     // 本地歌单
     val playlists by app.store.playlists.collectAsStateWithLifecycle()
@@ -153,6 +159,9 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
 
     val card = detail?.card ?: target.card
     val isLocalList = target.playlistId.isNotBlank()
+    fun exitSelect() { selectMode = false; selectedKeys.value = emptySet() }
+    // 返回键优先退出多选模式（不关闭详情页）
+    BackHandler(enabled = selectMode) { exitSelect() }
     val ctx = LocalContext.current
     Box(modifier.fillMaxSize().background(Palette.BgDeep)) {
         LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), contentPadding = PaddingValues(bottom = 28.dp)) {
@@ -166,9 +175,18 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xB30A0A0F), 0.45f to Color(0x800A0A0F), 1f to Palette.BgDeep)))
                     Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp)) {
                         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            RoundIconButton(size = 40.dp, background = Color(0x33FFFFFF), onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = Color.White, modifier = Modifier.size(20.dp)) }
+                            RoundIconButton(size = 40.dp, background = Color(0x33FFFFFF), onClick = { if (selectMode) exitSelect() else onClose() }) {
+                                Icon(if (selectMode) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ArrowBack, if (selectMode) "退出多选" else "返回", tint = Color.White, modifier = Modifier.size(20.dp))
+                            }
                             Spacer(Modifier.weight(1f))
-                            if (isLocalList) {
+                            if (selectMode && isLocalList) {
+                                Text("已选 ${selectedKeys.value.size} 首", color = Color.White, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                                Spacer(Modifier.width(10.dp))
+                                ActionPillDark("全选") { selectedKeys.value = songs.map { it.key }.toSet() }
+                                Spacer(Modifier.width(8.dp))
+                                ActionPillDark("删除", danger = true, enabled = selectedKeys.value.isNotEmpty()) { confirmRemove = true }
+                            }
+                            if (!selectMode && isLocalList) {
                                 // 本地歌单：重命名 + 删除（二次确认）
                                 RoundIconButton(size = 40.dp, background = Color(0x33FFFFFF), onClick = { renameOpen = true }) { Icon(Icons.Rounded.Edit, "重命名歌单", tint = Color.White, modifier = Modifier.size(18.dp)) }
                                 Spacer(Modifier.width(8.dp))
@@ -253,6 +271,13 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
                         playing = app.playback.current.collectAsStateWithLifecycle().value?.key == song.key,
                         playbackRunning = app.playback.isPlaying.collectAsStateWithLifecycle().value,
                         modifier = Modifier.animateItem(),
+                        selectMode = selectMode,
+                        selected = song.key in selectedKeys.value,
+                        onToggleSelect = {
+                            val cur = selectedKeys.value
+                            selectedKeys.value = if (song.key in cur) cur - song.key else cur + song.key
+                        },
+                        onLongPress = if (isLocalList) ({ selectMode = true; selectedKeys.value = setOf(song.key) }) else null,
                         onPlay = { app.playback.playFrom(songs, idx) },
                         onToggleRecord = { app.toggleRecord(song) },
                         onDownload = { app.downloads.enqueue(song, app.songPrefs[song.key] ?: app.settings.state.value.downloadQuality) },
@@ -268,6 +293,24 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
                 }
             }
         }
+        // v2.2.18：批量移出歌单二次确认
+        if (confirmRemove) {
+            val keys = selectedKeys.value
+            val plName = localPl?.name ?: card.title
+            ConfirmDialog(
+                title = "从《$plName》移除 ${keys.size} 首歌？",
+                message = "只从该歌单移除，不影响已下载的文件与在线可播性。",
+                confirmText = "移除", danger = true,
+                onConfirm = {
+                    songs = songs.filter { it.key !in keys }
+                    app.store.removeFromPlaylist(target.playlistId, keys.toList())
+                    app.showToast("已从《$plName》移除 ${keys.size} 首")
+                    confirmRemove = false
+                    exitSelect()
+                },
+                onDismiss = { confirmRemove = false }
+            )
+        }
         // 重命名歌单（本地歌单）
         if (renameOpen && isLocalList) {
             NameInputSheet(
@@ -278,6 +321,20 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
             )
         }
     }
+}
+
+/** v2.2.18：深色/危险样式的小胶囊（多选工具条用） */
+@Composable
+private fun ActionPillDark(text: String, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    val fg = when { !enabled -> Color(0x66FFFFFF); danger -> Color(0xFFFFC9D0); else -> Color.White }
+    Box(
+        Modifier.clip(CircleShape)
+            .background(if (danger) Palette.Bad.copy(alpha = if (enabled) 0.85f else 0.35f) else Color(0x2EFFFFFF))
+            .border(1.dp, if (danger) Palette.Bad.copy(alpha = 0.9f) else Color(0x44FFFFFF), CircleShape)
+            .pressScale(0.93f, enabled, onClick)
+            .padding(horizontal = 11.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center
+    ) { Text(text, color = fg, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1) }
 }
 
 @Composable

@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreHoriz
@@ -87,6 +88,11 @@ fun SongRow(
     playing: Boolean,
     playbackRunning: Boolean = true,
     modifier: Modifier = Modifier,
+    /** v2.2.18：歌单多选删除模式（长按歌曲行进入） */
+    selectMode: Boolean = false,
+    selected: Boolean = false,
+    onToggleSelect: (() -> Unit)? = null,
+    onLongPress: (() -> Unit)? = null,
     onPlay: () -> Unit,
     onToggleRecord: (() -> Unit)? = null,
     onDownload: (() -> Unit)? = null,
@@ -110,13 +116,26 @@ fun SongRow(
         modifier = modifier
             .padding(horizontal = 12.dp)
             .fillMaxWidth()
-            .combinedPressable(scaleDown = 0.975f, onClick = onPlay)
+            .combinedPressable(
+                scaleDown = 0.975f,
+                onClick = { if (selectMode) onToggleSelect?.invoke() else onPlay() },
+                onLongClick = if (selectMode) null else onLongPress
+            )
             .clip(shape)
-            .background(bg)
-            .border(1.dp, lineColor, shape)
+            .background(if (selectMode && selected) Palette.Accent.copy(alpha = 0.14f) else bg)
+            .border(1.dp, if (selectMode && selected) Palette.Accent.copy(alpha = 0.6f) else lineColor, shape)
             .padding(start = 10.dp, end = 4.dp, top = 12.dp, bottom = 8.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (selectMode) {
+                val c = if (selected) Palette.Accent else Palette.TextTertiary
+                Box(
+                    Modifier.size(30.dp).padding(end = 6.dp).clip(CircleShape)
+                        .background(if (selected) Palette.Accent else Color.Transparent)
+                        .border(1.5.dp, c, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) { if (selected) Icon(Icons.Rounded.Check, "已选中", tint = Palette.Ink, modifier = Modifier.size(17.dp)) }
+            }
             Box(contentAlignment = Alignment.Center) {
                 CoverImage(song, Modifier.size(60.dp), RoundedCornerShape(14.dp))
                 if (playing) {

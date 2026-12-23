@@ -808,6 +808,25 @@ class V130LogicTest {
         assertEquals(MyPlaylist.ID, pl3.id); assertFalse(created3)
     }
 
+        /** v2.2.18：歌单批量移除（不存在的 key 容错） */
+    @Test fun myPlaylist_removeKeys() {
+        val a = Song(source = Src.KUWO, id = "1", title = "A")
+        val b = Song(source = Src.KUWO, id = "2", title = "B")
+        val c = Song(source = Src.WANGYI, id = "3", title = "C")
+        val songs = listOf(a, b, c)
+        val (r1, n1) = MyPlaylist.removeKeys(songs, listOf(a.key, b.key))
+        assertEquals(2, n1); assertEquals(listOf(c.key), r1.map { it.key })
+        // 不存在的 key：不计入移除数量，也不误删
+        val (r2, n2) = MyPlaylist.removeKeys(songs, listOf("kuwo|999"))
+        assertEquals(0, n2); assertEquals(3, r2.size)
+        // 空输入
+        assertEquals(0, MyPlaylist.removeKeys(songs, emptyList()).second)
+        assertEquals(0, MyPlaylist.removeKeys(emptyList(), listOf(a.key)).second)
+        // 全部移除
+        val (r3, n3) = MyPlaylist.removeKeys(songs, songs.map { it.key })
+        assertEquals(3, n3); assertTrue(r3.isEmpty())
+    }
+
         /** v2.2.14：播放地址/ekey 时效与「会员到期」文案归一 */
     @Test fun cacheFreshness_ttlAndVipMessage() {
         assertEquals(30 * 60_000L, CacheFreshness.urlMaxAgeMs("kuwo"))

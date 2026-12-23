@@ -227,8 +227,23 @@ class LibraryStore(private val app: Context) {
 
     @Synchronized
     fun removeFromPlaylist(id: String, songKey: String) {
-        _playlists.value = _playlists.value.map { pl -> if (pl.id == id) pl.copy(songs = pl.songs.filter { it.key != songKey }, updatedAt = System.currentTimeMillis()) else pl }
-        savePlaylists()
+        removeFromPlaylist(id, listOf(songKey))
+    }
+
+    /** v2.2.18：批量从歌单移除（不存在的 key 容错）；返回实际移除数量 */
+    @Synchronized
+    fun removeFromPlaylist(id: String, songKeys: List<String>): Int {
+        if (songKeys.isEmpty()) return 0
+        var removed = 0
+        _playlists.value = _playlists.value.map { pl ->
+            if (pl.id != id) pl else {
+                val (rest, n) = com.wxmusic.app.core.MyPlaylist.removeKeys(pl.songs, songKeys)
+                removed = n
+                if (n == 0) pl else pl.copy(songs = rest, updatedAt = System.currentTimeMillis())
+            }
+        }
+        if (removed > 0) savePlaylists()
+        return removed
     }
 
     fun playlist(id: String): com.wxmusic.app.core.LocalPlaylist? = _playlists.value.firstOrNull { it.id == id }
