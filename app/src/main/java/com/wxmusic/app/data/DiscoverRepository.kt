@@ -185,22 +185,6 @@ class DiscoverRepository(
      * QQ 专辑搜索：单曲搜索结果的 album 聚合 + smartbox 联想专辑（QQ 官方已关闭匿名专辑搜索接口）。
      * 返回的卡片 id 是 albumMid，点开走 GetAlbumSongList（匿名可用，完整曲目）。
      */
-    private suspend fun qqCollections(keyword: String, type: String): List<CollectionCard> {
-        val q = requireQq()
-        val sm = runCatching { q.searchSmartbox(keyword) }.getOrNull()?.let { QqDiscoverCodec.parseSmartbox(it) }
-        if (type == SearchType.ALBUM) {
-            val out = LinkedHashMap<String, CollectionCard>()
-            sm?.first?.forEach { out[it.id] = it }
-            val cred = qqAccount?.let { if (it.isLoggedIn) it.ensureFresh() else null }
-            val songs = runCatching { q.search(keyword, 1, cred = cred) }.getOrNull()
-            if (songs != null) for (c in QqDiscoverCodec.albumsFromSongSearch(songs)) out.putIfAbsent(c.id, c)
-            return out.values.toList()
-        }
-        // 歌单：QQ 官方已关闭歌单关键词搜索 → 歌单广场候选按名称/创建者/简介做相关性评分，只保留命中的
-        val square = q.dissSquare().let { QqDiscoverCodec.parseDissSquare(it) }
-        return QqDiscoverCodec.filterDissSquare(square, keyword)
-    }
-
     /** QQ 歌单广场热门（与关键词无关，仅在用户点「查看热门歌单」时展示，UI 会明确标注） */
     suspend fun qqHotPlaylists(): Fetched<List<CollectionCard>> = withContext(Dispatchers.IO) {
         val key = "col|${SearchType.SHEET}|${Src.QQ_ACCT}|hot"
@@ -216,12 +200,35 @@ class DiscoverRepository(
         Fetched(out, false)
     }
 
+    /** QQ 搜索（v2.2.2 起）需要登录：未登录直接给出可行动错误，避免静默空列表 */
+    private suspend fun requireQqCred(): com.wxmusic.app.core.QqCredential? {
+        val acc = qqAccount ?: return null
+        if (!acc.isLoggedIn) throw DiscoverError("QQ 音乐未登录", "请到「设置 → QQ 音乐账号」扫码或粘贴 Cookie 登录后再搜索（QQ 账号音源 0 积分）", auth = true)
+        return acc.ensureFresh()
+    }
+
+    private suspend fun qqCollections(keyword: String, type: String): List<CollectionCard> {
+        val q = requireQq()
+        val sm = runCatching { q.searchSmartbox(keyword) }.getOrNull()?.let { QqDiscoverCodec.parseSmartbox(it) }
+        if (type == SearchType.ALBUM) {
+            val out = LinkedHashMap<String, CollectionCard>()
+            sm?.first?.forEach { out[it.id] = it }
+            val cred = requireQqCred()
+            val songs = runCatching { q.search(keyword, 1, cred = cred) }.getOrNull()
+            if (songs != null) for (c in QqDiscoverCodec.albumsFromSongSearch(songs)) out.putIfAbsent(c.id, c)
+            return out.values.toList()
+        }
+        // 歌单：QQ 官方已关闭歌单关键词搜索 → 歌单广场候选按名称/创建者/简介做相关性评分，只保留命中的
+        val square = q.dissSquare().let { QqDiscoverCodec.parseDissSquare(it) }
+        return QqDiscoverCodec.filterDissSquare(square, keyword)
+    }
+
     /** QQ 歌手搜索：单曲搜索结果聚合 + smartbox 歌手联想 */
     private suspend fun qqArtists(keyword: String): List<ArtistCard> {
         val q = requireQq()
         val out = LinkedHashMap<String, ArtistCard>()
         runCatching { q.searchSmartbox(keyword) }.getOrNull()?.let { root -> QqDiscoverCodec.parseSmartbox(root).second.forEach { out[it.id] = it } }
-        val cred = qqAccount?.let { if (it.isLoggedIn) it.ensureFresh() else null }
+        val cred = requireQqCred()
         runCatching { q.search(keyword, 1, cred = cred) }.getOrNull()?.let { root -> QqDiscoverCodec.artistsFromSongSearch(root).forEach { out.putIfAbsent(it.id, it) } }
         return out.values.toList()
     }
@@ -254,7 +261,7 @@ class DiscoverRepository(
         val q = requireQq()
         val key = "$singerMid|$singerName"
         val st = qqArtistCursors.getOrPut(key) { QqArtistCursor() }
-        val cred = qqAccount?.let { if (it.isLoggedIn) it.ensureFresh() else null }
+        val cred = requireQqCred()
         qqArtistMutex.withLock {
             var guard = 0
             val target = page * com.wxmusic.app.core.QqArtistPager.PAGE_SIZE
