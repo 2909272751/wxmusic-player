@@ -49,68 +49,157 @@ import com.wxmusic.app.core.Text
 object ColorOSProgressTokens {
     val trackHeight = 2.5.dp
     val trackHeightDragging = 3.5.dp
-    val track = Color.White.copy(alpha = 0.16f)
-    val buffered = Color.White.copy(alpha = 0.22f)
-    /** 凝光渐变：尾部淡橙 → 中段品牌橙 → 亮金 → 头部近白暖光 */
-    val playedStart = Color(0xFFFF7A1A).copy(alpha = 0.25f)
-    val playedMid = Color(0xFFFF7A1A).copy(alpha = 0.70f)
-    val playedWarm = Color(0xFFFFB066)
-    val playedHead = Color(0xFFFFF1DF)
-    val glowCore = Color(0xFFFFD9A8)
-    val glowEdge = Color(0xFFFFB066)
+    val track = Color.White.copy(alpha = 0.14f)
+    val trackTopHighlight = Color.White.copy(alpha = 0.10f)
+    val buffered = Color.White.copy(alpha = 0.24f)
+    /** 凝光光带渐变（尾淡 → 中段琥珀 → 亮金 → 头部近白暖光），v2.2.4 按官方图加深 */
+    val playedStart = Color(0xFFFF6A0F).copy(alpha = 0.35f)
+    val playedMid = Color(0xFFFF8A1E).copy(alpha = 0.80f)
+    val playedWarm = Color(0xFFFFB65C)
+    val playedHead = Color(0xFFFFF4E4)
+    /** 已播放段底部暗边（增加玻璃棒的体积感） */
+    val playedShade = Color(0xFFB34A00).copy(alpha = 0.25f)
+    /** 内部流光高光 */
+    val flow = Color.White.copy(alpha = 0.18f)
+    /** 头部光滴 */
+    val dropCore = Color(0xFFFFFDF6).copy(alpha = 0.95f)
+    val dropMid = Color(0xFFFFD9A8).copy(alpha = 0.55f)
+    val dropEdge = Color(0xFFFF9A3C).copy(alpha = 0.18f)
+    /** 光滴外圈大柔光（向上下溢出） */
+    val halo = Color(0xFFFFB066).copy(alpha = 0.28f)
+    // 光滴尺寸（正常 / 拖动）
+    val dropW = 12.dp
+    val dropH = 7.dp
+    val dropWDragging = 16.dp
+    val dropHDragging = 9.dp
+    val haloW = 28.dp
+    val haloH = 15.dp
     val thumb = Color.White
     val thumbSize = 6.dp
+    val thumbRing = Color(0xFFFFD9A8).copy(alpha = 0.85f)
     val timeSize = 11.sp
     val timeColor = Color.White.copy(alpha = 0.8f)
     const val animMs = 180
+    /** 流光周期（仅播放中跑，30fps） */
+    const val flowPeriodMs = 2800
     val touchHeight = 34.dp
     val compactTouchHeight = 40.dp   // v2.2.3：迷你条热区 ≥40dp（透明，不挡两侧按钮）
 }
 
-/** 统一绘制：轨道 / 缓冲 / 橙金凝光进度 / 头部柔光（拖动时白点） */
+/**
+ * 统一绘制（v2.2.4「凝光视效」重做，分层从下到上）：
+ * 1) 轨道圆角矩形（白 14%）+ 顶部 1px 高光；
+ * 2) 缓冲段（白 24%）；
+ * 3) 已播放光带：橙金渐变 + 内部斜向流光（[flowPhase] 0..1 循环，仅播放中传入；<0 不画）+ 顶部内高光 + 底部暗边；
+ * 4) 头部光滴：径向渐变椭圆（向上下溢出的大柔光 + 核心光滴），拖动时按 [dragDir] 前后偏移；
+ * 5) 拖动时光滴中心 6dp 白点 + 暖色描边。
+ * 全部在 draw 阶段完成，不触发重组。
+ */
 private fun DrawScope.drawColorOSProgress(
     frac: Float,
     bufFrac: Float,
     trackH: Float,
     dragging: Boolean,
     showThumb: Boolean,
-    glowScale: Float = 1f
+    glowScale: Float = 1f,
+    flowPhase: Float = -1f,
+    compact: Boolean = false,
+    dragDir: Float = 0f
 ) {
+    val safeFrac = if (frac.isNaN()) 0f else frac.coerceIn(0f, 1f)
+    val safeBuf = if (bufFrac.isNaN()) 0f else bufFrac.coerceIn(0f, 1f)
     val cy = size.height / 2
+    val top = cy - trackH / 2
     val r = CornerRadius(trackH / 2, trackH / 2)
-    drawRoundRect(ColorOSProgressTokens.track, Offset(0f, cy - trackH / 2), Size(size.width, trackH), r)
-    if (bufFrac > 0.01f) {
-        drawRoundRect(ColorOSProgressTokens.buffered, Offset(0f, cy - trackH / 2), Size(size.width * bufFrac, trackH), r)
+    // 1) 轨道 + 顶部内高光
+    drawRoundRect(ColorOSProgressTokens.track, Offset(0f, top), Size(size.width, trackH), r)
+    drawRoundRect(
+        Brush.verticalGradient(listOf(ColorOSProgressTokens.trackTopHighlight, Color.Transparent), startY = top, endY = top + trackH * 0.55f),
+        Offset(0f, top), Size(size.width, trackH * 0.55f), CornerRadius(trackH / 4, trackH / 4)
+    )
+    // 2) 缓冲段
+    if (safeBuf > 0.01f) {
+        drawRoundRect(ColorOSProgressTokens.buffered, Offset(0f, top), Size(size.width * safeBuf, trackH), r)
     }
-    val w = size.width * frac
+    val w = size.width * safeFrac
     if (w <= 0.5f) return
+    // 3) 已播放光带
+    val bandW = w.coerceAtLeast(trackH)
     val brush = Brush.horizontalGradient(
         0f to ColorOSProgressTokens.playedStart,
-        0.55f to ColorOSProgressTokens.playedMid,
-        0.86f to ColorOSProgressTokens.playedWarm,
+        0.45f to ColorOSProgressTokens.playedMid,
+        0.82f to ColorOSProgressTokens.playedWarm,
         1f to ColorOSProgressTokens.playedHead,
         startX = 0f,
-        endX = w
+        endX = bandW
     )
-    drawRoundRect(brush, Offset(0f, cy - trackH / 2), Size(w.coerceAtLeast(trackH), trackH), r)
-    // 头部凝光：随进度头移动的柔和光团（拖动时更大更亮）
-    val head = Offset(w, cy)
-    val glowR = trackH * (if (dragging) 8f else 5.5f) * glowScale
-    drawCircle(
+    drawRoundRect(brush, Offset(0f, top), Size(bandW, trackH), r)
+    // 内部流动高光：斜向白色光带，裁剪在已播放段内，沿进度方向循环移动
+    if (flowPhase >= 0f && bandW > trackH * 3f) {
+        val p = flowPhase - kotlin.math.floor(flowPhase)
+        val band = bandW * 0.30f
+        val cx = -band + (bandW + band * 2f) * p
+        val startX = (cx - band).coerceAtLeast(-band)
+        val endX = (cx + band).coerceAtMost(bandW + band)
+        if (endX > startX) {
+            drawRoundRect(
+                Brush.linearGradient(
+                    listOf(Color.Transparent, ColorOSProgressTokens.flow, Color.Transparent),
+                    start = Offset(startX, top),
+                    end = Offset(endX, top + trackH)
+                ),
+                Offset(0f, top), Size(bandW, trackH), r
+            )
+        }
+    }
+    // 顶部 1px 内高光 + 底部暗边（体积感）
+    drawRoundRect(
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.35f), Color.Transparent), startY = top, endY = top + trackH * 0.5f),
+        Offset(0f, top), Size(bandW, trackH * 0.5f), CornerRadius(trackH / 4, trackH / 4)
+    )
+    drawRoundRect(
+        Brush.verticalGradient(listOf(Color.Transparent, ColorOSProgressTokens.playedShade), startY = top + trackH * 0.5f, endY = top + trackH),
+        Offset(0f, top + trackH * 0.5f), Size(bandW, trackH * 0.5f), CornerRadius(trackH / 4, trackH / 4)
+    )
+
+    // 4) 头部光滴（拖动时拉长 + 按拖动方向偏移）
+    val scale = (if (compact) 0.75f else 1f) * glowScale
+    val dropW = (if (dragging) ColorOSProgressTokens.dropWDragging else ColorOSProgressTokens.dropW) * scale
+    val dropH = (if (dragging) ColorOSProgressTokens.dropHDragging else ColorOSProgressTokens.dropH) * scale
+    val headX = (w + (if (dragging) dragDir.coerceIn(-1f, 1f) * 1.5.dp.toPx() else 0f)).coerceIn(0f, size.width)
+    val head = Offset(headX, cy)
+    // 外圈大柔光（向上下/前方溢出，直径约 3–4 倍轨道高）
+    val haloW = ColorOSProgressTokens.haloW.toPx() * scale * (if (dragging) 1.15f else 1f)
+    val haloH = ColorOSProgressTokens.haloH.toPx() * scale * (if (dragging) 1.15f else 1f)
+    drawOval(
         Brush.radialGradient(
-            colors = listOf(
-                ColorOSProgressTokens.glowCore.copy(alpha = if (dragging) 0.55f else 0.45f),
-                ColorOSProgressTokens.glowEdge.copy(alpha = 0.22f),
+            listOf(ColorOSProgressTokens.halo, Color.Transparent),
+            center = head, radius = maxOf(haloW, haloH) / 2
+        ),
+        topLeft = Offset(head.x - haloW / 2, head.y - haloH / 2),
+        size = Size(haloW, haloH)
+    )
+    // 核心光滴（拉长的椭圆，中心近白 → 暖金 → 透明）
+    val dw = dropW.toPx()
+    val dh = dropH.toPx()
+    drawOval(
+        Brush.radialGradient(
+            listOf(
+                ColorOSProgressTokens.dropCore,
+                ColorOSProgressTokens.dropMid,
+                ColorOSProgressTokens.dropEdge,
                 Color.Transparent
             ),
-            center = head,
-            radius = glowR
+            center = head, radius = maxOf(dw, dh) / 2
         ),
-        radius = glowR,
-        center = head
+        topLeft = Offset(head.x - dw / 2, head.y - dh / 2),
+        size = Size(dw, dh)
     )
+    // 5) 拖动白点（光滴中心）+ 暖色描边
     if (showThumb && dragging) {
-        drawCircle(ColorOSProgressTokens.thumb, radius = ColorOSProgressTokens.thumbSize.toPx() / 2f, center = head)
+        val tr = ColorOSProgressTokens.thumbSize.toPx() / 2f
+        drawCircle(ColorOSProgressTokens.thumbRing, radius = tr + 1.dp.toPx(), center = head)
+        drawCircle(ColorOSProgressTokens.thumb, radius = tr, center = head)
     }
 }
 
@@ -119,7 +208,7 @@ private fun DrawScope.drawColorOSProgress(
 fun ColorOSProgressTrack(frac: Float, modifier: Modifier = Modifier, height: Dp = 2.dp) {
     val f = frac.coerceIn(0f, 1f)
     Canvas(modifier.fillMaxWidth().height(height)) {
-        drawColorOSProgress(f, 0f, size.height, dragging = false, showThumb = false, glowScale = 0.8f)
+        drawColorOSProgress(f, 0f, size.height, dragging = false, showThumb = false, glowScale = 0.8f, flowPhase = -1f, compact = true)
     }
 }
 
@@ -143,6 +232,9 @@ fun ColorOSSeekBar(
 ) {
     var dragging by remember { mutableStateOf(false) }
     var dragMs by remember { mutableFloatStateOf(0f) }
+    var dragDir by remember { mutableFloatStateOf(0f) }
+    // v2.2.4：流光相位只在播放中且未拖动时运行（30fps，暂停即退出）
+    val flowPhase = rememberAmbientPhase(active = playing && !dragging, periodMs = ColorOSProgressTokens.flowPeriodMs, fps = 30)
     val haptic = LocalHapticFeedback.current
     val dur = durationMs.coerceAtLeast(1L)
     val target = ((if (dragging) dragMs.toLong() else positionMs).toFloat() / dur).coerceIn(0f, 1f)
@@ -182,7 +274,11 @@ fun ColorOSSeekBar(
                                 dragging = true
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
-                            if (started) dragMs = (lastX / size.width).coerceIn(0f, 1f) * dur
+                            if (started) {
+                                val nx = (lastX / size.width).coerceIn(0f, 1f) * dur
+                                dragDir = if (nx > dragMs) 1f else if (nx < dragMs) -1f else 0f
+                                dragMs = nx
+                            }
                             if (!ch.pressed) break
                         }
                         if (started) onSeek(dragMs.toLong())
@@ -203,7 +299,9 @@ fun ColorOSSeekBar(
                         onDragCancel = { dragging = false },
                         onHorizontalDrag = { change, _ ->
                             change.consume()
-                            dragMs = (change.position.x / size.width).coerceIn(0f, 1f) * dur
+                            val nx = (change.position.x / size.width).coerceIn(0f, 1f) * dur
+                            dragDir = if (nx > dragMs) 1f else if (nx < dragMs) -1f else 0f
+                            dragMs = nx
                         }
                     )
                 }
@@ -219,7 +317,11 @@ fun ColorOSSeekBar(
                 }
         ) {
             val trackH = (if (dragging) ColorOSProgressTokens.trackHeightDragging else ColorOSProgressTokens.trackHeight).toPx()
-            drawColorOSProgress(frac, bufFrac, trackH, dragging = dragging, showThumb = true)
+            drawColorOSProgress(
+                frac, bufFrac, trackH, dragging = dragging, showThumb = true,
+                flowPhase = if (compact) -1f else flowPhase,   // 迷你条不做流光（省电）
+                compact = compact, dragDir = dragDir
+            )
         }
         if (!compact) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 1.dp), horizontalArrangement = Arrangement.SpaceBetween) {

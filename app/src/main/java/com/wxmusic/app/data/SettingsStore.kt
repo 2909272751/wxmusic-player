@@ -33,7 +33,7 @@ data class AppSettings(
     val perfMode: Boolean = false,
     /** v2.0.3：最大播放缓存（MB），只限制在线播放/封面/歌词缓存，下载不受上限；修改后下次启动生效 */
     val maxCacheMb: Int = com.wxmusic.app.core.MediaCachePolicy.DEFAULT_MB,
-    /** v2.1.1：播放页手势（双击封面播放/暂停、封面左右滑切歌、双击进度条 ±10s），默认开 */
+    /** v2.2.4：播放页手势（封面左右滑切歌、双击进度条 ±10s；双击封面播放/暂停已移除），默认开 */
     val gesturesEnabled: Boolean = true
 )
 

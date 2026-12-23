@@ -604,10 +604,6 @@ private fun NowPlayingContent(
                                 song = song, isPlaying = isPlaying, tint = albumColor, busy = resolving || buffering,
                                 resolved = resolved, playingLocal = playingLocal,
                                 gesturesEnabled = app.settings.state.value.gesturesEnabled,
-                                onTogglePlay = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    if (isPlaying) app.playback.pause() else app.playback.play()
-                                },
                                 onSwipeNext = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     app.playback.next()
@@ -885,7 +881,7 @@ private fun ViewModePill(text: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 private fun AlbumCover(
     song: Song, isPlaying: Boolean, tint: Color, busy: Boolean, resolved: ResolvedUrl?, playingLocal: Boolean,
-    gesturesEnabled: Boolean, onTogglePlay: () -> Unit, onSwipeNext: () -> Unit, onSwipePrev: () -> Unit,
+    gesturesEnabled: Boolean, onSwipeNext: () -> Unit, onSwipePrev: () -> Unit,
     onClick: () -> Unit
 ) {
     // v2.1.2：装饰呼吸动画改为 30fps 节流 + 仅播放中运行（暂停/不可见时协程退出 → 零帧请求）
@@ -917,11 +913,8 @@ private fun AlbumCover(
                         val s = lift * appear.value * (if (isPlaying) breath else 1f)
                         scaleX = s; scaleY = s
                     }
-                    .pressScale(
-                        0.97f, true,
-                        onDoubleClick = if (gesturesEnabled) onTogglePlay else null,
-                        onClick = onClick
-                    )
+                    // v2.2.4：去掉双击封面播放/暂停（用户反馈没人这样用）；单击仍切封面↔歌词，无双击等待延迟
+                    .pressScale(0.97f, true, onClick = onClick)
                     .pointerInput(gesturesEnabled, song.key) {
                         if (!gesturesEnabled) return@pointerInput
                         // v2.1.1：封面区左右滑→上一首/下一首（水平方向识别；垂直下拉收起由父层处理）

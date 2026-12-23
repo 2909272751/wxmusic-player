@@ -6,6 +6,11 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,7 +35,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -75,6 +79,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -168,6 +175,10 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
 
     val listState = rememberLazyListState()
     val open = openGroup   // v2.2.1：在组合期读取，保证展开/收起时 LazyColumn 内容重建
+    // v2.2.4：分组标题在 LazyColumn 中的序号（展开后滚动到该分组，避免被底部导航遮住）
+    fun groupIndex(key: String): Int = when (key) {
+        "gAccount" -> 1; "gPlay" -> 2; "gPoints" -> 3; "gStorage" -> 4; "gAbout" -> 5; else -> 0
+    }
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize().verticalStretchOverscroll(listState).imePadding(),
@@ -185,572 +196,569 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
         }
 
         item(key = "gAccount") {
-            GroupHeader("01", "账号与音源", accSummary, openGroup == "gAccount") {
+            SettingsGroup("01", "账号与音源", accSummary, open == "gAccount", onToggle = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                openGroup = if (open == "gAccount") null else "gAccount"
-            }
-        }
-
-        // ============ API Key ============
-        if (open == "gAccount") item(key = "apiKey") {
-            SectionCard(Modifier.padding(horizontal = 16.dp).animateItem(), index = "", title = "万象数据 API Key", subtitle = null) {
-                val shape = RoundedCornerShape(16.dp)
-                val valid = keyInput.trim().startsWith("sk-") && keyInput.trim().length >= 16
-                val savedOk = keyInput.trim() == s.apiKey.trim()
-                Row(
-                    modifier = Modifier.fillMaxWidth().clip(shape).background(Palette.BgDeep)
-                        .border(1.dp, if (valid) Palette.Accent.copy(alpha = 0.55f) else Palette.Bad.copy(alpha = 0.7f), shape)
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Rounded.Security, null, tint = Palette.TextTertiary, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Box(Modifier.weight(1f)) {
-                        if (keyInput.isEmpty()) Text("sk-…", color = Palette.TextTertiary, style = MaterialTheme.typography.bodyMedium)
-                        BasicTextField(
-                            value = keyInput,
-                            onValueChange = { if (it.length <= 96 && !it.contains('\n')) { keyInput = it; verifyResult = null } },
-                            singleLine = true,
-                            textStyle = TextStyle(color = Palette.TextPrimary, fontSize = 14.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium),
-                            cursorBrush = SolidColor(Palette.Accent),
-                            visualTransformation = if (keyVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    RoundIconButton(size = 30.dp, background = Color(0x12FFFFFF), onClick = { keyVisible = !keyVisible }) {
-                        Icon(if (keyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (keyVisible) "隐藏" else "显示", tint = Palette.TextSecondary, modifier = Modifier.size(16.dp))
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(if (valid) Palette.Good else Palette.Bad))
-                    Spacer(Modifier.width(7.dp))
-                    Text(
-                        when {
-                            keyInput.isBlank() -> "未填写 Key — 在线搜索与解析将不可用"
-                            !valid -> "格式不正确：Key 应以 sk- 开头"
-                            savedOk -> "已保存 · 格式正确 · 正在使用此 Key（共 ${keyInput.trim().length} 位）"
-                            else -> "已修改，尚未保存"
-                        },
-                        color = if (valid) Palette.TextSecondary else Palette.Bad, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f)
-                    )
-                }
-                Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    GradientButton(text = if (savedOk) "已保存" else "保存并使用", enabled = valid && !savedOk, modifier = Modifier.weight(1f)) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        app.settings.update { it.copy(apiKey = keyInput.trim()) }
-                        app.api.apiKey = keyInput.trim()
-                        app.showToast("API Key 已保存")
-                    }
-                    GhostButton(if (verifying) "验证中…" else "验证 Key") {
-                        if (!valid || verifying) return@GhostButton
-                        verifying = true
-                        verifyResult = null
-                        scope.launch {
-                            val probe = ApiClient()
-                            probe.apiKey = keyInput.trim()
-                            try {
-                                val list = probe.search("kuwo", "晴天", 1)
-                                verifyResult = true to "Key 有效 ✓ 探测到 ${list.size} 条结果（本次验证约消耗 0.5 积分）"
-                                app.ledger.addSearch("kuwo")
-                            } catch (e: ApiException) {
-                                verifyResult = false to (if (e.errcode == 11002 || e.errcode == 11001) "Key 无效：${e.msg}" else e.msg)
-                            } catch (e: Exception) {
-                                verifyResult = false to (e.message ?: "验证失败")
-                            } finally {
-                                verifying = false
-                            }
-                        }
-                    }
-                }
-                AnimatedVisibility(visible = verifyResult != null, enter = expandVertically(tween(200)) + fadeIn(), exit = shrinkVertically(tween(160)) + fadeOut()) {
-                    val vr = verifyResult
-                    if (vr != null) {
-                        Spacer(Modifier.height(10.dp))
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background((if (vr.first) Palette.Good else Palette.Bad).copy(alpha = 0.12f)).padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(if (vr.first) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline, null, tint = if (vr.first) Palette.Good else Palette.Bad, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(7.dp))
-                            Text(vr.second, color = if (vr.first) Palette.Good else Color(0xFFFFC9D0), style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
-            }
-        }
-
-        // ============ QQ 音乐账号（官方账号音源） ============
-        if (open == "gAccount") item(key = "qqAccount") {
-            val qqCred by app.qqAccount.credential.collectAsStateWithLifecycle()
-            val qqStatus by app.qqAccount.status.collectAsStateWithLifecycle()
-            var showQr by remember { mutableStateOf(false) }
-            var showCookie by remember { mutableStateOf(false) }
-            var checking by remember { mutableStateOf(false) }
-            SectionCard(Modifier.padding(horizontal = 16.dp).animateItem(), index = "", title = "QQ 音乐账号 · 0 积分", subtitle = null) {
-                val cred = qqCred
-                if (cred != null && cred.isValid) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(42.dp).clip(CircleShape).background(Palette.Good.copy(alpha = 0.16f)).border(1.dp, Palette.Good.copy(alpha = 0.5f), CircleShape), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.CheckCircle, null, tint = Palette.Good, modifier = Modifier.size(22.dp))
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(cred.nickname.ifBlank { "已登录 QQ 音乐" }, color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
-                            Text("UIN ${cred.musicid} · ${cred.loginMethodLabel()}" + (if (cred.vipText.isNotBlank()) " · ${cred.vipText}" else ""), color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1)
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    val exp = cred.expiresAtSec()
-                    val now = System.currentTimeMillis() / 1000
-                    val expText = when {
-                        exp <= 0L -> "到期时间：上游未告知（过期将自动尝试刷新）"
-                        exp > now -> "有效期至 ${Text.fmtDate(exp * 1000)}（约 ${((exp - now) / 3600).coerceAtLeast(1)} 小时后到期，过期自动刷新）"
-                        else -> "已过期 ${Text.fmtDate(exp * 1000)}，请点「校验/刷新」或重新登录"
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(if (exp in 1..now) Palette.Warn else Palette.Good))
-                        Spacer(Modifier.width(7.dp))
-                        Text(expText, color = if (exp in 1..now) Palette.Warn else Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
-                    }
-                    if (qqStatus.isNotBlank()) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(qqStatus, color = if (qqStatus.contains("有效")) Palette.Good else Palette.Warn, style = MaterialTheme.typography.bodySmall)
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        GhostButton(if (checking) "校验中…" else "校验 / 刷新", color = Palette.TextPrimary) {
-                            if (checking) return@GhostButton
-                            checking = true
-                            scope.launch {
-                                app.qqAccount.verifyAndEnrich()
-                                checking = false
-                                app.showToast(app.qqAccount.status.value.ifBlank { "已完成校验" })
-                            }
-                        }
-                        GhostButton("更换账号", color = Palette.TextPrimary) { app.qqAccount.logout(); app.showToast("已退出 QQ 音乐账号") }
-                        GhostButton("退出登录", color = Color(0xFFFFC9D0), fill = Palette.Bad.copy(alpha = 0.12f), borderColor = Palette.Bad.copy(alpha = 0.45f)) {
-                            app.qqAccount.logout(); app.showToast("已退出 QQ 音乐账号并清除本机凭证")
-                        }
-                    }
-                    // v2.0.5：换机免扫码 —— 导出当前登录 Cookie（默认折叠，点开才显示明文；不在日志输出）
-                    Spacer(Modifier.height(12.dp))
-                    var showOwnCookie by remember(cred.musicid) { mutableStateOf(false) }
-                    val ownCookie = remember(cred.musicid, cred.musickey) { app.qqAccount.exportCookie().orEmpty() }
-                    val clipboard = LocalClipboardManager.current
+                openGroup = if (openGroup == "gAccount") null else "gAccount"
+                if (!(open == "gAccount")) scope.launch { listState.animateScrollToItem(groupIndex("gAccount")) }
+            }) {
+                // apiKey
+                StaggerCard(0) {
+                SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "万象数据 API Key", subtitle = null) {
+                    val shape = RoundedCornerShape(16.dp)
+                    val valid = keyInput.trim().startsWith("sk-") && keyInput.trim().length >= 16
+                    val savedOk = keyInput.trim() == s.apiKey.trim()
                     Row(
-                        Modifier.fillMaxWidth().pressScale(0.98f, true) { showOwnCookie = !showOwnCookie }
-                            .clip(RoundedCornerShape(14.dp)).background(Color(0x0AFFFFFF))
-                            .border(1.dp, Palette.LineStrong, RoundedCornerShape(14.dp))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth().clip(shape).background(Palette.BgDeep)
+                            .border(1.dp, if (valid) Palette.Accent.copy(alpha = 0.55f) else Palette.Bad.copy(alpha = 0.7f), shape)
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Key, null, tint = Palette.Accent2, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(9.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(if (showOwnCookie) "登录 Cookie（点击收起）" else "查看 / 复制登录 Cookie", color = Palette.TextPrimary, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
-                            Text("换机后粘贴导入即可免扫码登录", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall)
+                        Icon(Icons.Rounded.Security, null, tint = Palette.TextTertiary, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Box(Modifier.weight(1f)) {
+                            if (keyInput.isEmpty()) Text("sk-…", color = Palette.TextTertiary, style = MaterialTheme.typography.bodyMedium)
+                            BasicTextField(
+                                value = keyInput,
+                                onValueChange = { if (it.length <= 96 && !it.contains('\n')) { keyInput = it; verifyResult = null } },
+                                singleLine = true,
+                                textStyle = TextStyle(color = Palette.TextPrimary, fontSize = 14.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium),
+                                cursorBrush = SolidColor(Palette.Accent),
+                                visualTransformation = if (keyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
-                        Icon(if (showOwnCookie) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = Palette.TextSecondary, modifier = Modifier.size(18.dp))
+                        RoundIconButton(size = 30.dp, background = Color(0x12FFFFFF), onClick = { keyVisible = !keyVisible }) {
+                            Icon(if (keyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (keyVisible) "隐藏" else "显示", tint = Palette.TextSecondary, modifier = Modifier.size(16.dp))
+                        }
                     }
-                    AnimatedVisibility(visible = showOwnCookie, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                        Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                            Text("⚠ 这段文本等同于你的 QQ 音乐登录凭据，请勿发给他人；仅用于你自己的另一台手机导入。", color = Palette.Warn, style = MaterialTheme.typography.labelSmall, lineHeight = 15.sp)
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(if (valid) Palette.Good else Palette.Bad))
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            when {
+                                keyInput.isBlank() -> "未填写 Key — 在线搜索与解析将不可用"
+                                !valid -> "格式不正确：Key 应以 sk- 开头"
+                                savedOk -> "已保存 · 格式正确 · 正在使用此 Key（共 ${keyInput.trim().length} 位）"
+                                else -> "已修改，尚未保存"
+                            },
+                            color = if (valid) Palette.TextSecondary else Palette.Bad, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        GradientButton(text = if (savedOk) "已保存" else "保存并使用", enabled = valid && !savedOk, modifier = Modifier.weight(1f)) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            app.settings.update { it.copy(apiKey = keyInput.trim()) }
+                            app.api.apiKey = keyInput.trim()
+                            app.showToast("API Key 已保存")
+                        }
+                        GhostButton(if (verifying) "验证中…" else "验证 Key") {
+                            if (!valid || verifying) return@GhostButton
+                            verifying = true
+                            verifyResult = null
+                            scope.launch {
+                                val probe = ApiClient()
+                                probe.apiKey = keyInput.trim()
+                                try {
+                                    val list = probe.search("kuwo", "晴天", 1)
+                                    verifyResult = true to "Key 有效 ✓ 探测到 ${list.size} 条结果（本次验证约消耗 0.5 积分）"
+                                    app.ledger.addSearch("kuwo")
+                                } catch (e: ApiException) {
+                                    verifyResult = false to (if (e.errcode == 11002 || e.errcode == 11001) "Key 无效：${e.msg}" else e.msg)
+                                } catch (e: Exception) {
+                                    verifyResult = false to (e.message ?: "验证失败")
+                                } finally {
+                                    verifying = false
+                                }
+                            }
+                        }
+                    }
+                    AnimatedVisibility(visible = verifyResult != null, enter = expandVertically(tween(200)) + fadeIn(), exit = shrinkVertically(tween(160)) + fadeOut()) {
+                        val vr = verifyResult
+                        if (vr != null) {
+                            Spacer(Modifier.height(10.dp))
+                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background((if (vr.first) Palette.Good else Palette.Bad).copy(alpha = 0.12f)).padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(if (vr.first) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline, null, tint = if (vr.first) Palette.Good else Palette.Bad, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(7.dp))
+                                Text(vr.second, color = if (vr.first) Palette.Good else Color(0xFFFFC9D0), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+                }
+                // qqAccount
+                StaggerCard(1) {
+                val qqCred by app.qqAccount.credential.collectAsStateWithLifecycle()
+                val qqStatus by app.qqAccount.status.collectAsStateWithLifecycle()
+                var showQr by remember { mutableStateOf(false) }
+                var showCookie by remember { mutableStateOf(false) }
+                var checking by remember { mutableStateOf(false) }
+                SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "QQ 音乐账号 · 0 积分", subtitle = null) {
+                    val cred = qqCred
+                    if (cred != null && cred.isValid) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(42.dp).clip(CircleShape).background(Palette.Good.copy(alpha = 0.16f)).border(1.dp, Palette.Good.copy(alpha = 0.5f), CircleShape), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.CheckCircle, null, tint = Palette.Good, modifier = Modifier.size(22.dp))
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(cred.nickname.ifBlank { "已登录 QQ 音乐" }, color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
+                                Text("UIN ${cred.musicid} · ${cred.loginMethodLabel()}" + (if (cred.vipText.isNotBlank()) " · ${cred.vipText}" else ""), color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        val exp = cred.expiresAtSec()
+                        val now = System.currentTimeMillis() / 1000
+                        val expText = when {
+                            exp <= 0L -> "到期时间：上游未告知（过期将自动尝试刷新）"
+                            exp > now -> "有效期至 ${Text.fmtDate(exp * 1000)}（约 ${((exp - now) / 3600).coerceAtLeast(1)} 小时后到期，过期自动刷新）"
+                            else -> "已过期 ${Text.fmtDate(exp * 1000)}，请点「校验/刷新」或重新登录"
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(if (exp in 1..now) Palette.Warn else Palette.Good))
+                            Spacer(Modifier.width(7.dp))
+                            Text(expText, color = if (exp in 1..now) Palette.Warn else Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (qqStatus.isNotBlank()) {
                             Spacer(Modifier.height(6.dp))
-                            SelectionContainer {
-                                Text(
-                                    ownCookie.ifBlank { "（未登录或凭据不完整）" },
-                                    color = Palette.TextSecondary,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, lineHeight = 15.sp),
-                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0x14FFFFFF)).padding(10.dp)
+                            Text(qqStatus, color = if (qqStatus.contains("有效")) Palette.Good else Palette.Warn, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            GhostButton(if (checking) "校验中…" else "校验 / 刷新", color = Palette.TextPrimary) {
+                                if (checking) return@GhostButton
+                                checking = true
+                                scope.launch {
+                                    app.qqAccount.verifyAndEnrich()
+                                    checking = false
+                                    app.showToast(app.qqAccount.status.value.ifBlank { "已完成校验" })
+                                }
+                            }
+                            GhostButton("更换账号", color = Palette.TextPrimary) { app.qqAccount.logout(); app.showToast("已退出 QQ 音乐账号") }
+                            GhostButton("退出登录", color = Color(0xFFFFC9D0), fill = Palette.Bad.copy(alpha = 0.12f), borderColor = Palette.Bad.copy(alpha = 0.45f)) {
+                                app.qqAccount.logout(); app.showToast("已退出 QQ 音乐账号并清除本机凭证")
+                            }
+                        }
+                        // v2.0.5：换机免扫码 —— 导出当前登录 Cookie（默认折叠，点开才显示明文；不在日志输出）
+                        Spacer(Modifier.height(12.dp))
+                        var showOwnCookie by remember(cred.musicid) { mutableStateOf(false) }
+                        val ownCookie = remember(cred.musicid, cred.musickey) { app.qqAccount.exportCookie().orEmpty() }
+                        val clipboard = LocalClipboardManager.current
+                        Row(
+                            Modifier.fillMaxWidth().pressScale(0.98f, true) { showOwnCookie = !showOwnCookie }
+                                .clip(RoundedCornerShape(14.dp)).background(Color(0x0AFFFFFF))
+                                .border(1.dp, Palette.LineStrong, RoundedCornerShape(14.dp))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Key, null, tint = Palette.Accent2, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(9.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(if (showOwnCookie) "登录 Cookie（点击收起）" else "查看 / 复制登录 Cookie", color = Palette.TextPrimary, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                                Text("换机后粘贴导入即可免扫码登录", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall)
+                            }
+                            val cookieRot by animateFloatAsState(if (showOwnCookie) 180f else 0f, spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow), label = "cookieRot")
+                            Icon(Icons.Rounded.ExpandMore, null, tint = Palette.TextSecondary, modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = cookieRot })
+                        }
+                        AnimatedVisibility(visible = showOwnCookie, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                            Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                                Text("⚠ 这段文本等同于你的 QQ 音乐登录凭据，请勿发给他人；仅用于你自己的另一台手机导入。", color = Palette.Warn, style = MaterialTheme.typography.labelSmall, lineHeight = 15.sp)
+                                Spacer(Modifier.height(6.dp))
+                                SelectionContainer {
+                                    Text(
+                                        ownCookie.ifBlank { "（未登录或凭据不完整）" },
+                                        color = Palette.TextSecondary,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, lineHeight = 15.sp),
+                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0x14FFFFFF)).padding(10.dp)
+                                    )
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    GradientButton(if (ownCookie.isBlank()) "无可复制内容" else "复制 Cookie", enabled = ownCookie.isNotBlank()) {
+                                        clipboard.setText(AnnotatedString(ownCookie))
+                                        app.showToast("已复制，可在另一台手机「设置 → QQ 音乐账号 → 粘贴 Cookie」导入")
+                                    }
+                                    GhostButton("收起") { showOwnCookie = false }
+                                }
+                            }
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(42.dp).clip(CircleShape).background(Color(0x0FFFFFFF)).border(1.dp, Palette.LineStrong, CircleShape), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Key, null, tint = Palette.TextSecondary, modifier = Modifier.size(20.dp))
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("未登录", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
+                                Text("可搜索、入库；播放需登录", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            GradientButton("扫码登录（QQ / 微信）", onClick = { showQr = true })
+                            GhostButton("粘贴 Cookie") { showCookie = true }
+                        }
+                        if (qqStatus.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.ErrorOutline, null, tint = Palette.Warn, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(qqStatus, color = Palette.Warn, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+                if (showQr) com.wxmusic.app.ui.QqLoginDialog(app, onDismiss = { showQr = false }, onLoggedIn = { }, initialMode = 0)
+                if (showCookie) com.wxmusic.app.ui.QqLoginDialog(app, onDismiss = { showCookie = false }, onLoggedIn = { }, initialMode = 1)
+                }
+                // src
+                StaggerCard(2) {
+                SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "音源管理", subtitle = "首页显示与排序") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val order = remember(s.sourceOrder) { Sources.normalizeSourceOrder(s.sourceOrder) }
+                        for ((i, key) in order.withIndex()) {
+                            val def = Sources.def(key) ?: continue
+                            val on = key in s.enabledSources
+                            val isDefault = s.defaultSource == key
+                            val status = when {
+                                def.maintaining -> "维护中"
+                                key == Src.QQ_ACCT && !app.qqAccount.isLoggedIn -> "需登录 · 0 积分"
+                                key == Src.QQ_ACCT -> "已登录 · 0 积分"
+                                key == Sources.AUTO -> "多源并发 ≈${def.points.fmtPts()} 分/次"
+                                else -> "≈${def.points.fmtPts()} 分/次"
+                            }
+                            Row(
+                                Modifier.fillMaxWidth().pressScale(0.985f, true) {
+                                    if (!on) { app.showToast("「${def.label}」未在首页显示，请先打开右侧开关", true); return@pressScale }
+                                    if (def.maintaining) { app.showToast("QQ音乐接口维护中（errcode 11006），暂不可选", true); return@pressScale }
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val eff = app.settings.setDefaultSource(key)
+                                    app.showToast("默认音源：${Sources.label(eff)}")
+                                }.clip(RoundedCornerShape(16.dp))
+                                    .background(if (isDefault) Palette.Accent.copy(alpha = 0.14f) else Color(0x08FFFFFF))
+                                    .border(1.dp, if (isDefault) Palette.Accent.copy(alpha = 0.6f) else Color(0x3DFFFFFF), RoundedCornerShape(16.dp))
+                                    .padding(start = 12.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                // 排序按钮（上移/下移）—— 48dp 触控
+                                ColumnModifierTiny {
+                                    TinyArrow(Icons.Rounded.KeyboardArrowUp, "上移 ${def.label}", enabled = i > 0) { if (app.settings.moveSource(key, -1)) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                    TinyArrow(Icons.Rounded.KeyboardArrowDown, "下移 ${def.label}", enabled = i < order.size - 1) { if (app.settings.moveSource(key, +1)) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Box(Modifier.size(9.dp).clip(CircleShape).background(if (def.maintaining) Palette.Warn else Color(sourceColor(key))))
+                                Spacer(Modifier.width(8.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(def.label, color = if (on) Palette.TextPrimary else Palette.TextTertiary, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp))
+                                        if (isDefault && on) {
+                                            Spacer(Modifier.width(6.dp))
+                                            Box(Modifier.clip(RoundedCornerShape(6.dp)).background(Palette.Accent).padding(horizontal = 5.dp, vertical = 1.dp)) {
+                                                Text("默认", color = Palette.Ink, fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold)
+                                            }
+                                        }
+                                    }
+                                    Text(status + if (on) "" else " · 首页隐藏", color = if (def.maintaining) Palette.Warn else Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp), maxLines = 1)
+                                }
+                                androidx.compose.material3.Switch(
+                                    checked = on,
+                                    onCheckedChange = { v ->
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (!v && s.enabledSources.size <= 1) {
+                                            app.showToast("至少保留 1 个来源", true); return@Switch
+                                        }
+                                        val now = app.settings.toggleSourceEnabled(key)
+                                        val fellBack = !now && key == s.defaultSource
+                                        app.showToast(
+                                            when {
+                                                now -> "首页已显示「${def.label}」"
+                                                fellBack -> "首页已隐藏「${def.label}」· 默认音源已回落「自动」"
+                                                else -> "首页已隐藏「${def.label}」"
+                                            }
+                                        )
+                                    },
+                                    colors = switchColors(), modifier = Modifier.scale(0.78f)
                                 )
                             }
-                            Spacer(Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                GradientButton(if (ownCookie.isBlank()) "无可复制内容" else "复制 Cookie", enabled = ownCookie.isNotBlank()) {
-                                    clipboard.setText(AnnotatedString(ownCookie))
-                                    app.showToast("已复制，可在另一台手机「设置 → QQ 音乐账号 → 粘贴 Cookie」导入")
-                                }
-                                GhostButton("收起") { showOwnCookie = false }
-                            }
                         }
                     }
-                } else {
+                    Spacer(Modifier.height(10.dp))
+                    Text("· 默认显示：自动 / 酷我 / 网易云 / 咪咕 / QQ账号；其余来源（JOOX / 酷狗 / 汽水 / B站 / QQ音乐）按需打开。\n· 「自动」可隐藏但无法删除；关闭当前默认音源时自动回落「自动」。", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp))
+                }
+                }
+            }
+        }
+        item(key = "gPlay") {
+            SettingsGroup("02", "播放与音质", playSummary, open == "gPlay", onToggle = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                openGroup = if (openGroup == "gPlay") null else "gPlay"
+                if (!(open == "gPlay")) scope.launch { listState.animateScrollToItem(groupIndex("gPlay")) }
+            }) {
+                // qual
+                StaggerCard(0) {
+                SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "默认播放音质", subtitle = null) {
+                    QualityChoices(selected = s.defaultQuality) { key ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        app.settings.update { it.copy(defaultQuality = key) }
+                        // 正在播放且该曲未单独指定音质 → 立即按新默认音质热切（保持当前进度）
+                        val cur = app.playback.current.value
+                        if (cur != null && !cur.isLocal && app.songPrefs[cur.key] == null) app.playback.setSongQuality(key)
+                        app.showToast("默认播放音质：${Quality.badge(key)}")
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Hairline()
+                    Spacer(Modifier.height(12.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(42.dp).clip(CircleShape).background(Color(0x0FFFFFFF)).border(1.dp, Palette.LineStrong, CircleShape), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.Key, null, tint = Palette.TextSecondary, modifier = Modifier.size(20.dp))
-                        }
-                        Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("未登录", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
-                            Text("可搜索、入库；播放需登录", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                            Text("优先播放本地文件", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
+                            Text("0 积分 · 离线可播", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Switch(checked = s.preferLocal, onCheckedChange = { v -> app.settings.update { it.copy(preferLocal = v) }; app.showToast(if (v) "已开启：优先播放本地文件" else "已关闭：始终在线播放") }, colors = switchColors())
+                    }
+                }
+                }
+                // dlQual
+                StaggerCard(1) {
+                val local by app.store.local.collectAsStateWithLifecycle()
+                val dlFallback = remember(local) {
+                    // 统计本地文件里实际降级下载的比例提示（有 320K/128K 本地文件时提示）
+                    local.count { it.localQuality.isNotBlank() && !Quality.isLossless(it.localQuality) }
+                }
+                SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "默认下载音质", subtitle = null) {
+                    QualityChoices(selected = s.downloadQuality) { key ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        app.settings.update { it.copy(downloadQuality = key) }
+                        app.showToast("默认下载音质：${Quality.badge(key)}")
+                    }
+                    if (dlFallback > 0) {
+                        Spacer(Modifier.height(10.dp))
+                        Note("本机已有 $dlFallback 首本地文件为降级音质")
+                    }
+                }
+                }
+                // play
+                StaggerCard(2) {
+                SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "播放 · 歌词", subtitle = null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Lyrics, null, tint = Palette.Accent2, modifier = Modifier.size(19.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("${(s.lyricFontScale * 100).toInt()}%", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
+                            Text("播放页歌词视图生效", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Row(
+                            Modifier.clip(CircleShape).background(Color(0x0FFFFFFF)).border(1.dp, Palette.LineStrong, CircleShape).pressScale(0.92f, true) { app.settings.update { it.copy(lyricFontScale = (it.lyricFontScale - 0.1f).coerceIn(0.8f, 1.4f)) } }.padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) { Text("A-", color = Palette.TextPrimary, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)) }
+                        Spacer(Modifier.width(8.dp))
+                        Row(
+                            Modifier.clip(CircleShape).background(Palette.BrandGradient).pressScale(0.92f, true) { app.settings.update { it.copy(lyricFontScale = (it.lyricFontScale + 0.1f).coerceIn(0.8f, 1.4f)) } }.padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) { Text("A+", color = Palette.Ink, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)) }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Hairline()
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("播放页手势", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
+                            Text("封面左右滑切歌 · 双击进度条 ±10 秒", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                        }
+                        androidx.compose.material3.Switch(checked = s.gesturesEnabled, onCheckedChange = { v -> app.settings.setGesturesEnabled(v) }, colors = switchColors())
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("沉浸式歌词", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
+                            Text("上一句 / 当前句大字 / 下一句·句内进度；关闭为逐行长列表", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                        }
+                        androidx.compose.material3.Switch(checked = s.refinedLyrics, onCheckedChange = { v -> app.settings.update { it.copy(refinedLyrics = v) } }, colors = switchColors())
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("智能续播", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
+                            Text("始终为当前之后保留至少 2 首（约 0.5–1 积分/天，同种子缓存 0 积分）", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                        }
+                        androidx.compose.material3.Switch(checked = s.smartContinue, onCheckedChange = { v -> app.settings.update { it.copy(smartContinue = v) }; app.showToast(if (v) "已开启智能续播" else "已关闭智能续播") }, colors = switchColors())
+                    }
+                }
+                }
+            }
+        }
+        item(key = "gPoints") {
+            SettingsGroup("03", "积分与统计", pointsSummary, open == "gPoints", onToggle = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                openGroup = if (openGroup == "gPoints") null else "gPoints"
+                if (!(open == "gPoints")) scope.launch { listState.animateScrollToItem(groupIndex("gPoints")) }
+            }) {
+                // points
+                StaggerCard(0) {
+                SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "积分", subtitle = null) {
+                    // 统计范围：一天 / 一个月 / 永久（持久化到本机，重启不清零）
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        for (r in com.wxmusic.app.core.PointRange.LIST) {
+                            val sel = ledgerRange == r
+                            Box(
+                                Modifier.weight(1f).clip(RoundedCornerShape(50)).background(if (sel) Palette.TextPrimary else Color(0x0DFFFFFF)).border(1.dp, if (sel) Color.Transparent else Palette.LineStrong, RoundedCornerShape(50))
+                                    .pressScale(0.95f, true) { app.ledger.setRange(r) }.padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) { Text(com.wxmusic.app.core.PointRange.label(r), color = if (sel) Palette.Ink else Palette.TextSecondary, style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.SemiBold)) }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        MiniStat(com.wxmusic.app.core.PointStats.rangeLabel(ledgerRange), "≈${ledger.fmtPts()}", Palette.Accent2, Modifier.weight(1f))
+                        Spacer(Modifier.width(10.dp))
+                        MiniStat("缓存/本地省下", "≈${saved.fmtPts()}", Palette.Good, Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("入库 / 命中入库记录 / 本地文件 / QQ账号音源：0 积分 · 统计已持久化", color = Palette.Good, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    GhostButton("手动清空积分统计", Modifier.fillMaxWidth(), color = Palette.Bad, borderColor = Palette.Bad.copy(alpha = 0.45f)) { askClearLedger = true }
+                }
+                }
+            }
+        }
+        item(key = "gStorage") {
+            SettingsGroup("04", "后台与存储", storageSummary, open == "gStorage", onToggle = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                openGroup = if (openGroup == "gStorage") null else "gStorage"
+                if (!(open == "gStorage")) scope.launch { listState.animateScrollToItem(groupIndex("gStorage")) }
+            }) {
+                // background
+                StaggerCard(0) {
+                SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "后台播放", subtitle = null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(9.dp).clip(CircleShape).background(if (batteryExempt) Palette.Good else Palette.Warn))
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(if (batteryExempt) "已允许后台无限制" else "受系统限制 · 锁屏后可能被冻结", color = if (batteryExempt) Palette.Good else Palette.Warn, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                            Text(if (batteryExempt) "已加入电池优化白名单，锁屏/后台可继续播放" else "国产 ROM 省电策略可能冻结网络与 CPU 导致断流，建议加入白名单", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, lineHeight = 17.sp)
                         }
                     }
                     Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        GradientButton("扫码登录（QQ / 微信）", onClick = { showQr = true })
-                        GhostButton("粘贴 Cookie") { showCookie = true }
-                    }
-                    if (qqStatus.isNotBlank()) {
-                        Spacer(Modifier.height(8.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.ErrorOutline, null, tint = Palette.Warn, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(qqStatus, color = Palette.Warn, style = MaterialTheme.typography.bodySmall)
+                    if (!batteryExempt) {
+                        GradientButton("允许后台运行", Modifier.fillMaxWidth()) {
+                            if (com.wxmusic.app.data.BatteryHelper.openRequest(ctx)) app.showToast("请在系统弹窗中选「允许」/「不优化」") else app.showToast("未找到系统设置页，请手动添加到电池优化白名单", true)
+                            batteryExempt = com.wxmusic.app.data.BatteryHelper.isExempt(ctx)
                         }
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GhostButton("电池优化列表", Modifier.weight(1f), color = Palette.TextPrimary, borderColor = Palette.LineStrong) { com.wxmusic.app.data.BatteryHelper.start(ctx, com.wxmusic.app.data.BatteryHelper.listIntent()) }
+                        GhostButton("应用信息", Modifier.weight(1f), color = Palette.TextPrimary, borderColor = Palette.LineStrong) { com.wxmusic.app.data.BatteryHelper.start(ctx, com.wxmusic.app.data.BatteryHelper.appDetailsIntent(ctx)) }
+                    }
+                    // 厂商后台管理 / 自启动指引（按 Build.MANUFACTURER 显示，简短 2 行；ColorOS 为重点）
+                    val guide = remember { com.wxmusic.app.core.BgPolicy.vendorGuide(com.wxmusic.app.data.BatteryHelper.vendor()) }
+                    Spacer(Modifier.height(12.dp))
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Accent.copy(alpha = 0.08f)).border(1.dp, Palette.Accent.copy(alpha = 0.28f), RoundedCornerShape(14.dp)).padding(12.dp)) {
+                        Text("${guide.first} · 自启动 / 后台管理", color = Palette.Accent2, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                        Spacer(Modifier.height(4.dp))
+                        Text(guide.second, color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, lineHeight = 18.sp)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    CollapsibleNote(
+                        title = "自律省电说明",
+                        text = "仅播放/缓冲时持有网络唤醒锁与进度轮询；暂停/停止后立即释放并停止轮询，后台不常驻联网。锁屏被冻结后恢复时自动静默重试（1s→2s→4s，最多 3 次，不重复花积分）。"
+                    )
+                    // v2.0.0：玻璃性能模式（关闭实时模糊 Haze，回退静态玻璃）
+                    Spacer(Modifier.height(12.dp))
+                    Hairline()
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("性能模式（关闭实时模糊玻璃）", color = Palette.TextPrimary, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                            Text("开启后导航/迷你条/弹层改用静态渐变玻璃，更省电；低端机会自动启用", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                        }
+                        androidx.compose.material3.Switch(checked = s.perfMode, onCheckedChange = { v -> app.settings.setPerfMode(v); app.showToast(if (v) "已开启性能模式（静态玻璃）" else "已关闭性能模式（实时模糊玻璃）") }, colors = switchColors(), modifier = Modifier.scale(0.8f))
                     }
                 }
-            }
-            if (showQr) com.wxmusic.app.ui.QqLoginDialog(app, onDismiss = { showQr = false }, onLoggedIn = { }, initialMode = 0)
-            if (showCookie) com.wxmusic.app.ui.QqLoginDialog(app, onDismiss = { showCookie = false }, onLoggedIn = { }, initialMode = 1)
-        }
-
-        // ============ 音源管理（v2.0.0：首页显示哪些来源 + 排序 + 默认音源） ============
-        if (open == "gAccount") item(key = "src") {
-            SectionCard(Modifier.padding(horizontal = 16.dp).animateItem(), index = "", title = "音源管理", subtitle = "首页显示与排序") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val order = remember(s.sourceOrder) { Sources.normalizeSourceOrder(s.sourceOrder) }
-                    for ((i, key) in order.withIndex()) {
-                        val def = Sources.def(key) ?: continue
-                        val on = key in s.enabledSources
-                        val isDefault = s.defaultSource == key
-                        val status = when {
-                            def.maintaining -> "维护中"
-                            key == Src.QQ_ACCT && !app.qqAccount.isLoggedIn -> "需登录 · 0 积分"
-                            key == Src.QQ_ACCT -> "已登录 · 0 积分"
-                            key == Sources.AUTO -> "多源并发 ≈${def.points.fmtPts()} 分/次"
-                            else -> "≈${def.points.fmtPts()} 分/次"
-                        }
-                        Row(
-                            Modifier.fillMaxWidth().pressScale(0.985f, true) {
-                                if (!on) { app.showToast("「${def.label}」未在首页显示，请先打开右侧开关", true); return@pressScale }
-                                if (def.maintaining) { app.showToast("QQ音乐接口维护中（errcode 11006），暂不可选", true); return@pressScale }
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                val eff = app.settings.setDefaultSource(key)
-                                app.showToast("默认音源：${Sources.label(eff)}")
-                            }.clip(RoundedCornerShape(16.dp))
-                                .background(if (isDefault) Palette.Accent.copy(alpha = 0.14f) else Color(0x08FFFFFF))
-                                .border(1.dp, if (isDefault) Palette.Accent.copy(alpha = 0.6f) else Color(0x3DFFFFFF), RoundedCornerShape(16.dp))
-                                .padding(start = 12.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // 排序按钮（上移/下移）—— 48dp 触控
-                            ColumnModifierTiny {
-                                TinyArrow(Icons.Rounded.KeyboardArrowUp, "上移 ${def.label}", enabled = i > 0) { if (app.settings.moveSource(key, -1)) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
-                                TinyArrow(Icons.Rounded.KeyboardArrowDown, "下移 ${def.label}", enabled = i < order.size - 1) { if (app.settings.moveSource(key, +1)) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Box(Modifier.size(9.dp).clip(CircleShape).background(if (def.maintaining) Palette.Warn else Color(sourceColor(key))))
-                            Spacer(Modifier.width(8.dp))
-                            Column(Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(def.label, color = if (on) Palette.TextPrimary else Palette.TextTertiary, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp))
-                                    if (isDefault && on) {
-                                        Spacer(Modifier.width(6.dp))
-                                        Box(Modifier.clip(RoundedCornerShape(6.dp)).background(Palette.Accent).padding(horizontal = 5.dp, vertical = 1.dp)) {
-                                            Text("默认", color = Palette.Ink, fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold)
-                                        }
-                                    }
-                                }
-                                Text(status + if (on) "" else " · 首页隐藏", color = if (def.maintaining) Palette.Warn else Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp), maxLines = 1)
-                            }
-                            androidx.compose.material3.Switch(
-                                checked = on,
-                                onCheckedChange = { v ->
+                }
+                // cache
+                StaggerCard(1) {
+                SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "缓存与存储", subtitle = null) {
+                    CacheRow("播放缓存", Text.fmtSize(mediaCacheBytes).ifBlank { "0 KB" } + " / 上限 " + MediaCachePolicy.label(s.maxCacheMb), Palette.Accent2) { confirmClear = "media" }
+                    CacheRow("封面缓存", Text.fmtSize(coverCacheBytes).ifBlank { "0 KB" }, Palette.Gold) { confirmClear = "cover" }
+                    CacheRow("歌词缓存", Text.fmtSize(lyricCacheBytes).ifBlank { "0 KB" }, Palette.Good) { confirmClear = "lyric" }
+                    CacheRow("播放地址缓存", "$urlCacheCount / 160 条", Palette.Accent) { confirmClear = "url" }
+                    Spacer(Modifier.height(12.dp))
+                    Text("最大播放缓存空间", color = Palette.TextPrimary, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (mb in MediaCachePolicy.OPTIONS_MB) {
+                            val on = s.maxCacheMb == mb
+                            val shape = RoundedCornerShape(50)
+                            Box(
+                                Modifier.pressScale(0.93f, true) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    if (!v && s.enabledSources.size <= 1) {
-                                        app.showToast("至少保留 1 个来源", true); return@Switch
-                                    }
-                                    val now = app.settings.toggleSourceEnabled(key)
-                                    val fellBack = !now && key == s.defaultSource
+                                    app.settings.setMaxCacheMb(mb)
+                                    val active = runCatching { MediaHttpFactory.activeLimitBytes() }.getOrDefault(0L)
                                     app.showToast(
-                                        when {
-                                            now -> "首页已显示「${def.label}」"
-                                            fellBack -> "首页已隐藏「${def.label}」· 默认音源已回落「自动」"
-                                            else -> "首页已隐藏「${def.label}」"
-                                        }
+                                        if (active > 0 && active != MediaCachePolicy.bytesOf(mb)) "已设为 ${MediaCachePolicy.label(mb)} · 下次启动生效"
+                                        else "最大播放缓存：${MediaCachePolicy.label(mb)}"
                                     )
-                                },
-                                colors = switchColors(), modifier = Modifier.scale(0.78f)
-                            )
+                                }.clip(shape)
+                                    .background(if (on) Palette.Accent.copy(alpha = 0.20f) else Color(0x0FFFFFFF))
+                                    .border(1.dp, if (on) Palette.Accent.copy(alpha = 0.7f) else Palette.LineStrong, shape)
+                                    .padding(horizontal = 13.dp, vertical = 7.dp)
+                            ) {
+                                Text(MediaCachePolicy.label(mb), color = if (on) Palette.Accent2 else Palette.TextSecondary, style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (on) FontWeight.Bold else FontWeight.Normal))
+                            }
                         }
                     }
-                }
-                Spacer(Modifier.height(10.dp))
-                Text("· 默认显示：自动 / 酷我 / 网易云 / 咪咕 / QQ账号；其余来源（JOOX / 酷狗 / 汽水 / B站 / QQ音乐）按需打开。\n· 「自动」可隐藏但无法删除；关闭当前默认音源时自动回落「自动」。", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp))
-            }
-        }
-
-        item(key = "gPlay") {
-            GroupHeader("02", "播放与音质", playSummary, openGroup == "gPlay") {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                openGroup = if (open == "gPlay") null else "gPlay"
-            }
-        }
-
-        // ============ 默认播放音质 ============
-        if (open == "gPlay") item(key = "qual") {
-            SectionCard(Modifier.padding(horizontal = 16.dp).animateItem(), index = "", title = "默认播放音质", subtitle = null) {
-                QualityChoices(selected = s.defaultQuality) { key ->
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    app.settings.update { it.copy(defaultQuality = key) }
-                    // 正在播放且该曲未单独指定音质 → 立即按新默认音质热切（保持当前进度）
-                    val cur = app.playback.current.value
-                    if (cur != null && !cur.isLocal && app.songPrefs[cur.key] == null) app.playback.setSongQuality(key)
-                    app.showToast("默认播放音质：${Quality.badge(key)}")
-                }
-                Spacer(Modifier.height(14.dp))
-                Hairline()
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("优先播放本地文件", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
-                        Text("0 积分 · 离线可播", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Switch(checked = s.preferLocal, onCheckedChange = { v -> app.settings.update { it.copy(preferLocal = v) }; app.showToast(if (v) "已开启：优先播放本地文件" else "已关闭：始终在线播放") }, colors = switchColors())
-                }
-            }
-        }
-
-        // ============ 默认下载音质 ============
-        if (open == "gPlay") item(key = "dlQual") {
-            val local by app.store.local.collectAsStateWithLifecycle()
-            val dlFallback = remember(local) {
-                // 统计本地文件里实际降级下载的比例提示（有 320K/128K 本地文件时提示）
-                local.count { it.localQuality.isNotBlank() && !Quality.isLossless(it.localQuality) }
-            }
-            SectionCard(Modifier.padding(horizontal = 16.dp).animateItem(), index = "", title = "默认下载音质", subtitle = null) {
-                QualityChoices(selected = s.downloadQuality) { key ->
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    app.settings.update { it.copy(downloadQuality = key) }
-                    app.showToast("默认下载音质：${Quality.badge(key)}")
-                }
-                if (dlFallback > 0) {
+                    Spacer(Modifier.height(8.dp))
+                    CollapsibleNote(
+                        title = "缓存规则说明",
+                        text = "· 修改后下次启动生效（播放过程中不热切换上限，避免缓存中断）\n· 只限制在线播放音频 / 封面 / 歌词缓存；下载到手机的音乐不受此上限限制（下载空间不设上限）"
+                    )
                     Spacer(Modifier.height(10.dp))
-                    Note("本机已有 $dlFallback 首本地文件为降级音质")
-                }
-            }
-        }
-
-        item(key = "gPoints") {
-            GroupHeader("03", "积分与统计", pointsSummary, openGroup == "gPoints") {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                openGroup = if (open == "gPoints") null else "gPoints"
-            }
-        }
-
-        // ============ 播放与歌词 ============
-        if (open == "gPlay") item(key = "play") {
-            SectionCard(Modifier.padding(horizontal = 16.dp).animateItem(), index = "", title = "播放 · 歌词", subtitle = null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Lyrics, null, tint = Palette.Accent2, modifier = Modifier.size(19.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("${(s.lyricFontScale * 100).toInt()}%", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
-                        Text("播放页歌词视图生效", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
-                    }
-                    Row(
-                        Modifier.clip(CircleShape).background(Color(0x0FFFFFFF)).border(1.dp, Palette.LineStrong, CircleShape).pressScale(0.92f, true) { app.settings.update { it.copy(lyricFontScale = (it.lyricFontScale - 0.1f).coerceIn(0.8f, 1.4f)) } }.padding(horizontal = 14.dp, vertical = 8.dp)
-                    ) { Text("A-", color = Palette.TextPrimary, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)) }
-                    Spacer(Modifier.width(8.dp))
-                    Row(
-                        Modifier.clip(CircleShape).background(Palette.BrandGradient).pressScale(0.92f, true) { app.settings.update { it.copy(lyricFontScale = (it.lyricFontScale + 0.1f).coerceIn(0.8f, 1.4f)) } }.padding(horizontal = 14.dp, vertical = 8.dp)
-                    ) { Text("A+", color = Palette.Ink, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)) }
-                }
-                Spacer(Modifier.height(14.dp))
-                Hairline()
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("播放页手势", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
-                        Text("双击封面播放/暂停 · 封面左右滑切歌 · 双击进度条 ±10 秒", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
-                    }
-                    androidx.compose.material3.Switch(checked = s.gesturesEnabled, onCheckedChange = { v -> app.settings.setGesturesEnabled(v) }, colors = switchColors())
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("沉浸式歌词", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
-                        Text("上一句 / 当前句大字 / 下一句·句内进度；关闭为逐行长列表", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
-                    }
-                    androidx.compose.material3.Switch(checked = s.refinedLyrics, onCheckedChange = { v -> app.settings.update { it.copy(refinedLyrics = v) } }, colors = switchColors())
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("智能续播", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
-                        Text("始终为当前之后保留至少 2 首（约 0.5–1 积分/天，同种子缓存 0 积分）", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
-                    }
-                    androidx.compose.material3.Switch(checked = s.smartContinue, onCheckedChange = { v -> app.settings.update { it.copy(smartContinue = v) }; app.showToast(if (v) "已开启智能续播" else "已关闭智能续播") }, colors = switchColors())
-                }
-            }
-        }
-
-        // ============ 积分（紧凑两行） ============
-        if (open == "gPoints") item(key = "points") {
-            SectionCard(Modifier.padding(horizontal = 16.dp).animateItem(), index = "", title = "积分", subtitle = null) {
-                // 统计范围：一天 / 一个月 / 永久（持久化到本机，重启不清零）
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    for (r in com.wxmusic.app.core.PointRange.LIST) {
-                        val sel = ledgerRange == r
-                        Box(
-                            Modifier.weight(1f).clip(RoundedCornerShape(50)).background(if (sel) Palette.TextPrimary else Color(0x0DFFFFFF)).border(1.dp, if (sel) Color.Transparent else Palette.LineStrong, RoundedCornerShape(50))
-                                .pressScale(0.95f, true) { app.ledger.setRange(r) }.padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) { Text(com.wxmusic.app.core.PointRange.label(r), color = if (sel) Palette.Ink else Palette.TextSecondary, style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.SemiBold)) }
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    MiniStat(com.wxmusic.app.core.PointStats.rangeLabel(ledgerRange), "≈${ledger.fmtPts()}", Palette.Accent2, Modifier.weight(1f))
-                    Spacer(Modifier.width(10.dp))
-                    MiniStat("缓存/本地省下", "≈${saved.fmtPts()}", Palette.Good, Modifier.weight(1f))
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("入库 / 命中入库记录 / 本地文件 / QQ账号音源：0 积分 · 统计已持久化", color = Palette.Good, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                }
-                Spacer(Modifier.height(10.dp))
-                GhostButton("手动清空积分统计", Modifier.fillMaxWidth(), color = Palette.Bad, borderColor = Palette.Bad.copy(alpha = 0.45f)) { askClearLedger = true }
-            }
-        }
-
-        item(key = "gStorage") {
-            GroupHeader("04", "后台与存储", storageSummary, openGroup == "gStorage") {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                openGroup = if (open == "gStorage") null else "gStorage"
-            }
-        }
-
-        // ============ 后台播放（保活设置：电池优化白名单 + 厂商后台管理指引 + 自律省电说明） ============
-        if (open == "gStorage") item(key = "background") {
-            SectionCard(Modifier.padding(horizontal = 16.dp).animateItem(), index = "", title = "后台播放", subtitle = null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(9.dp).clip(CircleShape).background(if (batteryExempt) Palette.Good else Palette.Warn))
-                    Spacer(Modifier.width(8.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(if (batteryExempt) "已允许后台无限制" else "受系统限制 · 锁屏后可能被冻结", color = if (batteryExempt) Palette.Good else Palette.Warn, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                        Text(if (batteryExempt) "已加入电池优化白名单，锁屏/后台可继续播放" else "国产 ROM 省电策略可能冻结网络与 CPU 导致断流，建议加入白名单", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, lineHeight = 17.sp)
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                if (!batteryExempt) {
-                    GradientButton("允许后台运行", Modifier.fillMaxWidth()) {
-                        if (com.wxmusic.app.data.BatteryHelper.openRequest(ctx)) app.showToast("请在系统弹窗中选「允许」/「不优化」") else app.showToast("未找到系统设置页，请手动添加到电池优化白名单", true)
-                        batteryExempt = com.wxmusic.app.data.BatteryHelper.isExempt(ctx)
-                    }
+                    Hairline()
                     Spacer(Modifier.height(10.dp))
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GhostButton("电池优化列表", Modifier.weight(1f), color = Palette.TextPrimary, borderColor = Palette.LineStrong) { com.wxmusic.app.data.BatteryHelper.start(ctx, com.wxmusic.app.data.BatteryHelper.listIntent()) }
-                    GhostButton("应用信息", Modifier.weight(1f), color = Palette.TextPrimary, borderColor = Palette.LineStrong) { com.wxmusic.app.data.BatteryHelper.start(ctx, com.wxmusic.app.data.BatteryHelper.appDetailsIntent(ctx)) }
-                }
-                // 厂商后台管理 / 自启动指引（按 Build.MANUFACTURER 显示，简短 2 行；ColorOS 为重点）
-                val guide = remember { com.wxmusic.app.core.BgPolicy.vendorGuide(com.wxmusic.app.data.BatteryHelper.vendor()) }
-                Spacer(Modifier.height(12.dp))
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Accent.copy(alpha = 0.08f)).border(1.dp, Palette.Accent.copy(alpha = 0.28f), RoundedCornerShape(14.dp)).padding(12.dp)) {
-                    Text("${guide.first} · 自启动 / 后台管理", color = Palette.Accent2, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
-                    Spacer(Modifier.height(4.dp))
-                    Text(guide.second, color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, lineHeight = 18.sp)
-                }
-                Spacer(Modifier.height(12.dp))
-                CollapsibleNote(
-                    title = "自律省电说明",
-                    text = "仅播放/缓冲时持有网络唤醒锁与进度轮询；暂停/停止后立即释放并停止轮询，后台不常驻联网。锁屏被冻结后恢复时自动静默重试（1s→2s→4s，最多 3 次，不重复花积分）。"
-                )
-                // v2.0.0：玻璃性能模式（关闭实时模糊 Haze，回退静态玻璃）
-                Spacer(Modifier.height(12.dp))
-                Hairline()
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("性能模式（关闭实时模糊玻璃）", color = Palette.TextPrimary, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
-                        Text("开启后导航/迷你条/弹层改用静态渐变玻璃，更省电；低端机会自动启用", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
-                    }
-                    androidx.compose.material3.Switch(checked = s.perfMode, onCheckedChange = { v -> app.settings.setPerfMode(v); app.showToast(if (v) "已开启性能模式（静态玻璃）" else "已关闭性能模式（实时模糊玻璃）") }, colors = switchColors(), modifier = Modifier.scale(0.8f))
-                }
-            }
-        }
-
-        // ============ 缓存与存储（v2.0.3：播放缓存上限可调；下载不设上限） ============
-        if (open == "gStorage") item(key = "cache") {
-            SectionCard(Modifier.padding(horizontal = 16.dp).animateItem(), index = "", title = "缓存与存储", subtitle = null) {
-                CacheRow("播放缓存", Text.fmtSize(mediaCacheBytes).ifBlank { "0 KB" } + " / 上限 " + MediaCachePolicy.label(s.maxCacheMb), Palette.Accent2) { confirmClear = "media" }
-                CacheRow("封面缓存", Text.fmtSize(coverCacheBytes).ifBlank { "0 KB" }, Palette.Gold) { confirmClear = "cover" }
-                CacheRow("歌词缓存", Text.fmtSize(lyricCacheBytes).ifBlank { "0 KB" }, Palette.Good) { confirmClear = "lyric" }
-                CacheRow("播放地址缓存", "$urlCacheCount / 160 条", Palette.Accent) { confirmClear = "url" }
-                Spacer(Modifier.height(12.dp))
-                Text("最大播放缓存空间", color = Palette.TextPrimary, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
-                Spacer(Modifier.height(8.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (mb in MediaCachePolicy.OPTIONS_MB) {
-                        val on = s.maxCacheMb == mb
-                        val shape = RoundedCornerShape(50)
-                        Box(
-                            Modifier.pressScale(0.93f, true) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                app.settings.setMaxCacheMb(mb)
-                                val active = runCatching { MediaHttpFactory.activeLimitBytes() }.getOrDefault(0L)
-                                app.showToast(
-                                    if (active > 0 && active != MediaCachePolicy.bytesOf(mb)) "已设为 ${MediaCachePolicy.label(mb)} · 下次启动生效"
-                                    else "最大播放缓存：${MediaCachePolicy.label(mb)}"
-                                )
-                            }.clip(shape)
-                                .background(if (on) Palette.Accent.copy(alpha = 0.20f) else Color(0x0FFFFFFF))
-                                .border(1.dp, if (on) Palette.Accent.copy(alpha = 0.7f) else Palette.LineStrong, shape)
-                                .padding(horizontal = 13.dp, vertical = 7.dp)
-                        ) {
-                            Text(MediaCachePolicy.label(mb), color = if (on) Palette.Accent2 else Palette.TextSecondary, style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (on) FontWeight.Bold else FontWeight.Normal))
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text("已下载音乐", color = Palette.TextPrimary, style = MaterialTheme.typography.titleSmall)
+                            Text(Text.fmtSize(downloadedBytes).ifBlank { "0 KB" } + " · 不受播放缓存上限限制", color = Palette.Good, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
                         }
+                        Text("不设上限", color = Palette.TextTertiary, style = MaterialTheme.typography.labelMedium)
                     }
-                }
-                Spacer(Modifier.height(8.dp))
-                CollapsibleNote(
-                    title = "缓存规则说明",
-                    text = "· 修改后下次启动生效（播放过程中不热切换上限，避免缓存中断）\n· 只限制在线播放音频 / 封面 / 歌词缓存；下载到手机的音乐不受此上限限制（下载空间不设上限）"
-                )
-                Spacer(Modifier.height(10.dp))
-                Hairline()
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text("已下载音乐", color = Palette.TextPrimary, style = MaterialTheme.typography.titleSmall)
-                        Text(Text.fmtSize(downloadedBytes).ifBlank { "0 KB" } + " · 不受播放缓存上限限制", color = Palette.Good, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GhostButton("刷新", Modifier.weight(1f)) { tick++ }
+                        GhostButton("清空全部缓存", Modifier.weight(1f), color = Color(0xFFFFC9D0), fill = Palette.Bad.copy(alpha = 0.12f), borderColor = Palette.Bad.copy(alpha = 0.45f)) { confirmClear = "all" }
                     }
-                    Text("不设上限", color = Palette.TextTertiary, style = MaterialTheme.typography.labelMedium)
+                    Spacer(Modifier.height(6.dp))
+                    Text("「清空全部缓存」只删除播放/封面/歌词/地址缓存，不会删除已下载的音乐文件", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall)
                 }
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GhostButton("刷新", Modifier.weight(1f)) { tick++ }
-                    GhostButton("清空全部缓存", Modifier.weight(1f), color = Color(0xFFFFC9D0), fill = Palette.Bad.copy(alpha = 0.12f), borderColor = Palette.Bad.copy(alpha = 0.45f)) { confirmClear = "all" }
                 }
-                Spacer(Modifier.height(6.dp))
-                Text("「清空全部缓存」只删除播放/封面/歌词/地址缓存，不会删除已下载的音乐文件", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall)
             }
         }
-
         item(key = "gAbout") {
-            GroupHeader("05", "关于", aboutSummary, openGroup == "gAbout") {
+            SettingsGroup("05", "关于", aboutSummary, open == "gAbout", onToggle = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                openGroup = if (open == "gAbout") null else "gAbout"
-            }
-        }
-
-        // ============ 关于（极简） ============
-        if (open == "gAbout") item(key = "about") {
-            SectionCard(Modifier.padding(horizontal = 16.dp).animateItem(), index = "", title = "关于", subtitle = null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(48.dp).clip(RoundedCornerShape(15.dp)).background(Palette.BrandGradient), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.MusicNote, null, tint = Palette.Ink, modifier = Modifier.size(26.dp))
+                openGroup = if (openGroup == "gAbout") null else "gAbout"
+                if (!(open == "gAbout")) scope.launch { listState.animateScrollToItem(groupIndex("gAbout")) }
+            }) {
+                // about
+                StaggerCard(0) {
+                SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "关于", subtitle = null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(48.dp).clip(RoundedCornerShape(15.dp)).background(Palette.BrandGradient), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.MusicNote, null, tint = Palette.Ink, modifier = Modifier.size(26.dp))
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text("聚合音乐", style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary)
+                            Text("v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · ${BuildConfig.APPLICATION_ID}", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary)
+                        }
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text("聚合音乐", style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary)
-                        Text("v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · ${BuildConfig.APPLICATION_ID}", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary)
-                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text("数据：万象数据 API · QQ 音乐 · 酷我　|　播放/缓存：Media3 ExoPlayer · OkHttp · Coil · Jetpack Compose（Apache-2.0）", style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp), color = Palette.TextTertiary)
                 }
-                Spacer(Modifier.height(10.dp))
-                Text("数据：万象数据 API · QQ 音乐 · 酷我　|　播放/缓存：Media3 ExoPlayer · OkHttp · Coil · Jetpack Compose（Apache-2.0）", style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp), color = Palette.TextTertiary)
+                }
             }
         }
     }
@@ -847,32 +855,88 @@ fun switchColors() = SwitchDefaults.colors(
     uncheckedBorderColor = Color(0x33FFFFFF)
 )
 
-/** v2.2.1：设置页可折叠分组头（编号 + 标题 + 当前值摘要 + 展开箭头） */
+/**
+ * v2.2.4：设置分组（单个 item）——分组头 + 可展开内容。
+ * 参考 ColorOS 17 过渡：箭头旋转、标题着色、玻璃高亮随展开弹簧过渡；
+ * 内容用 expandVertically + fadeIn + 轻微上滑，收起更快；子卡依次错峰淡入上移。
+ */
 @Composable
-private fun GroupHeader(index: String, title: String, summary: String, open: Boolean, onToggle: () -> Unit) {
-    Row(
-        Modifier.padding(horizontal = 16.dp).fillMaxWidth()
-            .glassSurface(RoundedCornerShape(24.dp)).glassHighlight(RoundedCornerShape(24.dp))
-            .pressScale(0.985f, true, onToggle)
-            .padding(horizontal = 15.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(index, color = Palette.Accent, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp, fontSize = 12.sp))
-        Spacer(Modifier.width(10.dp))
-        Box(Modifier.width(18.dp).height(1.dp).background(Palette.Accent.copy(alpha = 0.6f)))
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Palette.TextPrimary)
-            Spacer(Modifier.height(3.dp))
-            Text(summary, style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun SettingsGroup(
+    index: String, title: String, summary: String, open: Boolean, onToggle: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val rot by animateFloatAsState(
+        targetValue = if (open) 180f else 0f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow),
+        label = "arrowRot"
+    )
+    val hl by animateFloatAsState(
+        targetValue = if (open) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "groupHl"
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (open) 1.01f else 1f,
+        animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow),
+        label = "groupScale"
+    )
+    val accent = Palette.Accent2
+    val titleColor = androidx.compose.ui.graphics.lerp(Palette.TextPrimary, accent, hl)
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.padding(horizontal = 16.dp).fillMaxWidth()
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .glassSurface(RoundedCornerShape(24.dp)).glassHighlight(RoundedCornerShape(24.dp))
+                .border(1.dp, Color.White.copy(alpha = 0.12f + 0.20f * hl), RoundedCornerShape(24.dp))
+                .pressScale(0.985f, true, onToggle)
+                .padding(horizontal = 15.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(index, color = accent, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp, fontSize = 12.sp))
+            Spacer(Modifier.width(10.dp))
+            Box(Modifier.width(18.dp).height(1.dp).background(accent.copy(alpha = 0.6f)))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = titleColor)
+                Spacer(Modifier.height(3.dp))
+                Text(summary, style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                Icons.Rounded.ExpandMore,
+                if (open) "收起" else "展开",
+                tint = androidx.compose.ui.graphics.lerp(Palette.TextTertiary, accent, hl),
+                modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = rot }
+            )
         }
-        Spacer(Modifier.width(8.dp))
-        Icon(
-            if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-            if (open) "收起" else "展开",
-            tint = Palette.TextTertiary, modifier = Modifier.size(20.dp)
-        )
+        AnimatedVisibility(
+            visible = open,
+            enter = expandVertically(
+                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+            ) + fadeIn(tween(180, delayMillis = 40)) + slideInVertically { -it / 8 },
+            exit = shrinkVertically(
+                animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium)
+            ) + fadeOut(tween(120))
+        ) {
+            Column(Modifier.fillMaxWidth()) { content() }
+        }
     }
+}
+
+/** v2.2.4：分组内子卡错峰进入（展开时依次淡入上移；收起随父级快速隐藏） */
+@Composable
+private fun StaggerCard(index: Int, content: @Composable () -> Unit) {
+    val a = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        delay(30L + index * 40L)
+        a.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow))
+    }
+    Column(
+        Modifier.fillMaxWidth()
+            .padding(top = 12.dp)   // 组内卡片间距（原 LazyColumn spacedBy 12dp）
+            .alpha(a.value)
+            .graphicsLayer { translationY = (1f - a.value) * 18.dp.toPx() }
+    ) { content() }
 }
 
 /** 编辑式分组卡片：左上编号 + 标题 + 细分隔线 + 内容 */
@@ -934,9 +998,14 @@ private fun CollapsibleNote(title: String, text: String) {
         ) {
             Text(if (open) "收起${title}" else title, color = Palette.TextSecondary, style = MaterialTheme.typography.labelMedium)
             Spacer(Modifier.width(4.dp))
-            Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = Palette.TextTertiary, modifier = Modifier.size(15.dp))
+            val rot by animateFloatAsState(if (open) 180f else 0f, spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow), label = "noteRot")
+            Icon(Icons.Rounded.ExpandMore, null, tint = Palette.TextTertiary, modifier = Modifier.size(15.dp).graphicsLayer { rotationZ = rot })
         }
-        AnimatedVisibility(visible = open, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        AnimatedVisibility(
+            visible = open,
+            enter = expandVertically(animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(180, delayMillis = 30)) + slideInVertically { -it / 10 },
+            exit = shrinkVertically(animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium)) + fadeOut(tween(120))
+        ) {
             Text(text, color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp))
         }
     }

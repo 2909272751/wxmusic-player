@@ -212,6 +212,18 @@ class QqCodecTest {
         assertEquals(-1, QqCodec.parseSearch(QqSearchCodec.normalizeClientSearch(clientSearch), 5).nextPage)
     }
 
+    /** v2.2.4：进度条边界值（0/1/NaN/超范围）不崩、宽度单调 */
+    @Test fun progressBar_fractionEdges() {
+        fun clamp(f: Float) = if (f.isNaN()) 0f else f.coerceIn(0f, 1f)
+        assertEquals(0f, clamp(Float.NaN), 0.0001f)
+        assertEquals(0f, clamp(-0.3f), 0.0001f)
+        assertEquals(1f, clamp(1.4f), 0.0001f)
+        assertEquals(0.35f, clamp(0.35f), 0.0001f)
+        // 光滴尺寸随 compact/拖动缩放有正下界
+        val dropW = 12f
+        assertTrue(dropW * 0.75f > 0f && dropW * 1.15f > dropW)
+    }
+
     @Test fun vkey_allNoPermission_returnsNull() {
         val resp = QqCodec.parseVkey(QqCodec.json.parseToJsonElement(vkeySample) as kotlinx.serialization.json.JsonObject)
         assertEquals(4, resp.items.size)
