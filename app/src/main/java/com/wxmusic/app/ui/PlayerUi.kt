@@ -211,6 +211,7 @@ fun MiniPlayerBar(
     haze: dev.chrisbanes.haze.HazeState? = null,
     npDrag: androidx.compose.runtime.MutableFloatState? = null,
     npDragging: androidx.compose.runtime.MutableState<Boolean>? = null,
+    npVel: androidx.compose.runtime.MutableFloatState? = null,
     onNpDragEnd: ((open: Boolean) -> Unit)? = null
 ) {
     val current by app.playback.current.collectAsStateWithLifecycle()
@@ -251,11 +252,13 @@ fun MiniPlayerBar(
                 .pointerInput(song.key) {
                     var acc = 0f
                     val samples = ArrayDeque<Pair<Long, Float>>()
+                    // v2.2.12：未达阈值回弹到 0（页面滑回屏幕下方）→ 卸载拖动挂载的页面
                     fun settleBack(d: Float, vUp: Float) {
                         scope.launch {
                             androidx.compose.animation.core.animate(initialValue = d, targetValue = 0f, initialVelocity = vUp,
                                 animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.001f)) { v, _ -> npDrag?.floatValue = v }
                             npDrag?.floatValue = 0f
+                            npVel?.floatValue = 0f
                             npDragging?.value = false
                             onNpDragEnd?.invoke(false)
                         }
@@ -264,6 +267,7 @@ fun MiniPlayerBar(
                         onDragStart = {
                             acc = 0f; samples.clear()
                             npDrag?.floatValue = 0f
+                            npVel?.floatValue = 0f
                             npDragging?.value = true
                             samples.addLast(android.os.SystemClock.uptimeMillis() to 0f)
                         },
@@ -281,14 +285,11 @@ fun MiniPlayerBar(
                             val open = d >= 0.35f || (vUp > 900f && d > 0.08f)
                             acc = 0f; samples.clear()
                             if (open) {
-                                scope.launch {
-                                    androidx.compose.animation.core.animate(initialValue = d, targetValue = 1f, initialVelocity = vUp,
-                                        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.001f)) { v, _ -> npDrag?.floatValue = v }
-                                    npDrag?.floatValue = 1f
-                                    onExpand()
-                                    npDragging?.value = false
-                                    onNpDragEnd?.invoke(true)
-                                }
+                                // v2.2.12：不在迷你条侧自己动画到 1 —— 先把 npDragging 置 false（页面 layer 改由 p 驱动，p 就是当前 d），
+                                // 再把上滑初速度交给全屏页并 onExpand()；visible 路径从 d 直接 spring 到 1（不重置、不掉回 0、不重播打开动画）
+                                npVel?.floatValue = (vUp / screenHPx).coerceIn(0f, 5f)
+                                npDragging?.value = false
+                                onExpand()
                             } else {
                                 settleBack(d, vUp)
                             }
@@ -404,7 +405,8 @@ fun MiniPlayerBar(
 fun NowPlayingSheet(
     app: WxApp, visible: Boolean, onCollapse: () -> Unit, onOpenQueue: () -> Unit, onHidden: () -> Unit = {},
     npDrag: androidx.compose.runtime.MutableFloatState? = null,
-    npDragging: Boolean = false
+    npDragging: Boolean = false,
+    npVel: androidx.compose.runtime.MutableFloatState? = null
 ) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -413,7 +415,10 @@ fun NowPlayingSheet(
     val haptic = LocalHapticFeedback.current
 
     // p：0 = 收起（屏幕下方）… 1 = 展开。只在 graphicsLayer / 手势里读取，不进组合（避免每帧重组）
-    var p by remember { mutableFloatStateOf(0f) }
+    // v2.2.12：p 与迷你条上滑的 npDrag 共用同一个 float 状态 —— 拖动时 p 就是手指进度，
+    // 松手打开时无需“交接”，launchTo(1f) 直接从当前位置带初速度继续 spring，绝不掉回 0 / 重播打开动画。
+    val pState = npDrag ?: remember { mutableFloatStateOf(0f) }
+    var p by pState
     var rendered by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
     val showLyrics = remember { mutableStateOf(false) }
@@ -425,11 +430,11 @@ fun NowPlayingSheet(
     fun springFor(target: Float): androidx.compose.animation.core.SpringSpec<Float> =
         spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.0005f)
 
-    fun launchTo(target: Float, after: (() -> Unit)? = null) {
+    fun launchTo(target: Float, initialVelocity: Float = 0f, after: (() -> Unit)? = null) {
         motion.job?.cancel()
         val spec = springFor(target)
         motion.job = scope.launch {
-            androidx.compose.animation.core.animate(initialValue = p, targetValue = target, animationSpec = spec) { v, _ -> p = v }
+            androidx.compose.animation.core.animate(initialValue = p, targetValue = target, initialVelocity = initialVelocity, animationSpec = spec) { v, _ -> p = v }
             p = target
             after?.invoke()
         }
@@ -448,25 +453,34 @@ fun NowPlayingSheet(
         }
     }
 
-    // v2.2.10：拖动迷你条时挂载页面，并让 p 直接跟随 npDrag（在 graphicsLayer 读取，不重组内容）
+    // v2.2.10：拖动迷你条时挂载页面（p 与 npDrag 共用同一个状态）
     LaunchedEffect(npDragging) {
         if (npDragging) { rendered = true; closing = false }
     }
 
+    // v2.2.12：从打开态（p=1）再次上滑/点击/外部展开时，若没有进行中的动画则不需要重新打开；上面的 visible 路径已处理。
+
     // visible 驱动：打开动画 / 外部收起（返回键、收起按钮）先动画再销毁；回弹到 0 后也由此卸载
+    // v2.2.12：p 就是拖动进度（共用状态），上滑松手 → 迷你条先把 npDragging 置 false 再 onExpand()，
+    // 这里看到 visible=true 时直接从 p（=手指位置 d）带初速度 spring 到 1；收起只在 visible==false 且没有拖动/不在收起中时执行。
     LaunchedEffect(visible, npDragging) {
         if (visible) {
             if (!rendered) rendered = true
-            // 从迷你条跟手拖动到的位置衔接（未拖动则为 0），不闪回底部
-            val d = (npDrag?.floatValue ?: 0f).coerceIn(0f, 1f)
-            if (d > p) p = d
-            npDrag?.floatValue = 0f
-            closing = false
-            launchTo(1f)
+            if (npDragging) {
+                // 拖动还没松手：什么都不做，等 npDragging 变 false 的那次重组再启动打开动画
+            } else {
+                closing = false
+                val v = npVel?.floatValue ?: 0f
+                npVel?.floatValue = 0f
+                launchTo(1f, initialVelocity = v)
+            }
         } else if (rendered && !npDragging) {
-            closing = true
-            nestedSettle.job?.cancel()
-            if (p > 0.001f) launchTo(0f)
+            // v2.2.12：收起统一在这里收尾 —— 若 settle() 已发起收起动画（closing=true）则等它结束，否则这里发起
+            if (!closing) {
+                closing = true
+                nestedSettle.job?.cancel()
+                if (p > 0.001f) launchTo(0f)
+            }
             motion.job?.join()
             p = 0f
             rendered = false
@@ -517,29 +531,18 @@ fun NowPlayingSheet(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                // v2.2.11 补：拖动中只由手指进度 d 驱动 —— d=0 时页面完全在屏幕下方（translationY=height）、scale=1、圆角 0、alpha=1；
-                // 只在 d>0.6 后逐渐缩小到 0.93、圆角到 26dp；松手后交给弹簧 p（衔接帧用 npDrag 兜底避免闪回）
-                val dragAnim = npDrag?.floatValue ?: 0f
-                if (npDragging || dragAnim > 0.001f) {
-                    val d = dragAnim.coerceIn(0f, 1f)
-                    val k = ((d - 0.6f) / 0.4f).coerceIn(0f, 1f)
-                    translationY = (1f - d) * heightPx
-                    val sc = 1f - k * 0.07f
-                    scaleX = sc; scaleY = sc
-                    alpha = 1f
-                    val radiusPx = k * 26.dp.toPx()
-                    shape = RoundedCornerShape(radiusPx)
-                    clip = k > 0.001f
-                } else {
-                    val pc = maxOf(p, npDrag?.floatValue ?: 0f).coerceIn(0f, 1f)
-                    translationY = (1f - pc) * heightPx
-                    val sc = 1f - (1f - pc) * 0.07f
-                    scaleX = sc; scaleY = sc
-                    alpha = pc
-                    val radiusPx = (1f - pc) * 26.dp.toPx()
-                    shape = RoundedCornerShape(radiusPx)
-                    clip = pc < 0.999f
-                }
+                // v2.2.12：整页任何时刻（拖动 / 打开 / 收起 / 回弹）alpha 恒为 1（不透明，绝不透出底下的首页造成重影）；
+                // 只做 translationY 滑入滑出；scale/圆角仅在接近全开（k）时轻微变化。p 与 npDrag 是同一个状态。
+                val pc = p.coerceIn(0f, 1f)
+                // k：收起程度（pc>=1 时 0 → 无缩放无圆角；pc<=0.6 时 1 → scale 0.93 / 圆角 26dp）
+                val k = ((1f - pc) / 0.4f).coerceIn(0f, 1f)
+                translationY = (1f - pc) * heightPx
+                val sc = 1f - k * 0.07f
+                scaleX = sc; scaleY = sc
+                alpha = 1f
+                val radiusPx = k * 26.dp.toPx()
+                shape = RoundedCornerShape(radiusPx)
+                clip = k > 0.001f
             }
             .nestedScroll(nestedConn)
             .pointerInput(Unit) {
@@ -624,12 +627,7 @@ private fun NowPlayingContent(
     var fullLyrics by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
 
-    // 打开过渡：内容区在页面滑入后 60ms 错峰淡入 + 轻微上移（只在 layer 读动画值，不重组）
-    val reveal = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        delay(60)
-        reveal.animateTo(1f, tween(320, easing = FastOutSlowInEasing))
-    }
+    // v2.2.12：去掉打开时 60ms 错峰淡入 + 上移（内容区 alpha 恒 1，避免打开/收起瞬间发虚叠影）
 
     LaunchedEffect(song?.key) { onShowLyrics(false); fullLyrics = false }
     BackHandler(enabled = fullLyrics) { fullLyrics = false }
@@ -670,10 +668,10 @@ private fun NowPlayingContent(
         }
 
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().graphicsLayer {
-            // v2.2.11 补：拖动期间内容直接可见（alpha=1、无错峰/上移），页面整体随手指从屏幕底部升起
-            val rv = if (npDragging) 1f else reveal.value
-            alpha = rv
-            translationY = if (npDragging) 0f else (1f - rv) * 18.dp.toPx()
+            // v2.2.12：内容区不做淡入/错峰（之前 60ms 后从 alpha 0 淡入 → 打开/收起瞬间内容发虚、与底层叠影）；
+            // 页面整体只由根 layer 的 translationY 滑入滑出，内容始终 alpha=1。
+            alpha = 1f
+            translationY = 0f
         }) {
             // ---------- 顶部栏（下拉手势由整页 NowPlayingSheet 根布局统一处理） ----------
             Column(Modifier.fillMaxWidth()) {

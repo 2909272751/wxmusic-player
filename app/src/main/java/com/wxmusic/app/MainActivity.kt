@@ -276,8 +276,10 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
     var queueOpen by remember { mutableStateOf(false) }
     var npMounted by remember { mutableStateOf(openNowPlaying.value) }
     // v2.2.10：迷你条上滑跟手展开进度（0..1）；拖动中让全屏页露出到手指位置
+    // v2.2.12：npDrag 同时就是 NowPlayingSheet 的 p（同一 float 状态）；npVel 是松手上滑初速度（进度/秒）
     val npDrag = remember { mutableFloatStateOf(0f) }
     val npDragging = remember { mutableStateOf(false) }
+    val npVel = remember { mutableFloatStateOf(0f) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val screenHPx = with(density) { androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
     var qqLoginOpen by remember { mutableStateOf(false) }
@@ -446,9 +448,10 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
                 haze = if (hazeOn) hazeState else null,
                 npDrag = npDrag,
                 npDragging = npDragging,
+                npVel = npVel,
                 onNpDragEnd = { open ->
                     // v2.2.11 补：松手回弹到 0 后卸载拖动期间挂载的页面；打开则交给 visible 路径
-                    if (!open) npMounted = false
+                    if (!open) { npMounted = false; npVel.floatValue = 0f }
                 }
             )
             Spacer(Modifier.height(8.dp))
@@ -475,15 +478,18 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
         }
 
         // ---------- 全屏播放页（从底部上滑展开、下拉收起） ----------
+        // v2.2.12：打开全屏播放页时兜底检查一次智能续播（暂停续播/进入播放页等非切歌路径）
+        LaunchedEffect(openNowPlaying.value) { if (openNowPlaying.value) app.playback.onNowPlayingOpened() }
         // v2.2.10：拖动迷你条时立即挂载，p 从 npDrag 当前值开始 → 手指拖到哪就露出到哪
         if (npMounted || npDragging.value || openNowPlaying.value) {
             NowPlayingSheet(
                 app = app, visible = openNowPlaying.value,
                 onCollapse = { openNowPlaying.value = false },
                 onOpenQueue = { queueOpen = true },
-                onHidden = { npMounted = false; npDrag.floatValue = 0f },
+                onHidden = { npMounted = false; npDrag.floatValue = 0f; npVel.floatValue = 0f },
                 npDrag = npDrag,
-                npDragging = npDragging.value
+                npDragging = npDragging.value,
+                npVel = npVel
             )
         }
         // ---------- 播放队列抽屉 ----------

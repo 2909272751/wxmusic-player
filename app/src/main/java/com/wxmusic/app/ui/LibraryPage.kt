@@ -492,19 +492,29 @@ private fun StatusTag(t: DownloadTask) {
     }
 }
 
-/** 通用确认对话框（墨色卡片 + 琥珀主按钮 / 红色危险按钮） */
+/** 通用确认对话框（v2.2.12：深色实底卡片保证对比度 —— 之前 glassSurface 几乎全透明，白字在亮背景上看不清；琥珀主按钮 / 红色危险按钮） */
 @Composable
 fun ConfirmDialog(title: String, message: String, confirmText: String, danger: Boolean = false, dontShowAgain: Boolean = false, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         Column(
-            Modifier.fillMaxWidth().glassSurface(RoundedCornerShape(28.dp)).glassHighlight(RoundedCornerShape(28.dp)).padding(22.dp)
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(28.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xFF23222A), Color(0xFF16151C), Color(0xFF101016)
+                        )
+                    )
+                )
+                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(28.dp))
+                .padding(22.dp)
         ) {
             Text(title, style = MaterialTheme.typography.headlineSmall, color = Palette.TextPrimary)
             Spacer(Modifier.height(10.dp))
-            Text(message, style = MaterialTheme.typography.bodyMedium, color = Palette.TextSecondary, lineHeight = 22.sp)
+            Text(message, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE9E4DB), lineHeight = 23.sp)
             if (dontShowAgain) {
                 Spacer(Modifier.height(10.dp))
-                Text("确认后不再提示", style = MaterialTheme.typography.labelSmall, color = Palette.TextTertiary)
+                Text("确认后不再提示", style = MaterialTheme.typography.labelSmall, color = Color(0xFFB8B2A8))
             }
             Spacer(Modifier.height(20.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {

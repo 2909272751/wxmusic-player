@@ -270,6 +270,8 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             app.settings.update { it.copy(apiKey = keyInput.trim()) }
                             app.api.apiKey = keyInput.trim()
+                            // v2.2.12：换新 Key 后清除旧 Key 留下的「密钥错误」播放错误条
+                            app.playback.clearPlaybackError()
                             app.showToast("API Key 已保存")
                         }
                         GhostButton(if (verifying) "验证中…" else "验证 Key") {

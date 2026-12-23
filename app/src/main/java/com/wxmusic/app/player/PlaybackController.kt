@@ -351,6 +351,8 @@ class PlaybackController(private val app: WxApp) {
             if (isPlaying) {
                 // 真正开始播放：清除「待续播/已还原」标记，并立即记录一次位置
                 _restored.value = false
+                // v2.2.12：播放成功即清除之前残留的错误（例如换 Key 前的「密钥错误」）
+                _error.value = null
                 logAudioLatency()
                 persistIfDue(important = true)
                 // 听歌历史：记录一次播放（去重置顶）
@@ -581,12 +583,14 @@ class PlaybackController(private val app: WxApp) {
      * 关闭「智能续播」不补；同一时间只跑一个补歌任务，失败静默重试一次；补完刷新 MediaSession 命令。
      */
     private fun maybeSmartContinue() {
-        if (!app.settings.state.value.smartContinue) return
+        if (!app.settings.state.value.smartContinue) { Log.i(TAG, "smartContinue: skip (disabled)"); return }
         val q = _queue.value
         val idx = _index.value
         if (q.isEmpty() || idx !in q.indices) return
-        if (com.wxmusic.app.core.PlaybackNav.needUpcoming(q.size, idx, 2) == 0) return
-        if (continueJob?.isActive == true) return
+        val need = com.wxmusic.app.core.PlaybackNav.needUpcoming(q.size, idx, 2)
+        if (need == 0) return
+        if (continueJob?.isActive == true) { Log.i(TAG, "smartContinue: skip (job active)"); return }
+        Log.i(TAG, "smartContinue: start need=$need q=${q.size} idx=$idx src=${app.settings.state.value.defaultSource}")
         continueJob = scope.launch {
             val seed = _current.value ?: _queue.value.getOrNull(_index.value) ?: return@launch
             val prefSrc = app.settings.state.value.defaultSource
@@ -604,9 +608,11 @@ class PlaybackController(private val app: WxApp) {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    Log.w(TAG, "smartContinue: attempt=$attempt failed: ${e.message}")
                     if (attempt == 0) delay(1500)
                 }
             }
+            Log.i(TAG, "smartContinue: done added=$added q=${_queue.value.size}")
             if (added == 0) _continueNote.value = null else notifyQueueChanged(force = true)
         }
     }
@@ -814,6 +820,12 @@ class PlaybackController(private val app: WxApp) {
      * v1.7.0：解锁/回到前台时调用——若用户本来在播放（playWhenReady）但被系统冻结导致播放器回到 IDLE，静默重新 prepare 恢复
      * （不重新解析地址、不花积分；地址真失效时会走 onPlayerError 的重新解析/退避重试）。
      */
+    /** v2.2.12：兜底——每次全屏播放页打开（或回到前台）都检查一次补歌；maybeSmartContinue 内部只对「之后不足 2 首」生效，已有补歌结果时不会重复消耗积分 */
+    fun onNowPlayingOpened() {
+        // v2.2.12：当前之后不足 2 首就补（按当前默认音源）；已有结果/开关关闭不会重复花积分
+        scope.launch(Dispatchers.Main.immediate) { delay(300); maybeSmartContinue() }
+    }
+
     fun onAppForeground() {
         runCatching {
             val p = player
@@ -1176,6 +1188,11 @@ class PlaybackController(private val app: WxApp) {
         _lyric.value = LyricState(raw = raw, lines = parsed.lines, plain = parsed.plain, loading = false, error = if (raw.isBlank()) "暂无歌词" else "")
         _lyricIndex.value = LrcParser.indexAt(parsed.lines, _positionMs.value)
         refreshMetadataForCurrent()   // 歌词加载完成更新 lyricInfo（每次切歌只更新一次，不随每句刷新）
+    }
+
+    /** v2.2.12：清除残留播放错误（换新 Key / 成功播放 / 设置页保存后调用） */
+    fun clearPlaybackError() {
+        if (_error.value != null) _error.value = null
     }
 
     /** 手动重试当前曲目（忽略地址缓存、歌词也重试） */

@@ -190,9 +190,11 @@ class RecommendRepository(
                 if (Sources.isWxApi(src)) ledger.addSearch(src)
                 val list = api.search(src, keyword, 1)
                 if (list.isNotEmpty()) return list
+                android.util.Log.i("RecommendRepo", "searchByDefault $src '$keyword' empty")
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                android.util.Log.w("RecommendRepo", "searchByDefault $src '$keyword' failed: ${e.message}")
                 // 换下一个来源
             }
         }
