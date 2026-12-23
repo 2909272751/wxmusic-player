@@ -782,9 +782,10 @@ class V130LogicTest {
         assertEquals(1, PlaybackNav.needUpcoming(2, 0))
         assertEquals(0, PlaybackNav.needUpcoming(3, 0))
         assertEquals(2, PlaybackNav.needUpcoming(3, 2))   // 最后一首：后面 0 首，仍需补 2
-        // 单曲/非法 index 不置为可点
-        assertFalse(PlaybackNav.canNext(1, 0, false, 0, -1))
-        assertFalse(PlaybackNav.canPrevious(1, 0, false, 0, -1))
+        // 单曲（v2.2.3：允许「下一首」重播，避免系统按钮置灰）；非法 index 不可点
+        assertTrue(PlaybackNav.canNext(1, 0, false, 0, -1))
+        assertTrue(PlaybackNav.canPrevious(1, 0, false, 0, -1))
+        assertFalse(PlaybackNav.canNext(0, 0, false, 0, -1))
         assertFalse(PlaybackNav.canNext(3, 5, false, 0, -1))
         assertTrue(PlaybackNav.canNext(3, 1, false, 0, -1))
         assertTrue(PlaybackNav.canPrevious(3, 1, false, 0, -1))

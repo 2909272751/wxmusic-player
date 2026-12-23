@@ -167,7 +167,7 @@ class QqClient(
                 put("module", "music.search.SearchCgiService")
                 put("method", "DoSearchForQQMusicDesktop")
                 put("param", buildJsonObject {
-                    put("num_per_page", 20)
+                    put("num_per_page", "20")
                     put("page_num", page)
                     put("query", keyword)
                     put("search_type", 0)

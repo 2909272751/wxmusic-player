@@ -273,8 +273,10 @@ class PlaybackController(private val app: WxApp) {
     private var notifiedCanPrev: Boolean? = null
     fun notifyQueueChanged(force: Boolean = false) {
         val cn = canNext(); val cp = canPrevious()
-        if (!force && cn == notifiedCanNext && cp == notifiedCanPrev) return
-        notifiedCanNext = cn; notifiedCanPrev = cp
+        synchronized(this) {
+            if (!force && cn == notifiedCanNext && cp == notifiedCanPrev) return
+            notifiedCanNext = cn; notifiedCanPrev = cp
+        }
         onPlayerThread {
             val p = runCatching { player }.getOrNull() ?: return@onPlayerThread
             if (p.mediaItemCount > 0 && p.currentMediaItemIndex >= 0) {
@@ -767,6 +769,7 @@ class PlaybackController(private val app: WxApp) {
         _playMode.value = mode
         if (mode == PlayMode.SHUFFLE) rebuildShuffle(_queue.value.size, _index.value.coerceAtLeast(0))
         if (!isPendingRestore()) persistIfDue(important = true)
+        notifyQueueChanged(force = true)   // v2.2.3：随机/单曲模式影响上一首/下一首可用性
     }
 
     fun cyclePlayMode(): PlayMode {

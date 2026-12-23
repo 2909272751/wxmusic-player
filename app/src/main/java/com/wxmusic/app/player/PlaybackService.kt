@@ -9,6 +9,7 @@ import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.google.common.collect.ImmutableList
 import com.wxmusic.app.MainActivity
 import com.wxmusic.app.R
 import com.wxmusic.app.WxApp
@@ -31,11 +32,8 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         appCtx = application as WxApp
         val controller = appCtx.playback
-        val provider = DefaultMediaNotificationProvider.Builder(this)
-            .setChannelId(CHANNEL_ID)
-            .setChannelName(R.string.playback_channel_name)
-            .setNotificationId(NOTIFICATION_ID)
-            .build()
+        // v2.2.3：通知按钮也用队列的 canNext/canPrevious 补命令（DefaultMediaNotificationProvider 只读命令位）
+        val provider = WxMediaNotificationProvider(this, controller)
         provider.setSmallIcon(R.drawable.ic_notification_music)
         setMediaNotificationProvider(provider)
 
@@ -82,13 +80,47 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        // v2.2.3：只释放会话，不释放共享 ExoPlayer（归 PlaybackController/Application 管理，避免划掉任务后再播放无声）
         session?.let { s ->
             runCatching { removeSession(s) }
-            runCatching { s.player.release() }
             runCatching { s.release() }
         }
         session = null
+        appCtx.playback.serviceStarter = null
         super.onDestroy()
+    }
+
+    /**
+     * v2.2.3：默认通知构建器只读 `Player.Commands`；这里在生成按钮前把队列的上一首/下一首命令补上，
+     * 保证通知栏（以及调用同一 provider 的入口）不会因为 ExoPlayer 只有 1 个 MediaItem 而隐藏按钮。
+     */
+    private class WxMediaNotificationProvider(
+        ctx: android.content.Context,
+        private val controller: PlaybackController
+    ) : DefaultMediaNotificationProvider(
+        ctx,
+        NotificationIdProvider { NOTIFICATION_ID },
+        CHANNEL_ID,
+        R.string.playback_channel_name
+    ) {
+        override fun getMediaButtons(
+            session: MediaSession,
+            commands: Player.Commands,
+            customLayout: ImmutableList<CommandButton>,
+            showPauseButton: Boolean
+        ): ImmutableList<CommandButton> {
+            val b = Player.Commands.Builder()
+            for (i in 0 until commands.size()) b.add(commands.get(i))
+            if (controller.canNext()) {
+                if (!commands.contains(Player.COMMAND_SEEK_TO_NEXT)) b.add(Player.COMMAND_SEEK_TO_NEXT)
+                if (!commands.contains(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)) b.add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+            }
+            if (controller.canPrevious()) {
+                if (!commands.contains(Player.COMMAND_SEEK_TO_PREVIOUS)) b.add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                if (!commands.contains(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)) b.add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+            }
+            return super.getMediaButtons(session, b.build(), customLayout, showPauseButton)
+        }
     }
 
     companion object {

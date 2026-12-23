@@ -130,6 +130,10 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
 
     // v2.2.1：设置页分组折叠（默认全部收起；同一时间只展开一组），摘要随设置实时更新
     var openGroup by rememberSaveable { mutableStateOf<String?>(null) }
+    // v2.2.3：未填写 Key 时首次进入自动展开「账号与音源」，减少一步
+    LaunchedEffect(s.apiKey) {
+        if (s.apiKey.isBlank() && openGroup == null) openGroup = "gAccount"
+    }
     val qqCredHeader by app.qqAccount.credential.collectAsStateWithLifecycle()
     val accSummary = "Key ${if (s.apiKey.isBlank()) "未填写" else "已配置"} · QQ ${if (qqCredHeader?.isValid == true) "已登录" else "未登录"}"
     val playSummary = "${Quality.badge(s.defaultQuality)} · 手势${if (s.gesturesEnabled) "开" else "关"} · 续播${if (s.smartContinue) "开" else "关"}"

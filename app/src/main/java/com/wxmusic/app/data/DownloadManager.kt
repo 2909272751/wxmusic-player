@@ -323,6 +323,9 @@ class DownloadManager private constructor(private val app: Context) {
             sinks.remove(key)?.close(commit = false)
             val expired = e is IOException && (e.message?.contains("过期") == true || e.message?.contains("404") == true)
             val msg = when {
+                // v2.2.3：QQ 登录过期给明确指引（不吞原因）
+                e is ApiException && e.isAuth && song.source == com.wxmusic.app.core.Src.QQ_ACCT ->
+                    "需重新登录 QQ：设置 → QQ 音乐账号（${e.msg}）"
                 e is ApiException -> e.msg
                 // 地址过期：作废该曲地址缓存，提示用户点重试（重试会自动重新解析，已下载部分保留）
                 expired && urlRefreshed[key] != true -> {

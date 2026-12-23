@@ -190,7 +190,7 @@ class SearchController(private val app: WxApp, private val scope: kotlinx.corout
         val mySeq = ++seq
         val prevTotal = state.pointsSpent
         // 自动搜索：三源 + 已登录/可用的 QQ 账号音源（0 积分，不增加耗点）
-        val autoKeys = if (source == Sources.AUTO && app.repo.hasQqSource()) Sources.AUTO_KEYS + com.wxmusic.app.core.Src.QQ_ACCT else Sources.AUTO_KEYS
+        val autoKeys = if (source == Sources.AUTO && app.repo.hasQqSource() && app.repo.qqLoggedIn()) Sources.AUTO_KEYS + com.wxmusic.app.core.Src.QQ_ACCT else Sources.AUTO_KEYS
         state = SearchUiState(query = q, searching = true, progressTotal = if (source == Sources.AUTO) autoKeys.size else 1, pointsSpent = prevTotal, scrollToTopTick = state.scrollToTopTick + 1)
         job = scope.launch {
             try {
@@ -200,14 +200,14 @@ class SearchController(private val app: WxApp, private val scope: kotlinx.corout
                             if (mySeq != seq) return
                             state = state.copy(
                                 results = songs, errors = errors, progressDone = done, progressTotal = total,
-                                arrivedSources = arrived, pointsSpent = prevTotal + estimateAutoSpent(done)
+                                arrivedSources = arrived, pointsSpent = prevTotal + estimateAutoSpent(arrived)
                             )
                         }
                     }, includeQq = autoKeys.size > Sources.AUTO_KEYS.size)
                     if (mySeq != seq) return@launch
                     state = state.copy(
                         results = list, searching = false, errors = errors, fromRecords = false,
-                        pointsSpent = prevTotal + 1.5, arrivedSources = autoKeys.filter { it !in errors },
+                        pointsSpent = prevTotal + estimateAutoSpent(autoKeys.filter { it !in errors }), arrivedSources = autoKeys.filter { it !in errors },
                         errorMessage = if (list.isEmpty() && errors.isNotEmpty()) errors.values.first() else null
                     )
                 } else {
@@ -232,11 +232,9 @@ class SearchController(private val app: WxApp, private val scope: kotlinx.corout
         }
     }
 
-    private fun estimateAutoSpent(done: Int): Double = when {
-        done >= 3 -> 1.5
-        done >= 2 -> 1.2
-        else -> 0.6
-    }
+    /** v2.2.3：按「实际到达的来源」估算本次消耗（QQ 账号 0 积分；自动源各自单价相加） */
+    private fun estimateAutoSpent(arrived: List<String>): Double =
+        arrived.filter { it != com.wxmusic.app.core.Src.QQ_ACCT }.sumOf { Sources.def(it)?.points ?: 0.5 }
 
     /** QQ 账号音源结果翻页（加载更多） */
     fun loadMoreQq() {
@@ -245,7 +243,8 @@ class SearchController(private val app: WxApp, private val scope: kotlinx.corout
         val mySeq = seq
         val page = st.qqNextPage
         state = st.copy(loadingMore = true)
-        scope.launch {
+        loadMoreJob?.cancel()
+        loadMoreJob = scope.launch {
             try {
                 val more = app.repo.searchQqNext(st.query, page)
                 if (mySeq != seq) return@launch
@@ -257,11 +256,14 @@ class SearchController(private val app: WxApp, private val scope: kotlinx.corout
                 throw e
             } catch (e: Exception) {
                 if (mySeq != seq) return@launch
-                state = state.copy(loadingMore = false, qqNextPage = 0)
-                app.showToast("加载更多失败：${e.message ?: "网络异常"}", true)
+                // v2.2.3：失败保留 qqNextPage（可重试），不再永久隐藏「加载更多」
+                state = state.copy(loadingMore = false)
+                app.showToast("加载更多失败：${e.message ?: "网络异常"}（可重试）", true)
             }
         }
     }
+
+    private var loadMoreJob: Job? = null
 
     fun retry(source: String) = online(state.query, source)
 

@@ -439,6 +439,7 @@ fun NowPlayingSheet(app: WxApp, visible: Boolean, onCollapse: () -> Unit, onOpen
                 detectVerticalDragGestures(
                     onDragStart = { dragVel = 0f },
                     onVerticalDrag = { change, dragAmount ->
+                        if (change.isConsumed) return@detectVerticalDragGestures
                         change.consume()
                         dragVel = dragAmount * 60f
                         // 向下拖 dragAmount > 0 → p 减小（页面跟手向下离开）；向上拖 → p 增大（最多到 1）

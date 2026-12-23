@@ -31,13 +31,16 @@ object PlaybackNav {
 
     /** 能否「下一首」（与 PlaybackController.next 的判定一致；单曲不置灰系统按钮） */
     fun canNext(queueSize: Int, index: Int, shuffle: Boolean, shuffleOrderSize: Int, shuffleCursor: Int): Boolean {
-        if (queueSize <= 1 || index !in 0 until queueSize) return false
+        if (queueSize <= 0 || index !in 0 until queueSize) return false
+        // v2.2.3：单曲队列也允许「下一首」（重播当前曲），避免系统媒体卡把按钮置灰；真正补歌由智能续播决定
+        if (queueSize == 1) return true
         return if (shuffle) shuffleOrderSize == queueSize && shuffleCursor + 1 < shuffleOrderSize else true
     }
 
     /** 能否「上一首」 */
     fun canPrevious(queueSize: Int, index: Int, shuffle: Boolean, shuffleOrderSize: Int, shuffleCursor: Int): Boolean {
-        if (queueSize <= 1 || index !in 0 until queueSize) return false
+        if (queueSize <= 0 || index !in 0 until queueSize) return false
+        if (queueSize == 1) return true
         return if (shuffle) shuffleOrderSize == queueSize && shuffleCursor > 0 else true
     }
 }

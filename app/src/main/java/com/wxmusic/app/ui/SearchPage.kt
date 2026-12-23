@@ -260,7 +260,7 @@ fun SearchPage(
                         SourceChip(
                             def, def.key == source,
                             accent = if (def.key == Src.QQ_ACCT) Color(sourceColor(Src.QQ_ACCT)) else null,
-                            pointsText = if (def.key == Src.QQ_ACCT) (if (app.qqAccount.isLoggedIn) "已登录 · 0分" else "官方 · 0分") else null,
+                            pointsText = if (def.key == Src.QQ_ACCT) (if (app.qqAccount.isLoggedIn) "已登录 · 0分" else "需登录 · 0分") else null,
                             onSelect = { key ->
                                 if (key == source) return@SourceChip
                                 if (key == Src.QQ_ACCT && !app.qqAccount.isLoggedIn && !app.settings.state.value.qqTipShown) {
@@ -517,7 +517,7 @@ internal fun SourcePickerSheet(sources: List<SourceDef>, current: String, qqLogg
                         Box(Modifier.size(8.dp).clip(CircleShape).background(Color(sourceColor(def.key))))
                         Spacer(Modifier.width(10.dp))
                         Text(def.label, color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f))
-                        Text(if (def.maintaining) "维护中" else if (def.key == Src.QQ_ACCT) (if (qqLoggedIn) "已登录 · 0分" else "官方 · 0分") else "≈${def.points.fmtPts()}分/次", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall)
+                        Text(if (def.maintaining) "维护中" else if (def.key == Src.QQ_ACCT) (if (qqLoggedIn) "已登录 · 0分" else "需登录 · 0分") else "≈${def.points.fmtPts()}分/次", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }

@@ -178,8 +178,11 @@ class SearchRepository(
         if (picked == null) {
             // 全部无权限：区分未登录 / 需要会员 / 仅返回加密容器
             if (cred == null) {
-                acc?.markExpired("QQ 音乐需要登录后才能播放：请到「设置 → QQ 音乐账号」扫码或粘贴 Cookie 登录")
-                throw ApiException(null, "QQ 音乐未登录：请到「设置 → QQ 音乐账号」扫码登录", isAuth = true, retryable = false)
+                // v2.2.3：已有过期/刷新失败原因时保留原文案（不要二次覆盖），并提示去登录
+                val why = acc?.status?.value?.takeIf { it.isNotBlank() }
+                    ?: "QQ 音乐需要登录：请到「设置 → QQ 音乐账号」扫码或粘贴 Cookie 登录"
+                if (acc?.status?.value.isNullOrBlank()) acc?.markExpired(why)
+                throw ApiException(null, why, isAuth = true, retryable = false)
             }
             if (com.wxmusic.app.core.QqCodec.hasOnlyEncrypted(resp)) {
                 throw ApiException(null, "QQ 音乐该曲只返回了加密格式（.mflac/.mgg）且缺少解密密钥，请换其他音质或来源", retryable = false)

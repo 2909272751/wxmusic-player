@@ -118,12 +118,13 @@ private fun Modifier.pressScaleImpl(scaleDown: Float, enabled: Boolean, onDouble
         targetValue = if (pressed && enabled) scaleDown else 1f,
         animationSpec = spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessMedium, visibilityThreshold = 0.001f), label = "pressScale"
     )
+    // v2.2.3：点击层放在缩放之前（命中区域不受缩放影响），避免小按钮缩放后热区漂移
     return this
-        .graphicsLayer { scaleX = scale; scaleY = scale }
         .then(
             if (onDoubleClick != null) Modifier.combinedClickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick, onDoubleClick = onDoubleClick)
             else Modifier.clickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick)
         )
+        .graphicsLayer { scaleX = scale; scaleY = scale }
 }
 
 /**

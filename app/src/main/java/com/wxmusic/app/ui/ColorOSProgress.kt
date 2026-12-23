@@ -4,6 +4,8 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -60,9 +62,9 @@ object ColorOSProgressTokens {
     val thumbSize = 6.dp
     val timeSize = 11.sp
     val timeColor = Color.White.copy(alpha = 0.8f)
-    const val animMs = 220
+    const val animMs = 180
     val touchHeight = 34.dp
-    val compactTouchHeight = 26.dp
+    val compactTouchHeight = 40.dp   // v2.2.3：迷你条热区 ≥40dp（透明，不挡两侧按钮）
 }
 
 /** 统一绘制：轨道 / 缓冲 / 橙金凝光进度 / 头部柔光（拖动时白点） */
@@ -123,7 +125,7 @@ fun ColorOSProgressTrack(frac: Float, modifier: Modifier = Modifier, height: Dp 
 
 /**
  * 统一进度条（拖动手势在这里）：
- * - [compact] = true：迷你条形态，无时间标签、触控热区 26dp、细线；
+ * - [compact] = true：迷你条形态，无时间标签、触控热区 40dp、细线；
  * - tap 定位、水平拖动 seek（拖动时显示白点），大条可选双击左/右半区 ±10s；
  * - [playing] 决定是否平滑跟随；拖动/暂停时 `tween(0)` 跟手不空转。
  */
@@ -159,8 +161,36 @@ fun ColorOSSeekBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(if (compact) ColorOSProgressTokens.compactTouchHeight else ColorOSProgressTokens.touchHeight)
-                .pointerInput(enabled, durationMs) {
-                    if (!enabled) return@pointerInput
+                .pointerInput(enabled, durationMs, compact) {
+                    // v2.2.3：compact（迷你条）只做拖动，并消费 down —— 点/拖进度线不再触发外层「打开播放页」
+                    if (!enabled || !compact) return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        var lastX = down.position.x
+                        var moved = 0f
+                        var started = false
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            val x = ch.position.x
+                            moved += kotlin.math.abs(x - lastX)
+                            lastX = x
+                            ch.consume()
+                            if (!started && moved > viewConfiguration.touchSlop) {
+                                started = true
+                                dragging = true
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            if (started) dragMs = (lastX / size.width).coerceIn(0f, 1f) * dur
+                            if (!ch.pressed) break
+                        }
+                        if (started) onSeek(dragMs.toLong())
+                        dragging = false
+                    }
+                }
+                .pointerInput(enabled, durationMs, compact) {
+                    if (!enabled || compact) return@pointerInput
                     detectHorizontalDragGestures(
                         onDragStart = { off ->
                             dragging = true
@@ -177,8 +207,8 @@ fun ColorOSSeekBar(
                         }
                     )
                 }
-                .pointerInput(enabled, durationMs, onDoubleTapSeek != null) {
-                    if (!enabled) return@pointerInput
+                .pointerInput(enabled, durationMs, onDoubleTapSeek != null, compact) {
+                    if (!enabled || compact) return@pointerInput
                     detectTapGestures(
                         onTap = { off -> onSeek(((off.x / size.width).coerceIn(0f, 1f) * dur).toLong()) },
                         onDoubleTap = if (onDoubleTapSeek == null) null else { off ->
