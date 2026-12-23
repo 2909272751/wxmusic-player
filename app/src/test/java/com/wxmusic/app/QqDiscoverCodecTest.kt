@@ -175,7 +175,82 @@ class QqDiscoverCodecTest {
         assertEquals(256, com.wxmusic.app.core.MediaCachePolicy.mbOf(256L * 1024 * 1024))
     }
 
-    @Test fun playCountText_formats() {
+    // ---------------------------------------------------------------- v2.2.17 desktop 分段搜索（search_type 3/2/1）
+
+    private val sheetRoot = obj("""
+        {"req_0":{"code":0,"data":{"body":{"songlist":{"list":[
+          {"dissid":"7021234567","dissname":"100首粤语金曲：重温港乐经典","song_count":100,
+           "creator":{"name":"港乐研究所"},"imgurl":"https://p.qpic.cn/music_cover/abc/300?n=1",
+           "listennum":12345678,"introduction":"经典粤语","createtime":"2019-05-01 12:00:00"},
+          {"dissid":"7021234567","dissname":"重复项应被去重","song_count":1},
+          {"dissid":"","dissname":"无 id 应跳过"},
+          {"dissid":"7029999999","dissname":""}
+        ]}}}}}
+    """.trimIndent())
+
+    @Test fun sheetsFromSearch_parsesAndDedupes() {
+        val list = QqDiscoverCodec.sheetsFromSearch(sheetRoot)
+        assertEquals(1, list.size)
+        val c = list[0]
+        assertEquals("7021234567", c.id)
+        assertEquals("100首粤语金曲：重温港乐经典", c.title)
+        assertEquals("港乐研究所", c.artist)
+        assertEquals("https://p.qpic.cn/music_cover/abc/300", c.artwork)
+        assertEquals("1234.6万", c.playCount)
+        assertEquals("经典粤语", c.description)
+        assertEquals(100, c.worksNum)
+        assertEquals("2019-05-01", c.date)
+        assertEquals(Src.QQ_ACCT, c.source)
+        // 空体/缺字段容错
+        assertTrue(QqDiscoverCodec.sheetsFromSearch(obj("""{"req_0":{"data":{"body":{}}}}""")).isEmpty())
+        assertTrue(QqDiscoverCodec.sheetsFromSearch(obj("""{}""")).isEmpty())
+    }
+
+    private val albumRoot2 = obj("""
+        {"req_0":{"code":0,"data":{"body":{"album":{"list":[
+          {"albumMID":"000MkMni19ClKG","albumName":"叶惠美","singerName":"周杰伦","publicTime":"2003-07-31","song_count":11},
+          {"albumMID":"000MkMni19ClKG","albumName":"重复项"},
+          {"albumName":"缺 mid"},
+          {"albumMID":"000OnlyMid"}
+        ]}}}}}
+    """.trimIndent())
+
+    @Test fun albumsFromSearch_parsesAndDedupes() {
+        val list = QqDiscoverCodec.albumsFromSearch(albumRoot2)
+        assertEquals(1, list.size)
+        val c = list[0]
+        assertEquals("000MkMni19ClKG", c.id)
+        assertEquals("叶惠美", c.title)
+        assertEquals("周杰伦", c.artist)
+        assertEquals("https://y.gtimg.cn/music/photo_new/T002R500x500M000000MkMni19ClKG.jpg", c.artwork)
+        assertEquals("2003-07-31", c.date)
+        assertEquals(11, c.worksNum)
+        assertTrue(QqDiscoverCodec.albumsFromSearch(obj("""{"data":{"body":{"album":{}}}}""")).isEmpty())
+        assertTrue(QqDiscoverCodec.albumsFromSearch(obj("""{"req_0":null}""")).isEmpty())
+    }
+
+    private val singerRoot = obj("""
+        {"req_0":{"code":0,"data":{"body":{"singer":{"list":[
+          {"singerMID":"0025NhlN2yWrP4","singerName":"周杰伦","singerPic":"https://y.gtimg.cn/x.jpg"},
+          {"singerMID":"0025NhlN2yWrP4","singerName":"重复"},
+          {"singerName":"缺 mid"}
+        ]}}}}}
+    """.trimIndent())
+
+    @Test fun singersFromSearch_parsesAndFallbacks() {
+        val list = QqDiscoverCodec.singersFromSearch(singerRoot)
+        assertEquals(1, list.size)
+        assertEquals("0025NhlN2yWrP4", list[0].id)
+        assertEquals("周杰伦", list[0].name)
+        assertEquals(Src.QQ_ACCT, list[0].source)
+        // 兼容 mid/name 小写字段
+        val alt = QqDiscoverCodec.singersFromSearch(obj("""{"body":{"singer":{"list":[{"mid":"m9","name":"某歌手"}]}}}"""))
+        assertEquals("m9", alt.single().id)
+        assertEquals("某歌手", alt.single().name)
+        assertTrue(QqDiscoverCodec.singersFromSearch(obj("""{"req_0":{"data":{"body":{}}}}""")).isEmpty())
+    }
+
+        @Test fun playCountText_formats() {
         assertEquals("1.2亿", QqDiscoverCodec.playCountText(123_456_789L))
         assertEquals("8.6万", QqDiscoverCodec.playCountText(85_801L))
         assertEquals("999", QqDiscoverCodec.playCountText(999L))
