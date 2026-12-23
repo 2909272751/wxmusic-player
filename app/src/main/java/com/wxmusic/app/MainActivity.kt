@@ -442,11 +442,14 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
         Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) {
             MiniPlayerBar(
                 app = app,
-                onExpand = { if (current != null) openNowPlaying.value = true },
+                onExpand = { if (current != null) { npMounted = true; openNowPlaying.value = true } },
                 haze = if (hazeOn) hazeState else null,
                 npDrag = npDrag,
                 npDragging = npDragging,
-                onNpDragEnd = { }
+                onNpDragEnd = { open ->
+                    // v2.2.11 补：松手回弹到 0 后卸载拖动期间挂载的页面；打开则交给 visible 路径
+                    if (!open) npMounted = false
+                }
             )
             Spacer(Modifier.height(8.dp))
             BottomNav(

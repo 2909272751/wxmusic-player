@@ -246,29 +246,31 @@ fun MiniPlayerBar(
             modifier = Modifier
                 .padding(horizontal = 14.dp)
                 .fillMaxWidth()
-                .graphicsLayer {
-                    val d = npDrag?.floatValue ?: 0f
-                    translationY = -d * 4.dp.toPx()
-                    alpha = 1f - 0.10f * d
-                }
                 .pressScale(0.985f, true, onExpand)
-                // v2.2.11：上滑跟手 —— 页面露出比例与手指 1:1（以页面高度为基准），只在 d>0.01 才挂载页面
+                // v2.2.11 补：上滑跟手 —— 迷你条保持原位不动，全屏页从屏幕最底部以 1:1 随手指升起（d=0 时完全在屏幕外、无缩放无透明）
                 .pointerInput(song.key) {
                     var acc = 0f
                     val samples = ArrayDeque<Pair<Long, Float>>()
+                    fun settleBack(d: Float, vUp: Float) {
+                        scope.launch {
+                            androidx.compose.animation.core.animate(initialValue = d, targetValue = 0f, initialVelocity = vUp,
+                                animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.001f)) { v, _ -> npDrag?.floatValue = v }
+                            npDrag?.floatValue = 0f
+                            npDragging?.value = false
+                            onNpDragEnd?.invoke(false)
+                        }
+                    }
                     detectVerticalDragGestures(
                         onDragStart = {
                             acc = 0f; samples.clear()
+                            npDrag?.floatValue = 0f
+                            npDragging?.value = true
                             samples.addLast(android.os.SystemClock.uptimeMillis() to 0f)
                         },
                         onDragCancel = {
+                            val d = npDrag?.floatValue ?: 0f
                             acc = 0f; samples.clear()
-                            scope.launch {
-                                androidx.compose.animation.core.animate(initialValue = npDrag?.floatValue ?: 0f, targetValue = 0f, initialVelocity = 0f,
-                                    animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.001f)) { v, _ -> npDrag?.floatValue = v }
-                                npDrag?.floatValue = 0f
-                                npDragging?.value = false
-                            }
+                            settleBack(d, 0f)
                         },
                         onDragEnd = {
                             val now = android.os.SystemClock.uptimeMillis()
@@ -283,16 +285,12 @@ fun MiniPlayerBar(
                                     androidx.compose.animation.core.animate(initialValue = d, targetValue = 1f, initialVelocity = vUp,
                                         animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.001f)) { v, _ -> npDrag?.floatValue = v }
                                     npDrag?.floatValue = 1f
-                                    npDragging?.value = false
                                     onExpand()
+                                    npDragging?.value = false
+                                    onNpDragEnd?.invoke(true)
                                 }
                             } else {
-                                scope.launch {
-                                    androidx.compose.animation.core.animate(initialValue = d, targetValue = 0f, initialVelocity = vUp,
-                                        animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.001f)) { v, _ -> npDrag?.floatValue = v }
-                                    npDrag?.floatValue = 0f
-                                    npDragging?.value = false
-                                }
+                                settleBack(d, vUp)
                             }
                         },
                         onVerticalDrag = { change, drag ->
@@ -301,9 +299,7 @@ fun MiniPlayerBar(
                             val now = android.os.SystemClock.uptimeMillis()
                             samples.addLast(now to acc)
                             while (samples.size > 2 && now - samples.first().first > 140L) samples.removeFirst()
-                            val d = (-acc / screenHPx).coerceIn(0f, 1f)
-                            npDrag?.floatValue = d
-                            if (d > 0.01f && npDragging?.value != true) npDragging?.value = true
+                            npDrag?.floatValue = (-acc / screenHPx).coerceIn(0f, 1f)
                         }
                     )
                 }
@@ -457,8 +453,8 @@ fun NowPlayingSheet(
         if (npDragging) { rendered = true; closing = false }
     }
 
-    // visible 驱动：打开动画 / 外部收起（返回键、收起按钮）先动画再销毁
-    LaunchedEffect(visible) {
+    // visible 驱动：打开动画 / 外部收起（返回键、收起按钮）先动画再销毁；回弹到 0 后也由此卸载
+    LaunchedEffect(visible, npDragging) {
         if (visible) {
             if (!rendered) rendered = true
             // 从迷你条跟手拖动到的位置衔接（未拖动则为 0），不闪回底部
@@ -467,11 +463,12 @@ fun NowPlayingSheet(
             npDrag?.floatValue = 0f
             closing = false
             launchTo(1f)
-        } else if (rendered) {
+        } else if (rendered && !npDragging) {
             closing = true
             nestedSettle.job?.cancel()
             if (p > 0.001f) launchTo(0f)
             motion.job?.join()
+            p = 0f
             rendered = false
             closing = false
             onHidden()
@@ -520,16 +517,29 @@ fun NowPlayingSheet(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                // 拖动中：页面进度 = max(弹簧 p, 迷你条拖动进度)，只读 layer 不重组
-                val dragP = if (npDragging) (npDrag?.floatValue ?: 0f) else 0f
-                val pc = maxOf(p, dragP).coerceIn(0f, 1f)
-                translationY = (1f - pc) * heightPx
-                val sc = 1f - (1f - pc) * 0.07f
-                scaleX = sc; scaleY = sc
-                alpha = pc
-                val radiusPx = (1f - pc) * 26.dp.toPx()
-                shape = RoundedCornerShape(radiusPx)
-                clip = pc < 0.999f
+                // v2.2.11 补：拖动中只由手指进度 d 驱动 —— d=0 时页面完全在屏幕下方（translationY=height）、scale=1、圆角 0、alpha=1；
+                // 只在 d>0.6 后逐渐缩小到 0.93、圆角到 26dp；松手后交给弹簧 p（衔接帧用 npDrag 兜底避免闪回）
+                val dragAnim = npDrag?.floatValue ?: 0f
+                if (npDragging || dragAnim > 0.001f) {
+                    val d = dragAnim.coerceIn(0f, 1f)
+                    val k = ((d - 0.6f) / 0.4f).coerceIn(0f, 1f)
+                    translationY = (1f - d) * heightPx
+                    val sc = 1f - k * 0.07f
+                    scaleX = sc; scaleY = sc
+                    alpha = 1f
+                    val radiusPx = k * 26.dp.toPx()
+                    shape = RoundedCornerShape(radiusPx)
+                    clip = k > 0.001f
+                } else {
+                    val pc = maxOf(p, npDrag?.floatValue ?: 0f).coerceIn(0f, 1f)
+                    translationY = (1f - pc) * heightPx
+                    val sc = 1f - (1f - pc) * 0.07f
+                    scaleX = sc; scaleY = sc
+                    alpha = pc
+                    val radiusPx = (1f - pc) * 26.dp.toPx()
+                    shape = RoundedCornerShape(radiusPx)
+                    clip = pc < 0.999f
+                }
             }
             .nestedScroll(nestedConn)
             .pointerInput(Unit) {
@@ -660,9 +670,8 @@ private fun NowPlayingContent(
         }
 
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().graphicsLayer {
-            // v2.2.11：跟手拖动期间内容随进度渐显（d*2，最多 1）；松手后由打开动画 reveal 接管
-            val d = npDrag?.floatValue ?: 0f
-            val rv = if (npDragging) (d * 2f).coerceIn(0f, 1f) else reveal.value
+            // v2.2.11 补：拖动期间内容直接可见（alpha=1、无错峰/上移），页面整体随手指从屏幕底部升起
+            val rv = if (npDragging) 1f else reveal.value
             alpha = rv
             translationY = if (npDragging) 0f else (1f - rv) * 18.dp.toPx()
         }) {
