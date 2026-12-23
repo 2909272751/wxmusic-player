@@ -18,6 +18,7 @@ import com.wxmusic.app.core.RecommendLogic
 import com.wxmusic.app.core.PlaybackRestore
 import com.wxmusic.app.core.PlayMode
 import com.wxmusic.app.core.PlaybackNav
+import com.wxmusic.app.core.CacheFreshness
 import com.wxmusic.app.core.PlaybackSnapshot
 import com.wxmusic.app.core.QualityChooser
 import com.wxmusic.app.core.QualityInfo
@@ -771,6 +772,34 @@ class V130LogicTest {
         assertEquals(0.0, ledger.last.value?.points ?: 0.0, 0.0001)
         ledger.addSearch(Src.KUWO)
         assertTrue(ledger.total.value > 0.0)
+    }
+
+    /** v2.2.14：播放地址/ekey 时效与「会员到期」文案归一 */
+    @Test fun cacheFreshness_ttlAndVipMessage() {
+        assertEquals(30 * 60_000L, CacheFreshness.urlMaxAgeMs("kuwo"))
+        assertEquals(Long.MAX_VALUE, CacheFreshness.urlMaxAgeMs("wangyi"))
+        assertEquals(20 * 60_000L, CacheFreshness.ekeyMaxAgeMs("kuwo"))
+        assertTrue(CacheFreshness.isStale(29 * 60_000L, CacheFreshness.urlMaxAgeMs("kuwo")) == false)
+        assertTrue(CacheFreshness.isStale(31 * 60_000L, CacheFreshness.urlMaxAgeMs("kuwo")))
+        assertTrue(CacheFreshness.isStale(21 * 60_000L, CacheFreshness.ekeyMaxAgeMs("kuwo")))
+        assertTrue(CacheFreshness.isStaleOnResume(16 * 60_000L))
+        assertFalse(CacheFreshness.isStaleOnResume(14 * 60_000L))
+        assertTrue(CacheFreshness.isVipExpiredMessage("会员账号已到期，请续费"))
+        assertTrue(CacheFreshness.isVipExpiredMessage("您不是VIP会员"))
+        assertTrue(CacheFreshness.isVipExpiredMessage("vip expired"))
+        assertFalse(CacheFreshness.isVipExpiredMessage("未取到解密密钥"))
+        assertTrue(CacheFreshness.friendlyExpiredMessage().contains("已过期"))
+    }
+
+    /** v2.2.14：酷我上游「会员到期」文案不透出（parseResponse 映射为友好原因） */
+    @Test fun kuwoParseResponse_vipMessageMapped() {
+        val res = KuwoClient.parseResponse("""{"code":-1,"msg":"会员账号已到期"}""", "master")
+        assertEquals(KuwoFail.NO_EKEY, res.fail)
+        assertTrue(res.reason.contains("已过期") || res.reason.contains("降级"))
+        assertFalse(res.reason.contains("会员"))
+        val ok = KuwoClient.parseResponse("""{"code":200,"data":{"url":"http://car-er.kuwo.cn/x.mflac","ekey":"952","format":"mflac"}}""", "master")
+        assertTrue(ok.link != null)
+        assertEquals(KuwoFail.REGION, KuwoClient.parseResponse("""{"code":407,"msg":"not available in your region"}""", "master").fail)
     }
 
     /** v2.2.1：系统媒体卡上一首/下一首可用性 + 自动补歌数量/去重 */
