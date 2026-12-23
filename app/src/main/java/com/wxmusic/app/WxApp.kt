@@ -54,7 +54,14 @@ class WxApp : Application() {
     /** 积分统计账本（持久化到 filesDir/point_stats.json） */
     val ledger: PointLedger by lazy { PointLedger(File(filesDir, "point_stats.json")) }
     /** 相似歌曲 / 智能续播推荐仓库（懒加载，首次用到才创建） */
-    val recommender: RecommendRepository by lazy { RecommendRepository(api, ledger, store) }
+    val recommender: RecommendRepository by lazy {
+        // v2.2.11：推荐/智能续播跟随设置的默认音源；默认 qq_acct 时用 QQ 账号搜索（0 积分）
+        RecommendRepository(
+            api, ledger, store,
+            defaultSourceProvider = { settings.state.value.defaultSource },
+            qqSearch = { kw -> repo.searchQq(kw, 1) }
+        )
+    }
     /** 听歌历史（最近 200 首，含完播/跳过；持久化；首次用到才读取） */
     val history: HistoryStore by lazy { HistoryStore(this) }
     /** 搜索分段 / 详情页（专辑/歌单/榜单/歌手）数据仓库（v1.9.0 发现页移除后仅保留搜索与详情所需） */

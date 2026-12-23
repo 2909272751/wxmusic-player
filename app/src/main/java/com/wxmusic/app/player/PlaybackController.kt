@@ -589,7 +589,8 @@ class PlaybackController(private val app: WxApp) {
         if (continueJob?.isActive == true) return
         continueJob = scope.launch {
             val seed = _current.value ?: _queue.value.getOrNull(_index.value) ?: return@launch
-            _continueNote.value = "正在为你挑选与《${seed.title}》相似的歌曲…"
+            val prefSrc = app.settings.state.value.defaultSource
+            _continueNote.value = if (prefSrc == "qq_acct") "正在用 QQ 账号（0 积分）挑选与《${seed.title}》相似的歌曲…" else "正在为你挑选与《${seed.title}》相似的歌曲…"
             var added = 0
             for (attempt in 0..1) {
                 try {

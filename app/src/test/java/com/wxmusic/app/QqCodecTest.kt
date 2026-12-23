@@ -7,6 +7,8 @@ import com.wxmusic.app.core.QqProbe
 import com.wxmusic.app.core.QqQuality
 import com.wxmusic.app.core.QqSearchCodec
 import com.wxmusic.app.core.QqSearchPool
+import com.wxmusic.app.core.RecommendSources
+import com.wxmusic.app.core.Sources
 import com.wxmusic.app.core.QqSign
 import com.wxmusic.app.core.QqEndpoint
 import com.wxmusic.app.core.Quality
@@ -222,6 +224,26 @@ class QqCodecTest {
         // 光滴尺寸随 compact/拖动缩放有正下界
         val dropW = 12f
         assertTrue(dropW * 0.75f > 0f && dropW * 1.15f > dropW)
+    }
+
+    /** v2.2.11：智能续播/推荐跟随默认音源（选源顺序 + 缓存 key 随默认源变化） */
+    @Test fun recommendSources_followDefaultSource() {
+        assertEquals(Src.KUWO, RecommendSources.normalize(Src.KUWO))
+        assertEquals(Src.MIGU, RecommendSources.normalize(Src.MIGU))
+        assertEquals(Src.WANGYI, RecommendSources.normalize(Src.WANGYI))
+        assertEquals(Src.QQ_ACCT, RecommendSources.normalize(Src.QQ_ACCT))
+        assertEquals(Sources.AUTO, RecommendSources.normalize(Sources.AUTO))
+        assertEquals(Sources.AUTO, RecommendSources.normalize(""))
+        assertEquals(Sources.AUTO, RecommendSources.normalize(Src.LOCAL))
+        // 具体源优先，其余按最便宜顺序兜底；auto 用最便宜顺序；QQ 账号不走万象候选
+        assertEquals(listOf(Src.MIGU, Src.KUWO, Src.WANGYI), RecommendSources.candidates(Src.MIGU))
+        assertEquals(listOf(Src.KUWO, Src.MIGU, Src.WANGYI), RecommendSources.candidates(Sources.AUTO))
+        assertEquals(listOf(Src.WANGYI, Src.KUWO, Src.MIGU), RecommendSources.candidates(Src.WANGYI))
+        assertTrue(RecommendSources.candidates(Src.QQ_ACCT).isEmpty())
+        // 缓存 key 含默认源：切换默认源不复用旧缓存
+        val k1 = RecommendSources.cacheKey("seed", Src.KUWO)
+        val k2 = RecommendSources.cacheKey("seed", Src.MIGU)
+        assertTrue(k1 != k2 && k1.endsWith("|kuwo") && k2.endsWith("|migu"))
     }
 
     @Test fun vkey_allNoPermission_returnsNull() {
