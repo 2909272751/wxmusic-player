@@ -999,7 +999,7 @@ private fun SettingsGroup(
                 .graphicsLayer { scaleX = scale; scaleY = scale }
                 .glassSurface(RoundedCornerShape(24.dp)).glassHighlight(RoundedCornerShape(24.dp))
                 .border(1.dp, Color.White.copy(alpha = 0.12f + 0.20f * hl), RoundedCornerShape(24.dp))
-                .pressScale(0.985f, true, onToggle)
+                .pressScale(0.985f, true, onClick = onToggle, pressedOverlay = true)
                 .padding(horizontal = 15.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

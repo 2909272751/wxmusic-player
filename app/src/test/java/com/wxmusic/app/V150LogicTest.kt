@@ -211,9 +211,9 @@ class V150LogicTest {
         assertEquals(0.5f, SheetMotion.dragTo(0.5f, 0f, 0f), 1e-4f)  // 高度 0 不除零/不 NaN
         assertEquals(0f, SheetMotion.dragTo(Float.NaN, 0f, h))
         // 松手吸附（v1.9.0 手感）：下拉超过 14% 屏高（p<0.86）或向下速度 >=600px/s → 收起；否则回弹
-        assertTrue(SheetMotion.shouldCollapse(0.84f, 0f)); assertFalse(SheetMotion.shouldCollapse(0.9f, 0f))
-        assertFalse(SheetMotion.shouldCollapse(0.86f, 0f))            // 恰好 0.86 回弹
-        assertTrue(SheetMotion.shouldCollapse(0.9f, 600f)); assertFalse(SheetMotion.shouldCollapse(0.9f, 599f))
+        assertTrue(SheetMotion.shouldCollapse(0.90f, 0f)); assertFalse(SheetMotion.shouldCollapse(0.93f, 0f))
+        assertFalse(SheetMotion.shouldCollapse(0.92f, 0f))            // 恰好 0.92 回弹（v2.2.8）
+        assertTrue(SheetMotion.shouldCollapse(0.95f, 420f)); assertFalse(SheetMotion.shouldCollapse(0.95f, 419f))
         assertTrue("轻扫短拖也收起", SheetMotion.shouldCollapse(0.99f, 800f))
         assertTrue(SheetMotion.shouldCollapse(0.3f, -800f))          // 已经拉很下，即使往回甩也收起
         assertFalse(SheetMotion.shouldCollapse(1f, 0f))

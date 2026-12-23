@@ -219,6 +219,7 @@ fun MiniPlayerBar(app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifie
     val lyricIdx by app.playback.lyricIndex.collectAsStateWithLifecycle()
     val song = current
     val tint = rememberAlbumColor(song)
+    val haptic = LocalHapticFeedback.current
     // v1.5.1：播放时迷你条第二行显示当前歌词（无歌词/未播放/已还原待播时退回歌名/状态文案）
     val lyricLine: String? = remember(lyricState, lyricIdx, isPlaying) {
         com.wxmusic.app.core.MiniLyric.pick(lyricState.lines.map { it.text }, lyricState.plain, lyricIdx, isPlaying)
@@ -236,6 +237,25 @@ fun MiniPlayerBar(app: WxApp, onExpand: () -> Unit, modifier: Modifier = Modifie
                 .padding(horizontal = 14.dp)
                 .fillMaxWidth()
                 .pressScale(0.985f, true, onExpand)
+                // v2.2.8：迷你条上滑展开（与播放页下拉收起对称）；只消费垂直拖动，不影响点击/进度条/横滑
+                .pointerInput(song.key) {
+                    var acc = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { acc = 0f },
+                        onDragCancel = { acc = 0f },
+                        onDragEnd = {
+                            if (acc <= -40.dp.toPx()) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onExpand()
+                            }
+                            acc = 0f
+                        },
+                        onVerticalDrag = { change, drag ->
+                            change.consume()
+                            acc += drag
+                        }
+                    )
+                }
                 .then(
                     if (haze != null) Modifier.glassHaze(haze, RoundedCornerShape(24.dp), blur = 22.dp, brand = tint)
                         .border(1.2.dp, GlassTokens.borderBrush, RoundedCornerShape(24.dp)).glassHighlight(RoundedCornerShape(24.dp))

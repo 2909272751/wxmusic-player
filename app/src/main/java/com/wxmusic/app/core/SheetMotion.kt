@@ -4,13 +4,13 @@ package com.wxmusic.app.core
  * 全屏播放页下拉收起 / 开合过渡的纯数值逻辑（v1.8.0，JVM 单测覆盖）：
  * p ∈ [0,1]：1 = 完全展开（在屏幕原位），0 = 完全收起（在屏幕下方 heightPx 处）。
  * - 位移/缩放/圆角/透明度都是 p 的连续函数且对 p 先 clamp：任何输入都产出合法值（不会出现负 padding/负透明度）
- * - 松手吸附：下拉超过 35% 高度（p < 0.65）或 向下速度 > 1200 px/s → 收起；否则回弹展开
+ * - 松手吸附：下拉超过 8% 屏高（p < 0.92）或 向下速度 ≥ 420 px/s → 收起；否则回弹展开（v2.2.8）
  */
 object SheetMotion {
-    /** 松手时 p 低于该值（= 下拉超过 14% 屏高）即收起（v1.9.0：0.65 → 0.86，之前 35% 太高“很难划”） */
-    const val COLLAPSE_FRACTION = 0.86f
-    /** 快速下滑轻扫：向下速度达到 600px/s 即收起（v1.9.0：1200 → 600，短距离轻扫也能收） */
-    const val COLLAPSE_VELOCITY = 600f
+    /** 松手时 p 低于该值（= 下拉约 8% 屏高）即收起（v2.2.8：0.86 → 0.92，更易收起） */
+    const val COLLAPSE_FRACTION = 0.92f
+    /** 快速下滑轻扫：向下速度达到 420px/s 即收起（v2.2.8：600 → 420，轻扫更容易触发） */
+    const val COLLAPSE_VELOCITY = 420f
     /** 跟手增益：手指拖动 1px 对应 1.15px 位移（体感更灵敏） */
     const val DRAG_GAIN = 1.15f
     const val MIN_SCALE = 0.93f

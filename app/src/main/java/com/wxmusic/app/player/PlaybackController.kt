@@ -243,6 +243,9 @@ class PlaybackController(private val app: WxApp) {
                 return b.build()
             }
 
+            /** v2.2.8：ForwardingPlayer 的 isCommandAvailable 委托给裸 player；必须覆写，否则 MediaSessionLegacyStub 判定不可点 */
+            override fun isCommandAvailable(command: Int): Boolean = getAvailableCommands().contains(command)
+
             override fun seekToNext() { next() }
             override fun seekToNextMediaItem() { next() }
             override fun seekToPrevious() { previous() }

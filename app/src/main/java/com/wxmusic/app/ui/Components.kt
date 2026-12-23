@@ -69,6 +69,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -101,16 +102,21 @@ import kotlin.math.sin
 /** 按下的弹性缩放点击修饰（列表行、按钮共用） */
 @Composable
 fun Modifier.pressScale(scaleDown: Float = 0.96f, enabled: Boolean = true, onClick: () -> Unit): Modifier =
-    pressScaleImpl(scaleDown, enabled, null, onClick)
+    pressScaleImpl(scaleDown, enabled, null, false, onClick)
+
+/** v2.2.8：带按压高亮的版本（ColorOS 风格按下灰底）；保持原三参签名不变，避免影响既有调用点 */
+@Composable
+fun Modifier.pressScale(scaleDown: Float, enabled: Boolean, onClick: () -> Unit, pressedOverlay: Boolean): Modifier =
+    pressScaleImpl(scaleDown, enabled, null, pressedOverlay, onClick)
 
 /** v2.1.1：可选双击回调（如播放页封面双击播放/暂停）；onClick 仍是单击 */
 @Composable
 fun Modifier.pressScale(scaleDown: Float, enabled: Boolean, onDoubleClick: (() -> Unit)?, onClick: () -> Unit): Modifier =
-    pressScaleImpl(scaleDown, enabled, onDoubleClick, onClick)
+    pressScaleImpl(scaleDown, enabled, onDoubleClick, false, onClick)
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun Modifier.pressScaleImpl(scaleDown: Float, enabled: Boolean, onDoubleClick: (() -> Unit)?, onClick: () -> Unit): Modifier {
+private fun Modifier.pressScaleImpl(scaleDown: Float, enabled: Boolean, onDoubleClick: (() -> Unit)?, pressedOverlay: Boolean, onClick: () -> Unit): Modifier {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     // v1.9.0：更「弹」的按压反馈——欠阻尼弹簧（dampingRatio 0.42），松开时轻微回弹过冲，轻点也有弹性
@@ -118,8 +124,18 @@ private fun Modifier.pressScaleImpl(scaleDown: Float, enabled: Boolean, onDouble
         targetValue = if (pressed && enabled) scaleDown else 1f,
         animationSpec = spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessMedium, visibilityThreshold = 0.001f), label = "pressScale"
     )
+    // v2.2.8：按压态圆角高亮（ColorOS 风格：按下 8–10% 白底渐显，松手淡出）
+    val glow by animateFloatAsState(if (pressed && enabled) 1f else 0f, tween(120), label = "pressGlow")
     // v2.2.3：点击层放在缩放之前（命中区域不受缩放影响），避免小按钮缩放后热区漂移
     return this
+        .then(
+            if (pressedOverlay) Modifier.drawBehind {
+                if (glow > 0.01f) drawRoundRect(
+                    color = Color.White.copy(alpha = 0.09f * glow),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(16.dp.toPx())
+                )
+            } else Modifier
+        )
         .then(
             if (onDoubleClick != null) Modifier.combinedClickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick, onDoubleClick = onDoubleClick)
             else Modifier.clickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick)
@@ -361,7 +377,7 @@ fun GradientButton(text: String, modifier: Modifier = Modifier, enabled: Boolean
     val shape = RoundedCornerShape(50)
     Box(
         modifier = modifier
-            .pressScale(0.95f, enabled, onClick)
+            .pressScale(0.95f, enabled, onClick = onClick, pressedOverlay = true)
             .clip(shape)
             .background(if (enabled) (fill ?: Palette.BrandGradient) else Brush.horizontalGradient(listOf(Color(0xFF2A2A33), Color(0xFF22222B))))
             .border(1.dp, if (enabled) Color(0x33FFFFFF) else Color.Transparent, shape)

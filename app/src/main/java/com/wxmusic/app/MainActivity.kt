@@ -445,7 +445,12 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
         }
 
         // ---------- 详情页覆盖层（专辑 / 歌单 / 榜单 / 歌手 / 本地歌单），覆盖底部导航 ----
-        AnimatedVisibility(visible = dnav.detail != null, enter = slideInHorizontally(tween(260)) { it } + fadeIn(tween(200)), exit = slideOutHorizontally(tween(220)) { it } + fadeOut(tween(160))) {
+        // v2.2.8：详情覆盖层用 ColorOS 风格弹簧转场（进入稍快、返回阻尼更大）
+        AnimatedVisibility(
+            visible = dnav.detail != null,
+            enter = slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)) { it } + fadeIn(tween(170)),
+            exit = slideOutHorizontally(spring(dampingRatio = 0.9f, stiffness = androidx.compose.animation.core.Spring.StiffnessMedium)) { it } + fadeOut(tween(140))
+        ) {
             val tgt = dnav.detail
             if (tgt != null) DetailOverlay(app = app, nav = dnav, target = tgt, onClose = { dnav.close() }, modifier = Modifier.fillMaxSize())
         }
