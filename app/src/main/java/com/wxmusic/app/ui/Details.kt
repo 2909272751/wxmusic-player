@@ -173,7 +173,7 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
         LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), contentPadding = PaddingValues(bottom = 28.dp)) {
             // ---------- 头部：封面 + 标题 + 操作 ----------
             item(key = "dh") {
-                Box(Modifier.fillMaxWidth().heightIn(max = 300.dp).height(if (isLocalList) 240.dp else 300.dp)) {
+                Box(Modifier.fillMaxWidth().heightIn(max = 300.dp).height(if (isLocalList) 224.dp else 300.dp)) {
                     val cover = card.artwork.ifBlank { if (target.kind == DetailKind.ARTIST) target.artist?.avatar.orEmpty() else "" }
                     if (cover.isNotBlank()) {
                         SubcomposeAsyncImage(model = ImageRequest.Builder(ctx).data(cover).crossfade(300).size(480).build(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().graphicsLayerBlur())
@@ -204,29 +204,41 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
                         }
                         Spacer(Modifier.weight(1f))
                         Row(verticalAlignment = Alignment.Bottom) {
-                            Box(Modifier.size(112.dp).clip(if (target.kind == DetailKind.ARTIST) CircleShape else RoundedCornerShape(18.dp)).background(Brush.linearGradient(listOf(Color(0xFF2A2118), Color(0xFF141218)))).border(1.dp, Color(0x26FFFFFF), if (target.kind == DetailKind.ARTIST) CircleShape else RoundedCornerShape(18.dp))) {
+                            Box(Modifier.size(if (isLocalList) 92.dp else 112.dp).clip(if (target.kind == DetailKind.ARTIST) CircleShape else RoundedCornerShape(18.dp)).background(Brush.linearGradient(listOf(Color(0xFF2A2118), Color(0xFF141218)))).border(1.dp, Color(0x26FFFFFF), if (target.kind == DetailKind.ARTIST) CircleShape else RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
                                 val art = card.artwork.ifBlank { target.artist?.avatar.orEmpty() }
                                 if (art.isNotBlank()) SubcomposeAsyncImage(model = ImageRequest.Builder(ctx).data(art).crossfade(200).size(320).build(), contentDescription = card.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                else if (isLocalList) Icon(
+                                    if (com.wxmusic.app.core.MyPlaylist.isSystem(target.playlistId)) Icons.Rounded.Favorite else Icons.AutoMirrored.Rounded.QueueMusic,
+                                    null, tint = if (com.wxmusic.app.core.MyPlaylist.isSystem(target.playlistId)) Palette.Bad else Palette.Accent2,
+                                    modifier = Modifier.size(if (isLocalList) 34.dp else 38.dp)
+                                )
                             }
                             Spacer(Modifier.width(14.dp))
                             Column(Modifier.weight(1f).padding(bottom = 4.dp)) {
                                 val kindLabel: String = when { isLocalList -> "我的歌单"; target.kind == DetailKind.ALBUM -> "专辑"; target.kind == DetailKind.SHEET -> "歌单"; target.kind == DetailKind.TOP -> "榜单"; else -> "歌手" }
                                 Eyebrow(kindLabel, Palette.Accent2)
                                 Spacer(Modifier.height(4.dp))
-                                Text(card.title.ifBlank { "未命名" }, color = Color.White, style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text((if (isLocalList) localPl?.name else null)?.ifBlank { null } ?: card.title.ifBlank { "未命名" }, color = Color.White, style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Spacer(Modifier.height(3.dp))
                                 val meta = buildString {
-                                    if (card.artist.isNotBlank() && card.artist != "歌手") append(card.artist)
-                                    if (card.date.isNotBlank()) { if (isNotEmpty()) append(" · "); append(card.date) }
-                                    val n = if (isLocalList) songs.size else songs.size.takeIf { it > 0 } ?: card.worksNum
-                                    if (n > 0) { if (isNotEmpty()) append(" · "); append("$n 首") }
-                                    if (!isLocalList && target.source.isNotBlank()) append(if (isNotEmpty()) "  ·  " else "").append(Sources.label(target.source))
+                                    if (isLocalList) {
+                                        // v2.2.22：本地歌单计数只显示一次，从歌单实时数据派生（取消收藏后立即变 0 / 空）
+                                        val n = localPl?.songs?.size ?: songs.size
+                                        append(if (n > 0) "$n 首" else "空歌单")
+                                        if (com.wxmusic.app.core.MyPlaylist.isSystem(target.playlistId)) append(" · 0 积分")
+                                    } else {
+                                        if (card.artist.isNotBlank() && card.artist != "歌手") append(card.artist)
+                                        if (card.date.isNotBlank()) { if (isNotEmpty()) append(" · "); append(card.date) }
+                                        val n = songs.size.takeIf { it > 0 } ?: card.worksNum
+                                        if (n > 0) { if (isNotEmpty()) append(" · "); append("$n 首") }
+                                        if (target.source.isNotBlank()) append(if (isNotEmpty()) "  ·  " else "").append(Sources.label(target.source))
+                                    }
                                 }
                                 Text(meta, color = Color(0xCCFFFFFF), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (cacheHint.isNotBlank()) Text(cacheHint, color = Palette.Good, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp))
                             }
                         }
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(if (isLocalList) 16.dp else 12.dp))
                     }
                 }
             }
@@ -354,7 +366,7 @@ private fun PlaylistActionSheet(title: String, subtitle: String, actions: List<P
                 RoundIconButton(size = 32.dp, background = Color(0x0FFFFFFF), onClick = onDismiss) { Icon(Icons.Rounded.Close, "关闭", tint = Palette.TextSecondary, modifier = Modifier.size(17.dp)) }
             }
             Spacer(Modifier.height(12.dp))
-            Column(Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
                 for ((label, act) in actions) {
                     Row(
@@ -462,11 +474,14 @@ fun PlaylistSection(app: WxApp, nav: DiscoverNav, modifier: Modifier = Modifier)
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).combinedPressable(
                         scaleDown = 0.98f,
                         onClick = {
-                            nav.open(DetailTarget(DetailKind.SHEET, CollectionCard(id = pl.id, title = pl.name, artist = "我的歌单 · ${pl.songs.size} 首", artwork = pl.cover, worksNum = pl.songs.size, source = "local"), "local", playlistId = pl.id))
+                            nav.open(DetailTarget(DetailKind.SHEET, CollectionCard(id = pl.id, title = pl.name, artist = "", artwork = pl.cover, worksNum = pl.songs.size, source = "local"), "local", playlistId = pl.id))
                         },
                         onLongClick = {
                             haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                            menuFor = pl
+                            // v2.2.22：没有可用动作时不弹空面板（系统歌单不可改名/删除，且只有 1 个歌单时也无从合并）
+                            val hasActions = !com.wxmusic.app.core.MyPlaylist.isSystem(pl.id) || playlists.size > 1
+                            if (hasActions) menuFor = pl
+                            else app.showToast("「${pl.name}」是系统歌单，不可重命名或删除", true)
                         }
                     ).clip(RoundedCornerShape(18.dp)).background(Palette.Surface).border(1.dp, Palette.Line, RoundedCornerShape(18.dp)).padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically

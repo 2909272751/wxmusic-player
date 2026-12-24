@@ -7,6 +7,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -620,7 +621,8 @@ internal fun BottomSheetHost(onDismiss: () -> Unit, content: @Composable () -> U
             }
         }
     }
-    androidx.compose.ui.window.Dialog(onDismissRequest = close, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+    // v2.2.22：decorFitsSystemWindows=false 让弹窗窗口也拿到 IME/系统栏 insets（否则软键盘会盖住弹层输入框）
+    androidx.compose.ui.window.Dialog(onDismissRequest = close, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Box(Modifier.fillMaxSize()) {
             Box(
                 Modifier.fillMaxSize().graphicsLayer { alpha = progress.value }
@@ -631,10 +633,12 @@ internal fun BottomSheetHost(onDismiss: () -> Unit, content: @Composable () -> U
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .graphicsLayer { translationY = (1f - progress.value.coerceIn(0f, 1f)) * 900f }
                     .clip(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
-                    .background(Brush.verticalGradient(listOf(Color(0xCC1C1915), Color(0xD90E0D11), Color.White.copy(alpha = 0.02f))))
+                    // v2.2.22：弹层底色改为不透明实底（之前 α 0xCC/0xD9 会让底部导航/迷你条透出来，看起来像被遮挡）
+                    .background(Brush.verticalGradient(listOf(Color(0xFF221E19), Color(0xFF101016), Color(0xFF0A0A0E))))
                     .border(1.2.dp, GlassTokens.borderBrush, RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
                     .glassHighlight(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
                     .navigationBarsPadding()
+                    .imePadding()
                     .pointerInput(Unit) {
                         detectVerticalDragGestures(
                             onVerticalDrag = { change, drag ->
@@ -651,7 +655,8 @@ internal fun BottomSheetHost(onDismiss: () -> Unit, content: @Composable () -> U
                 Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp), contentAlignment = Alignment.Center) {
                     Box(Modifier.width(40.dp).height(4.dp).clip(CircleShape).background(Color(0x59FFFFFF)))
                 }
-                content()
+                // v2.2.22：内容容器底部再留 8dp 安全间距（手势导航条/键盘弹起时都留出呼吸位）
+                Box(Modifier.padding(bottom = 8.dp)) { content() }
             }
         }
     }
