@@ -255,13 +255,32 @@ fun MiniPlayerBar(
                 .pressScale(0.985f, true, onExpand)
                 // v2.2.11 补：上滑跟手 —— 迷你条保持原位不动，全屏页从屏幕最底部以 1:1 随手指升起（d=0 时完全在屏幕外、无缩放无透明）
                 .pointerInput(song.key) {
+                    // v2.2.24：误触下拉不再闪播放页 ——
+                    // 1) onDragStart 不再直接 npDragging=true 挂载全屏页；只有向上位移超过 MOUNT_THRESHOLD 才挂载；
+                    // 2) 向下拖动（acc > 0）完全忽略：不消费、不写 npDrag、不挂载；
+                    // 3) 松手 d < RELEASE_THRESHOLD 直接卸载（不播回弹动画，避免任何可见中间态）；
+                    // 4) 回弹初速度换算为进度单位（px/s ÷ screenHPx）且不传负值 —— 之前把 px/s 当 progress/s 传进
+                    //    settleBack，向下快滑会被弹簧“过冲”成 +0.3 的可见半开态再缩回（用户录屏帧 62-66）。
+                    val mountThreshold = 0.03f
+                    val releaseThreshold = 0.05f
                     var acc = 0f
+                    var mounted = false
                     val samples = ArrayDeque<Pair<Long, Float>>()
-                    // v2.2.12：未达阈值回弹到 0（页面滑回屏幕下方）→ 卸载拖动挂载的页面
-                    fun settleBack(d: Float, vUp: Float) {
+                    fun resetGesture() { acc = 0f; samples.clear(); mounted = false }
+                    // 直接卸载（不播动画）
+                    fun unmountNow() {
+                        npDrag?.floatValue = 0f
+                        npVel?.floatValue = 0f
+                        npDragging?.value = false
+                        onNpDragEnd?.invoke(false)
+                    }
+                    // 未达打开阈值：从 d 回弹到 0 并卸载（初速度已是进度/秒）
+                    fun settleBack(d: Float, vUpP: Float) {
                         scope.launch {
-                            androidx.compose.animation.core.animate(initialValue = d, targetValue = 0f, initialVelocity = vUp,
-                                animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.001f)) { v, _ -> npDrag?.floatValue = v }
+                            androidx.compose.animation.core.animate(initialValue = d, targetValue = 0f, initialVelocity = vUpP.coerceAtLeast(0f),
+                                animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.001f)) { v, _ ->
+                                npDrag?.floatValue = v.coerceIn(0f, 1f)
+                            }
                             npDrag?.floatValue = 0f
                             npVel?.floatValue = 0f
                             npDragging?.value = false
@@ -270,42 +289,52 @@ fun MiniPlayerBar(
                     }
                     detectVerticalDragGestures(
                         onDragStart = {
-                            acc = 0f; samples.clear()
-                            npDrag?.floatValue = 0f
-                            npVel?.floatValue = 0f
-                            npDragging?.value = true
+                            acc = 0f; mounted = false; samples.clear()
                             samples.addLast(android.os.SystemClock.uptimeMillis() to 0f)
                         },
                         onDragCancel = {
                             val d = npDrag?.floatValue ?: 0f
-                            acc = 0f; samples.clear()
-                            settleBack(d, 0f)
+                            val wasMounted = mounted
+                            resetGesture()
+                            if (wasMounted && d >= releaseThreshold) settleBack(d, 0f) else unmountNow()
                         },
                         onDragEnd = {
                             val now = android.os.SystemClock.uptimeMillis()
                             val d = npDrag?.floatValue ?: 0f
+                            val wasMounted = mounted
                             val old = samples.firstOrNull { now - it.first >= 80L } ?: samples.firstOrNull()
                             val dt = (((now - (old?.first ?: now)).coerceAtLeast(16L)) / 1000f)
-                            val vUp = if (old != null) (-(acc - old.second) / dt) else 0f
-                            val open = d >= 0.35f || (vUp > 900f && d > 0.08f)
-                            acc = 0f; samples.clear()
-                            if (open) {
-                                // v2.2.12：不在迷你条侧自己动画到 1 —— 先把 npDragging 置 false（页面 layer 改由 p 驱动，p 就是当前 d），
-                                // 再把上滑初速度交给全屏页并 onExpand()；visible 路径从 d 直接 spring 到 1（不重置、不掉回 0、不重播打开动画）
-                                npVel?.floatValue = (vUp / screenHPx).coerceIn(0f, 5f)
+                            val vUpPx = if (old != null) (-(acc - old.second) / dt) else 0f   // px/s，向上为正
+                            resetGesture()
+                            if (!wasMounted || d < releaseThreshold) {
+                                // 几乎没拉动 / 误触：直接卸载，不播回弹动画（没有任何可见中间态）
+                                unmountNow()
+                            } else if (d >= 0.35f || (vUpPx > 900f && d > 0.08f)) {
+                                // 打开：把上滑初速度（进度单位）交给全屏页，visible 路径从当前 d 继续 spring 到 1
+                                npVel?.floatValue = (vUpPx / screenHPx).coerceIn(0f, 5f)
                                 npDragging?.value = false
                                 onExpand()
                             } else {
-                                settleBack(d, vUp)
+                                settleBack(d, (vUpPx / screenHPx).coerceIn(0f, 5f))
                             }
                         },
                         onVerticalDrag = { change, drag ->
-                            change.consume()
                             acc += drag
+                            // 向下拖动（drag>0 → 进度 0）直接忽略：不消费、不挂载、不写 npDrag
+                            val d = (-acc / screenHPx).coerceIn(0f, 1f)
+                            if (!mounted && d < mountThreshold) return@detectVerticalDragGestures
+                            change.consume()
                             val now = android.os.SystemClock.uptimeMillis()
                             samples.addLast(now to acc)
                             while (samples.size > 2 && now - samples.first().first > 140L) samples.removeFirst()
-                            npDrag?.floatValue = (-acc / screenHPx).coerceIn(0f, 1f)
+                            if (!mounted) {
+                                // 首次超过挂载阈值：此时才挂载全屏页并把拖动进度交给它
+                                mounted = true
+                                npVel?.floatValue = 0f
+                                npDrag?.floatValue = 0f
+                                npDragging?.value = true
+                            }
+                            npDrag?.floatValue = d
                         }
                     )
                 }

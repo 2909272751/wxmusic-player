@@ -514,7 +514,12 @@ fun Double.fmtPts(): String = if (this == toLong().toDouble()) toLong().toString
 /** 小号全大写英文字母间距标签（杂志式眉题） */
 @Composable
 fun Eyebrow(text: String, color: Color = Palette.Accent2, modifier: Modifier = Modifier) {
-    Text(text, color = color, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.2.sp, fontWeight = FontWeight.Bold), modifier = modifier)
+    // v2.2.24：眉题一律单行省略（曾出现宽字距英文在窄列里被挤成竖排「NOW / PLAYIN / G」）
+    Text(
+        text, color = color,
+        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.2.sp, fontWeight = FontWeight.Bold),
+        modifier = modifier, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+    )
 }
 
 /** 横向细分割线 */
