@@ -416,7 +416,7 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
                         pageStateHolder.SaveableStateProvider(page) {
                             when (page) {
                                 0 -> SearchPage(
-                                    app = app, ctrl = ctrl, onNavigateSettings = { goTab(2) }, onNavigateLibrary = { goTab(1) },
+                                    app = app, ctrl = ctrl, onNavigateSettings = { goTab(2) },
                                     bottomContentPadding = PaddingValues(0.dp), onRequestQqLogin = { qqLoginOpen = true }
                                 )
                                 1 -> LibraryPage(app = app, bottomContentPadding = PaddingValues(0.dp), onGoSearch = { goTab(0) })

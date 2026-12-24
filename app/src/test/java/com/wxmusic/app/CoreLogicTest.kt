@@ -18,6 +18,7 @@ import com.wxmusic.app.core.RecommendLogic
 import com.wxmusic.app.core.PlaybackRestore
 import com.wxmusic.app.core.PlayMode
 import com.wxmusic.app.core.PlaybackNav
+import com.wxmusic.app.core.ShuffleNav
 import com.wxmusic.app.core.CacheFreshness
 import com.wxmusic.app.core.MyPlaylist
 import com.wxmusic.app.core.PlaybackSnapshot
@@ -851,6 +852,50 @@ class V130LogicTest {
         assertEquals(0, MyPlaylist.merge("pl_a", "pl_a", all).second.added)
     }
 
+        /** v2.2.25：随机播放到一轮末尾自动开新一轮；序列失同步自愈 */
+    @Test fun shuffleNav_endOfRoundAndDesync() {
+        val rnd = kotlin.random.Random(42)
+        // ① size=5、cursor=4（末尾）→ 返回非 null 且 ≠ 当前曲，并以当前曲为首开新一轮
+        val order = listOf(2, 0, 4, 1, 3)
+        val curIdx = order[4]            // 3
+        val st = ShuffleNav.next(5, curIdx, order, 4, rnd)!!
+        assertTrue(st.index != curIdx)
+        assertEquals(5, st.order.size)
+        assertEquals(5, st.order.distinct().size)
+        assertEquals(curIdx, st.order[0])   // 新一轮以当前曲开头
+        assertEquals(1, st.cursor)
+        assertEquals(st.index, st.order[st.cursor])   // 步进后游标指向新的当前曲（order[cursor] == index 不变式）
+        // 继续 4 次走完新一轮：每次都不同、不会越界
+        var o = st.order; var c = st.cursor; var idx = st.index
+        for (k in 0 until 4) {
+            val nx = ShuffleNav.next(5, idx, o, c, rnd)!!
+            assertTrue(nx.index != idx)
+            o = nx.order; c = nx.cursor; idx = nx.index
+        }
+        // 走完一轮后再次 next 又是新一轮（不返回 null）
+        val again = ShuffleNav.next(5, idx, o, c, rnd)!!
+        assertTrue(again.index != idx)
+        // ② 序列失同步（长度不符 / 游标越界 / 游标与当前曲不对应）→ 自愈返回有效且 != 当前曲
+        val d1 = ShuffleNav.next(5, 3, listOf(1, 2), 0, rnd)!!
+        assertTrue(d1.index != 3 && d1.index in 0 until 5 && d1.order.size == 5)
+        val d2 = ShuffleNav.next(5, 3, order, 99, rnd)!!
+        assertTrue(d2.index != 3 && d2.index in 0 until 5)
+        val d3 = ShuffleNav.next(5, 3, order, 0, rnd)!!   // order[0]=2 != 3
+        assertTrue(d3.index != 3 && d3.order.size == 5 && d3.order[0] == 3)
+        // 边界：空队列 / 单曲 / 正常前进一格
+        assertTrue(ShuffleNav.next(0, 0, emptyList(), 0, rnd) == null)
+        assertEquals(0, ShuffleNav.next(1, 0, listOf(0), 0, rnd)!!.index)
+        val mid = ShuffleNav.next(5, 4, listOf(2, 0, 4, 1, 3), 2, rnd)!!
+        assertEquals(1, mid.index); assertEquals(3, mid.cursor)
+        // 上一首：回退一格；开头停当前；失同步自愈
+        val pv = ShuffleNav.prev(5, 1, listOf(2, 0, 4, 1, 3), 3, rnd)!!
+        assertEquals(4, pv.index); assertEquals(2, pv.cursor)
+        val pv0 = ShuffleNav.prev(5, 2, listOf(2, 0, 4, 1, 3), 0, rnd)!!
+        assertEquals(2, pv0.index); assertEquals(0, pv0.cursor)
+        val pvd = ShuffleNav.prev(5, 3, listOf(1, 2), 0, rnd)!!
+        assertEquals(3, pvd.index); assertEquals(0, pvd.cursor); assertEquals(3, pvd.order[0])
+    }
+
         /** v2.2.14：播放地址/ekey 时效与「会员到期」文案归一 */
     @Test fun cacheFreshness_ttlAndVipMessage() {
         assertEquals(30 * 60_000L, CacheFreshness.urlMaxAgeMs("kuwo"))
@@ -895,11 +940,13 @@ class V130LogicTest {
         assertFalse(PlaybackNav.canNext(3, 5, false, 0, -1))
         assertTrue(PlaybackNav.canNext(3, 1, false, 0, -1))
         assertTrue(PlaybackNav.canPrevious(3, 1, false, 0, -1))
-        // 随机模式下按洗牌游标判断
+        // 随机模式（v2.2.25）：只要 size > 1 就允许，到末尾自动开新一轮，不再把系统按钮置灰
         assertTrue(PlaybackNav.canNext(3, 0, true, 3, 0))
-        assertFalse(PlaybackNav.canNext(3, 0, true, 3, 2))
-        assertFalse(PlaybackNav.canPrevious(3, 0, true, 3, 0))
+        assertTrue(PlaybackNav.canNext(3, 0, true, 3, 2))      // 一轮末尾：仍可下一首
+        assertTrue(PlaybackNav.canNext(103, 102, true, 103, 102))
+        assertTrue(PlaybackNav.canPrevious(3, 0, true, 3, 0))
         assertTrue(PlaybackNav.canPrevious(3, 0, true, 3, 1))
+        assertFalse(PlaybackNav.canNext(0, 0, true, 0, 0))
         // 补歌去重：排除已有、本地、空标题与自身重复
         val a = Song(source = Src.KUWO, id = "1", title = "A")
         val b = Song(source = Src.KUWO, id = "2", title = "B")

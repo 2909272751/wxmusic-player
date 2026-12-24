@@ -121,7 +121,6 @@ fun SearchPage(
     app: WxApp,
     ctrl: SearchController,
     onNavigateSettings: () -> Unit,
-    onNavigateLibrary: () -> Unit,
     bottomContentPadding: PaddingValues,
     modifier: Modifier = Modifier,
     onRequestQqLogin: (() -> Unit)? = null
@@ -382,11 +381,8 @@ fun SearchPage(
                     actionText = "重试", onAction = { ctrl.retry(source) }, accent = Palette.Accent2, modifier = Modifier.padding(horizontal = 8.dp)
                 )
             }
-        } else if (searchType == 0 && st.query.isBlank() && display.isEmpty()) {
-            item(key = "idle") {
-                IdleHome(app.store.myPlaylist()?.songs?.size ?: 0, localList, onNavigateLibrary)
-            }
         }
+        // v2.2.25：首页空闲时的「我的歌单 / 已下载」两张快捷入口卡已移除（用户要求删掉）
 
         // ============ 结果列表（单曲） ============
         if (searchType == 0) itemsIndexed(display, key = { _, s -> s.key + "|" + s.recordedAt + "|" + s.title + "|" + s.artist }) { idx, song ->

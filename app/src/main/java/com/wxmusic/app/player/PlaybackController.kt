@@ -17,6 +17,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.wxmusic.app.WxApp
+import com.wxmusic.app.core.ShuffleNav
 import com.wxmusic.app.core.ApiException
 import com.wxmusic.app.core.LrcLine
 import com.wxmusic.app.core.LrcParser
@@ -685,15 +686,17 @@ class PlaybackController(private val app: WxApp) {
         if (q.isEmpty()) return false
         if (!isPendingRestore()) settleHistory()
         val n = nextIndex(q.size, userInitiated)
-        if (n == null) {
+        // v2.2.25：只有「队列真的只有 1 首」才走「尽力补歌 → 不行就重播当前」；队列 >1 时 nextIndex 必然返回不同的下一首
+        // （ORDER 取下一格、SHUFFLE 到末尾自动开新一轮），不能再落到 recoverContinueThen 重播当前。
+        if (n == null || (q.size == 1 && n == _index.value)) {
             if (userInitiated && q.isNotEmpty()) {
-                // v2.2.13：单曲队列点“下一首” → 先尽力补歌（若之前没补成功），再重播当前曲，保证一定切歌
-                Log.i(TAG, "next: no next item (single/short queue), trigger continue then replay current")
+                Log.i(TAG, "next: single-item queue (size=${q.size}), trigger continue then replay current")
                 recoverContinueThen {
                     loadCurrent(autoPlay = true)
                 }
                 return true
             }
+            if (n != null) { _index.value = n; loadCurrent(autoPlay = true); return true }
             return false
         }
         _index.value = n
@@ -775,9 +778,9 @@ class PlaybackController(private val app: WxApp) {
                 }
             }
             PlayMode.SHUFFLE -> {
+                // v2.2.25：一轮放完 → 以当前曲为首开新一轮继续播（不再停播）
                 val n = nextIndex(q.size, userInitiated = false)
                 if (n == null) {
-                    // 一轮放完：停止
                     _isPlaying.value = false
                     onPlayerChanged?.invoke()
                 } else {
@@ -788,38 +791,47 @@ class PlaybackController(private val app: WxApp) {
         }
     }
 
+    /**
+     * 下一首下标（v2.2.25）：
+     * - ORDER / REPEAT_ONE：循环取下一格；
+     * - SHUFFLE：走 [ShuffleNav.next] —— 到一轮末尾自动以当前曲为首开新一轮（不返回 null 触发「重播当前」），
+     *   序列失同步时先重建再取下一首（自愈）；
+     * - size ≤ 1：只有 0 号（队列空返回 null）。
+     */
     private fun nextIndex(size: Int, userInitiated: Boolean): Int? {
-        if (size <= 1) return if (userInitiated && size == 1) _index.value else null
+        if (size <= 0) return null
+        if (size == 1) return 0
         return when (_playMode.value) {
             PlayMode.ORDER, PlayMode.REPEAT_ONE -> (_index.value + 1) % size
             PlayMode.SHUFFLE -> {
-                val ord = _shuffleOrder.value
-                val cur = _shuffleCursor.value
-                if (ord.size == size && cur + 1 < ord.size) {
-                    _shuffleCursor.value = cur + 1
-                    ord[cur + 1]
-                } else null   // 一轮洗牌播放完毕
+                val step = ShuffleNav.next(size, _index.value, _shuffleOrder.value, _shuffleCursor.value)
+                if (step != null) {
+                    _shuffleOrder.value = step.order
+                    _shuffleCursor.value = step.cursor
+                }
+                step?.index
             }
         }
     }
 
     private fun prevIndex(size: Int): Int? {
-        if (size <= 1) return if (size == 1) _index.value else null
+        if (size <= 0) return null
+        if (size == 1) return 0
         return when (_playMode.value) {
             PlayMode.ORDER, PlayMode.REPEAT_ONE -> (_index.value - 1 + size) % size
             PlayMode.SHUFFLE -> {
-                val ord = _shuffleOrder.value
-                val cur = _shuffleCursor.value
-                if (ord.size == size && cur > 0) {
-                    _shuffleCursor.value = cur - 1
-                    ord[cur - 1]
-                } else _index.value
+                val step = ShuffleNav.prev(size, _index.value, _shuffleOrder.value, _shuffleCursor.value)
+                if (step != null) {
+                    _shuffleOrder.value = step.order
+                    _shuffleCursor.value = step.cursor
+                }
+                step?.index
             }
         }
     }
 
     /** [first, 其余乱序] */
-    private fun shuffled(size: Int, first: Int): List<Int> = listOf(first) + (0 until size).filter { it != first }.shuffled()
+    private fun shuffled(size: Int, first: Int): List<Int> = ShuffleNav.shuffled(size, first)
 
     private fun rebuildShuffle(size: Int, around: Int) {
         if (_playMode.value != PlayMode.SHUFFLE) return

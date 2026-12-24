@@ -55,7 +55,6 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
@@ -405,17 +404,7 @@ internal fun ResultSummary(
     }
 }
 
-// ====================================================================== 空闲首页引导
-
-@Composable
-internal fun IdleHome(playlistCount: Int, localList: List<Song>, onNavigateLibrary: () -> Unit) {
-    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            QuickEntry(Modifier.weight(1f), Icons.Rounded.Star, Palette.Bad, "$playlistCount", "我的歌单 · 0 积分", onNavigateLibrary)
-            QuickEntry(Modifier.weight(1f), Icons.Rounded.DownloadDone, Palette.Accent2, "${localList.size}", "已下载 · 0 积分", onNavigateLibrary)
-        }
-    }
-}
+// ====================================================================== 空闲首页引导（v2.2.25 已移除快捷入口卡）
 
 @Composable
 internal fun TipLine(no: String, text: String) {
@@ -425,19 +414,3 @@ internal fun TipLine(no: String, text: String) {
     }
 }
 
-@Composable
-internal fun QuickEntry(modifier: Modifier = Modifier, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, number: String, label: String, onClick: () -> Unit) {
-    Column(
-        modifier = modifier.pressScale(0.96f, true, onClick).glassSurface(RoundedCornerShape(22.dp)).padding(16.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, tint = tint, modifier = Modifier.size(17.dp))
-            Spacer(Modifier.weight(1f))
-            Text("→", color = Palette.TextTertiary, style = MaterialTheme.typography.titleMedium)
-        }
-        Spacer(Modifier.height(14.dp))
-        Text(number, color = Palette.TextPrimary, style = MaterialTheme.typography.displayMedium)
-        Spacer(Modifier.height(2.dp))
-        Text(label, color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1)
-    }
-}
