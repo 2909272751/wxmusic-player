@@ -3,12 +3,14 @@ package com.wxmusic.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,11 +22,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -63,6 +67,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -351,33 +356,148 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
     }
 }
 
-/** v2.2.20：歌单卡片长按菜单（BottomSheetHost 承载，纯文字动作列表） */
+/** v2.2.23：歌单卡片长按菜单——居中卡片弹窗（3 项以内最简洁；不依赖底部 insets，任何字号都不裁切） */
+@Composable
+private fun PlaylistActionDialog(
+    title: String,
+    subtitle: String,
+    actions: List<Pair<String, () -> Unit>>,
+    onDismiss: () -> Unit
+) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    // 0→1 入场（缩放 + 淡入），1→0 退场（稍快），关窗等动画播完再真正 dismiss
+    val progress = remember { Animatable(0f) }
+    var closing by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        progress.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow, visibilityThreshold = 0.001f))
+    }
+    val animateOut: (() -> Unit) -> Unit = { after ->
+        if (!closing) {
+            closing = true
+            scope.launch {
+                progress.animateTo(0f, androidx.compose.animation.core.tween(130, easing = androidx.compose.animation.core.FastOutLinearInEasing))
+                after()
+            }
+        }
+    }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = { animateOut(onDismiss) },
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        val p = progress.value.coerceIn(0f, 1f)
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            // 遮罩
+            Box(
+                Modifier.fillMaxSize().graphicsLayer { alpha = p }
+                    .background(Color.Black.copy(alpha = 0.66f))
+                    .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { animateOut(onDismiss) }
+            )
+            Column(
+                Modifier.fillMaxWidth(0.88f).widthIn(max = 340.dp)
+                    .graphicsLayer {
+                        alpha = p
+                        scaleX = 0.92f + 0.08f * p
+                        scaleY = 0.92f + 0.08f * p
+                        translationY = (1f - p) * 28.dp.toPx()
+                    }
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(Brush.verticalGradient(listOf(Color(0xFF262229), Color(0xFF14131A), Color(0xFF0D0C11))))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(26.dp))
+                    .navigationBarsPadding()
+                    .imePadding()
+            ) {
+                Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 6.dp)) {
+                    Eyebrow("PLAYLIST", Palette.Accent2)
+                    Spacer(Modifier.height(4.dp))
+                    Text(title, style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (subtitle.isNotBlank()) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x14FFFFFF)))
+                // 动作列表：超高时可滚动（字号极大时也不会裁切）
+                // 可用高度按屏幕 82% 估算（居中卡片不依赖 sheet 的 insets），极端字号下动作列表可滚动
+                val maxList = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp * 0.82f - 210.dp).coerceAtLeast(120.dp)
+                Column(Modifier.fillMaxWidth().heightIn(max = maxList).verticalScroll(rememberScrollState())) {
+                    for ((label, act) in actions) {
+                        val danger = label.startsWith("删除")
+                        Row(
+                            Modifier.fillMaxWidth().pressScale(0.985f, true) {
+                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                animateOut { onDismiss(); act() }
+                            }.padding(horizontal = 20.dp, vertical = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                label, color = if (danger) Color(0xFFFF9AA6) else Palette.TextPrimary,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (label != actions.last().first) Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x0FFFFFFF)))
+                    }
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x14FFFFFF)))
+                // 取消（与动作区区分）
+                Row(
+                    Modifier.fillMaxWidth().pressScale(0.985f, true) {
+                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                        animateOut(onDismiss)
+                    }.padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center
+                ) {
+                    Text("取消", color = Palette.TextSecondary, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium))
+                }
+            }
+        }
+    }
+}
+
+/** v2.2.20：歌单卡片长按菜单（弹层版，v2.2.23 起仅用于「合并到其他歌单…」的目标选择列表） */
 @Composable
 private fun PlaylistActionSheet(title: String, subtitle: String, actions: List<Pair<String, () -> Unit>>, onDismiss: () -> Unit) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     BottomSheetHost(onDismiss = onDismiss) {
+        val sheetMax = LocalSheetMaxHeight.current
+        // 头部固定（约 96dp：eyebrow + 单行标题 + 可选副标题 + 间距），其余全给动作列表
+        val listMax = (sheetMax - 112.dp).coerceAtLeast(120.dp)
         Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Eyebrow("PLAYLIST", Palette.Accent2)
                     Spacer(Modifier.height(3.dp))
+                    // 长歌单名：单行省略，绝不把菜单项挤出屏幕
                     Text(title, style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 RoundIconButton(size = 32.dp, background = Color(0x0FFFFFFF), onClick = onDismiss) { Icon(Icons.Rounded.Close, "关闭", tint = Palette.TextSecondary, modifier = Modifier.size(17.dp)) }
             }
-            Spacer(Modifier.height(12.dp))
-            Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+            Spacer(Modifier.height(10.dp))
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = listMax).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 for ((label, act) in actions) {
+                    val danger = label.startsWith("删除")
                     Row(
-                        modifier = Modifier.fillMaxWidth().pressScale(0.98f, true) { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove); onDismiss(); act() }
+                        modifier = Modifier.fillMaxWidth().pressScale(0.98f, true) {
+                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                            onDismiss(); act()
+                        }
                             .clip(RoundedCornerShape(18.dp))
-                            .background(if (label.startsWith("删除")) Palette.Bad.copy(alpha = 0.10f) else Color(0x0DFFFFFF))
-                            .border(1.dp, if (label.startsWith("删除")) Palette.Bad.copy(alpha = 0.4f) else Palette.Line, RoundedCornerShape(18.dp))
-                            .padding(horizontal = 16.dp, vertical = 15.dp),
+                            .background(if (danger) Palette.Bad.copy(alpha = 0.12f) else Color(0x0DFFFFFF))
+                            .border(1.dp, if (danger) Palette.Bad.copy(alpha = 0.45f) else Palette.Line, RoundedCornerShape(18.dp))
+                            .padding(horizontal = 18.dp, vertical = 16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(label, color = if (label.startsWith("删除")) Color(0xFFFFC9D0) else Palette.TextPrimary, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            label, color = if (danger) Color(0xFFFFC9D0) else Palette.TextPrimary,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
@@ -528,7 +648,7 @@ fun PlaylistSection(app: WxApp, nav: DiscoverNav, modifier: Modifier = Modifier)
         // v2.2.20：歌单卡片长按菜单
         menuFor?.let { pl ->
             val isSystem = com.wxmusic.app.core.MyPlaylist.isSystem(pl.id)
-            PlaylistActionSheet(
+            PlaylistActionDialog(
                 title = pl.name,
                 subtitle = "${pl.songs.size} 首" + (if (isSystem) " · 系统歌单" else ""),
                 actions = buildList {

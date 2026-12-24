@@ -36,6 +36,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -605,6 +610,9 @@ fun QualityOptionsList(
  * - 遮罩淡入 + 弹层从底部 spring 滑入；点遮罩 / 下拉 / 返回键关闭；圆角顶 + 拖拽把手
  * - 用全屏宽 Dialog 自绘，不依赖 Experimental Material3 API
  */
+/** v2.2.23：弹层内容可用高度（dp），子内容据此 heightIn(max) + verticalScroll，保证任何屏幕/字号都完整可见 */
+internal val LocalSheetMaxHeight = androidx.compose.runtime.compositionLocalOf { 560.dp }
+
 @Composable
 internal fun BottomSheetHost(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -623,6 +631,7 @@ internal fun BottomSheetHost(onDismiss: () -> Unit, content: @Composable () -> U
     }
     // v2.2.22：decorFitsSystemWindows=false 让弹窗窗口也拿到 IME/系统栏 insets（否则软键盘会盖住弹层输入框）
     androidx.compose.ui.window.Dialog(onDismissRequest = close, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val maxH = (0.90f * androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp).dp
         Box(Modifier.fillMaxSize()) {
             Box(
                 Modifier.fillMaxSize().graphicsLayer { alpha = progress.value }
@@ -631,6 +640,8 @@ internal fun BottomSheetHost(onDismiss: () -> Unit, content: @Composable () -> U
             )
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    // v2.2.23：整体高度封顶为屏高 90%（imePadding 之后剩余空间再被内容区继承），内容区在其内滚动——大字号/长标题绝不裁切最后一项
+                    .heightIn(max = maxH)
                     .graphicsLayer { translationY = (1f - progress.value.coerceIn(0f, 1f)) * 900f }
                     .clip(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
                     // v2.2.22：弹层底色改为不透明实底（之前 α 0xCC/0xD9 会让底部导航/迷你条透出来，看起来像被遮挡）
@@ -655,8 +666,16 @@ internal fun BottomSheetHost(onDismiss: () -> Unit, content: @Composable () -> U
                 Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp), contentAlignment = Alignment.Center) {
                     Box(Modifier.width(40.dp).height(4.dp).clip(CircleShape).background(Color(0x59FFFFFF)))
                 }
-                // v2.2.22：内容容器底部再留 8dp 安全间距（手势导航条/键盘弹起时都留出呼吸位）
-                Box(Modifier.padding(bottom = 8.dp)) { content() }
+                // v2.2.23：内容容器 = 剩余高度，内部可滚动；CompositionLocal 把可用高度告诉子内容
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                val sheetMaxFallback = (maxH - 80.dp).coerceAtLeast(120.dp)
+                BoxWithConstraints(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                    val available = if (constraints.hasBoundedHeight) with(density) { constraints.maxHeight.toDp() } else sheetMaxFallback
+                    CompositionLocalProvider(LocalSheetMaxHeight provides available.coerceAtLeast(120.dp)) {
+                        // 内容本身超高时外层兜底滚动（子内容已自行滚动的场景它不占高度，不会双重滚动）
+                        Column(Modifier.padding(bottom = 8.dp).verticalScroll(rememberScrollState())) { content() }
+                    }
+                }
             }
         }
     }
