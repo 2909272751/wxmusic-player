@@ -118,7 +118,13 @@ fun SongRow(
             .fillMaxWidth()
             .combinedPressable(
                 scaleDown = 0.975f,
-                onClick = { if (selectMode) onToggleSelect?.invoke() else onPlay() },
+                onClick = {
+                    // v2.2.21：行点击统一触觉（多选模式由 onToggleSelect 自己触发）
+                    if (selectMode) onToggleSelect?.invoke() else {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onPlay()
+                    }
+                },
                 onLongClick = if (selectMode) null else onLongPress
             )
             .clip(shape)

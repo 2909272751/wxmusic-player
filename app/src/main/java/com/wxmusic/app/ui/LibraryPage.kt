@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -107,21 +108,24 @@ fun LibraryPage(app: WxApp, bottomContentPadding: PaddingValues, onGoSearch: () 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Eyebrow("YOUR LIBRARY", Palette.Accent2, Modifier.weight(1f))
                     RoundIconButton(size = 38.dp, background = Color(0x0FFFFFFF), border = Palette.Line, onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         scope.launch { app.store.refreshLocal(); app.showToast("已刷新本地文件（${app.store.local.value.size} 首）") }
                     }) { Icon(Icons.Rounded.Refresh, "刷新本地文件", tint = Palette.TextPrimary, modifier = Modifier.size(18.dp)) }
                 }
+                Spacer(Modifier.height(8.dp))
+                // v2.2.21 曲库专项 R1：标题层级收紧（displayMedium 过大压屏），副标题最多 2 行不挤压统计栏
+                Text("我的曲库", style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold), color = Palette.TextPrimary)
+                Spacer(Modifier.height(4.dp))
+                Text("我的歌单与本地文件都可 0 积分播放，离线也能听", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(12.dp))
-                Text("我的曲库", style = MaterialTheme.typography.displayMedium, color = Palette.TextPrimary)
-                Spacer(Modifier.height(6.dp))
-                Text("我的歌单与本地文件都可 0 积分播放，离线也能听", style = MaterialTheme.typography.bodyMedium, color = Palette.TextSecondary)
-                Spacer(Modifier.height(18.dp))
                 // v2.2.18：统计三栏：本地 / 歌单 / 下载任务
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatTile("本地", "${local.size}", Text.fmtSize(local.sumOf { it.localSize }).ifBlank { "0 KB" }, Palette.Accent2, tab == 0, Modifier.weight(1f)) { tab = 0 }
-                    StatTile("歌单", "${playlists.size}", "含我的歌单", Palette.Gold, tab == 1, Modifier.weight(1f)) { tab = 1 }
-                    StatTile("下载", "$activeCount", if (activeCount > 0) "进行中" else "空闲", Palette.Accent, tab == 2, Modifier.weight(1f)) { tab = 2 }
+                // v2.2.21 R3：三张统计卡等高（IntrinsicSize.Min），副文长短不一时底边对齐
+                Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatTile("本地", "${local.size}", Text.fmtSize(local.sumOf { it.localSize }).ifBlank { "0 KB" }, Palette.Accent2, tab == 0, Modifier.weight(1f).fillMaxHeight()) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); tab = 0 }
+                    StatTile("歌单", "${playlists.size}", "含我的歌单", Palette.Gold, tab == 1, Modifier.weight(1f).fillMaxHeight()) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); tab = 1 }
+                    StatTile("下载", "$activeCount", if (activeCount > 0) "进行中" else "空闲", Palette.Accent, tab == 2, Modifier.weight(1f).fillMaxHeight()) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); tab = 2 }
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
             }
         }
 
@@ -141,7 +145,7 @@ fun LibraryPage(app: WxApp, bottomContentPadding: PaddingValues, onGoSearch: () 
                         Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.width(3.dp).height(12.dp).clip(CircleShape).background(Palette.Accent2))
                             Spacer(Modifier.width(8.dp))
-                            Text("${local.size} 首本地文件 · 共 ${Text.fmtSize(local.sumOf { it.localSize })} · Music/${LibraryStore.ALBUM_DIR}/", color = Palette.TextTertiary, style = MaterialTheme.typography.bodySmall)
+                            Text("${local.size} 首本地文件 · 共 ${Text.fmtSize(local.sumOf { it.localSize })} · Music/${LibraryStore.ALBUM_DIR}/", color = Palette.TextTertiary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     itemsIndexed(local, key = { _, s -> "loc-" + s.key }) { idx, song ->
@@ -177,7 +181,7 @@ fun LibraryPage(app: WxApp, bottomContentPadding: PaddingValues, onGoSearch: () 
                         item(key = "taskClear") {
                             Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text("共 ${tasks.size} 个任务", color = Palette.TextTertiary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                Text("清除已完成/失败", color = Palette.Accent2, style = MaterialTheme.typography.labelMedium, modifier = Modifier.clip(CircleShape).pressScale(0.94f, true) { app.downloads.clearFinished() }.padding(horizontal = 10.dp, vertical = 5.dp))
+                                Text("清除已完成/失败", color = Palette.Accent2, style = MaterialTheme.typography.labelMedium, modifier = Modifier.clip(CircleShape).pressScale(0.94f, true) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); app.downloads.clearFinished() }.padding(horizontal = 10.dp, vertical = 5.dp))
                             }
                         }
                     }
@@ -213,22 +217,25 @@ private fun StatTile(label: String, number: String, sub: String, color: Color, s
     val bg by animateColorAsState(if (selected) color.copy(alpha = 0.14f) else Palette.Surface, tween(200), label = "statBg")
     val border by animateColorAsState(if (selected) color.copy(alpha = 0.6f) else Palette.Line, tween(200), label = "statBorder")
     Column(
-        modifier = modifier.pressScale(0.96f, true, onClick).clip(RoundedCornerShape(20.dp)).background(bg).border(1.dp, border, RoundedCornerShape(20.dp)).padding(horizontal = 12.dp, vertical = 12.dp)
+        modifier = modifier.pressScale(0.96f, true, onClick).clip(RoundedCornerShape(16.dp)).background(bg).border(1.dp, border, RoundedCornerShape(16.dp)).padding(horizontal = 11.dp, vertical = 9.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(6.dp).clip(CircleShape).background(color))
             Spacer(Modifier.width(5.dp))
-            Text(label, color = if (selected) Palette.TextPrimary else Palette.TextSecondary, style = MaterialTheme.typography.labelMedium)
+            Text(label, color = if (selected) Palette.TextPrimary else Palette.TextSecondary, style = MaterialTheme.typography.labelMedium, maxLines = 1)
         }
-        Spacer(Modifier.height(8.dp))
-        Text(number, color = if (selected) color else Palette.TextPrimary, style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold))
-        Text(sub, color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), maxLines = 1)
+        Spacer(Modifier.height(5.dp))
+        // 数字大时自动缩字号，小屏三栏不裁切
+        Text(number, color = if (selected) color else Palette.TextPrimary, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(sub, color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 /** 下载任务卡片：封面 + 进度条 + 百分比/速度 + 质量/大小 + 暂停/继续/取消/重试 */
 @Composable
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 private fun DownloadTaskCard(app: WxApp, t: DownloadTask, modifier: Modifier = Modifier) {
+    val haptic = LocalHapticFeedback.current
     val song = t.song
     var qualityOpen by remember(t.key) { mutableStateOf(false) }
     val statusColor = when (t.status) {
@@ -243,13 +250,14 @@ private fun DownloadTaskCard(app: WxApp, t: DownloadTask, modifier: Modifier = M
             .padding(start = 12.dp, end = 10.dp, top = 12.dp, bottom = 12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            CoverImage(song, Modifier.size(52.dp), RoundedCornerShape(13.dp))
-            Spacer(Modifier.width(12.dp))
+            CoverImage(song, Modifier.size(48.dp), RoundedCornerShape(12.dp))
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(song.title, color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(song.artist, color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(5.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                // v2.2.21 曲库专项 R2：音质/状态标签用 FlowRow 自动换行，小屏/大字体不裁切
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     val q = t.quality.lowercase()
                     val req = t.requestedQuality.lowercase()
                     val qc = if (Quality.isLossless(q)) Palette.Good else Palette.Accent2
@@ -286,38 +294,38 @@ private fun DownloadTaskCard(app: WxApp, t: DownloadTask, modifier: Modifier = M
             Row(verticalAlignment = Alignment.CenterVertically) {
                 when (t.status) {
                     DownloadStatus.DOWNLOADING, DownloadStatus.RESOLVING, DownloadStatus.QUEUED -> {
-                        RoundIconButton(size = 36.dp, background = Palette.Warn.copy(alpha = 0.16f), border = Palette.Warn.copy(alpha = 0.5f), onClick = { app.downloads.pause(t.key); app.showToast("已暂停：${song.title}") }) {
+                        RoundIconButton(size = 36.dp, background = Palette.Warn.copy(alpha = 0.16f), border = Palette.Warn.copy(alpha = 0.5f), onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); app.downloads.pause(t.key); app.showToast("已暂停：${song.title}") }) {
                             Icon(Icons.Rounded.Pause, "暂停", tint = Palette.Warn, modifier = Modifier.size(17.dp))
                         }
                         Spacer(Modifier.width(6.dp))
-                        RoundIconButton(size = 36.dp, background = Color(0x0FFFFFFF), border = Palette.LineStrong, onClick = { app.downloads.cancel(t.key) }) {
+                        RoundIconButton(size = 36.dp, background = Color(0x0FFFFFFF), border = Palette.LineStrong, onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); app.downloads.cancel(t.key) }) {
                             Icon(Icons.Rounded.Cancel, "取消", tint = Palette.TextSecondary, modifier = Modifier.size(17.dp))
                         }
                     }
                     DownloadStatus.PAUSED -> {
-                        RoundIconButton(size = 36.dp, background = Palette.Accent2.copy(alpha = 0.16f), border = Palette.Accent2.copy(alpha = 0.5f), onClick = { app.downloads.resume(t.key); app.showToast("继续下载：${song.title}") }) {
+                        RoundIconButton(size = 36.dp, background = Palette.Accent2.copy(alpha = 0.16f), border = Palette.Accent2.copy(alpha = 0.5f), onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); app.downloads.resume(t.key); app.showToast("继续下载：${song.title}") }) {
                             Icon(Icons.Rounded.PlayArrow, "继续", tint = Palette.Accent2, modifier = Modifier.size(17.dp))
                         }
                         Spacer(Modifier.width(6.dp))
-                        RoundIconButton(size = 36.dp, background = Color(0x0FFFFFFF), border = Palette.LineStrong, onClick = { app.downloads.cancel(t.key) }) {
+                        RoundIconButton(size = 36.dp, background = Color(0x0FFFFFFF), border = Palette.LineStrong, onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); app.downloads.cancel(t.key) }) {
                             Icon(Icons.Rounded.Cancel, "取消", tint = Palette.TextSecondary, modifier = Modifier.size(17.dp))
                         }
                     }
                     DownloadStatus.FAILED -> {
-                        RoundIconButton(size = 36.dp, background = Palette.Accent.copy(alpha = 0.16f), border = Palette.Accent.copy(alpha = 0.5f), onClick = { app.downloads.retry(t.key) }) {
+                        RoundIconButton(size = 36.dp, background = Palette.Accent.copy(alpha = 0.16f), border = Palette.Accent.copy(alpha = 0.5f), onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); app.downloads.retry(t.key) }) {
                             Icon(Icons.Rounded.Refresh, "重试", tint = Palette.Accent2, modifier = Modifier.size(17.dp))
                         }
                         Spacer(Modifier.width(6.dp))
-                        RoundIconButton(size = 36.dp, background = Color(0x0FFFFFFF), border = Palette.LineStrong, onClick = { app.downloads.remove(t.key) }) {
+                        RoundIconButton(size = 36.dp, background = Color(0x0FFFFFFF), border = Palette.LineStrong, onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); app.downloads.remove(t.key) }) {
                             Icon(Icons.Rounded.Cancel, "移除", tint = Palette.TextSecondary, modifier = Modifier.size(17.dp))
                         }
                     }
                     DownloadStatus.COMPLETED -> {
-                        RoundIconButton(size = 36.dp, background = Palette.Good.copy(alpha = 0.16f), border = Palette.Good.copy(alpha = 0.5f), onClick = { app.playback.playNow(app.store.findLocalFor(song) ?: song) }) {
+                        RoundIconButton(size = 36.dp, background = Palette.Good.copy(alpha = 0.16f), border = Palette.Good.copy(alpha = 0.5f), onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); app.playback.playNow(app.store.findLocalFor(song) ?: song) }) {
                             Icon(Icons.Rounded.PlayArrow, "播放本地文件", tint = Palette.Good, modifier = Modifier.size(17.dp))
                         }
                         Spacer(Modifier.width(6.dp))
-                        RoundIconButton(size = 36.dp, background = Color(0x0FFFFFFF), border = Palette.LineStrong, onClick = { app.downloads.remove(t.key) }) {
+                        RoundIconButton(size = 36.dp, background = Color(0x0FFFFFFF), border = Palette.LineStrong, onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); app.downloads.remove(t.key) }) {
                             Icon(Icons.Rounded.Cancel, "移除记录", tint = Palette.TextSecondary, modifier = Modifier.size(17.dp))
                         }
                     }
@@ -352,7 +360,8 @@ private fun DownloadTaskCard(app: WxApp, t: DownloadTask, modifier: Modifier = M
                                     if (status == DownloadStatus.DOWNLOADING && t.speedBps > 0) append(" · ${Text.fmtSize(t.speedBps)}/s")
                                     if (status == DownloadStatus.PAUSED) append(" · 已暂停")
                                 },
-                                color = if (status == DownloadStatus.PAUSED) Palette.Warn else Palette.TextSecondary, style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+                                color = if (status == DownloadStatus.PAUSED) Palette.Warn else Palette.TextSecondary, style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -450,8 +459,9 @@ fun ConfirmDialog(title: String, message: String, confirmText: String, danger: B
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 GhostButton("取消", Modifier.weight(1f), color = Palette.TextPrimary, onClick = { onDismiss() })
                 if (danger) {
+                    val hapticD = LocalHapticFeedback.current
                     Box(
-                        modifier = Modifier.weight(1f).pressScale(0.95f, true, onConfirm).clip(CircleShape).background(Palette.Bad).padding(vertical = 10.dp),
+                        modifier = Modifier.weight(1f).pressScale(0.95f, true) { hapticD.performHapticFeedback(HapticFeedbackType.TextHandleMove); onConfirm() }.clip(CircleShape).background(Palette.Bad).padding(vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) { Text(confirmText, color = Color.White, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)) }
                 } else {

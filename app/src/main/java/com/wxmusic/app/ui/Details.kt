@@ -9,6 +9,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -109,6 +110,7 @@ class DiscoverNav {
 @Composable
 fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: () -> Unit, modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     var loading by remember(target) { mutableStateOf(true) }
     var error by remember(target) { mutableStateOf<String?>(null) }
     var errorAuth by remember(target) { mutableStateOf(false) }
@@ -147,6 +149,10 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
         } catch (e: Exception) { error = "加载失败：${e.message ?: "请检查网络"}，可点重试" }
         loading = false
     }
+    // v2.2.21：本地歌单不用快照 —— 歌单数据一变化（如点心形取消收藏）行立即消失（animateItem 淡出）
+    LaunchedEffect(localPl?.id, localPl?.songs) {
+        if (target.playlistId.isNotBlank()) songs = localPl?.songs ?: emptyList()
+    }
     fun loadMore() {
         if (target.kind != DetailKind.ARTIST || isEnd || loadingMore || loading) return
         loadingMore = true
@@ -167,7 +173,7 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
         LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), contentPadding = PaddingValues(bottom = 28.dp)) {
             // ---------- 头部：封面 + 标题 + 操作 ----------
             item(key = "dh") {
-                Box(Modifier.fillMaxWidth().height(300.dp)) {
+                Box(Modifier.fillMaxWidth().heightIn(max = 300.dp).height(if (isLocalList) 240.dp else 300.dp)) {
                     val cover = card.artwork.ifBlank { if (target.kind == DetailKind.ARTIST) target.artist?.avatar.orEmpty() else "" }
                     if (cover.isNotBlank()) {
                         SubcomposeAsyncImage(model = ImageRequest.Builder(ctx).data(cover).crossfade(300).size(480).build(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().graphicsLayerBlur())
@@ -180,17 +186,20 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
                             }
                             Spacer(Modifier.weight(1f))
                             if (selectMode && isLocalList) {
-                                Text("已选 ${selectedKeys.value.size} 首", color = Color.White, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
-                                Spacer(Modifier.width(10.dp))
-                                ActionPillDark("全选") { selectedKeys.value = songs.map { it.key }.toSet() }
+                                val allSelected = songs.isNotEmpty() && selectedKeys.value.size >= songs.size
+                                Text("已选 ${selectedKeys.value.size} 首", color = Color.White, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"), maxLines = 1)
+                                Spacer(Modifier.width(8.dp))
+                                ActionPillDark(if (allSelected) "取消全选" else "全选") { selectedKeys.value = if (allSelected) emptySet() else songs.map { it.key }.toSet() }
                                 Spacer(Modifier.width(8.dp))
                                 ActionPillDark("删除", danger = true, enabled = selectedKeys.value.isNotEmpty()) { confirmRemove = true }
                             }
                             if (!selectMode && isLocalList) {
-                                // 本地歌单：重命名 + 删除（二次确认）
-                                RoundIconButton(size = 40.dp, background = Color(0x33FFFFFF), onClick = { renameOpen = true }) { Icon(Icons.Rounded.Edit, "重命名歌单", tint = Color.White, modifier = Modifier.size(18.dp)) }
-                                Spacer(Modifier.width(8.dp))
-                                ConfirmDeletePlaylistButton(app = app) { app.store.deletePlaylist(target.playlistId); app.showToast("已删除歌单"); onClose() }
+                                // 本地歌单：重命名 + 删除（二次确认）；v2.2.21：「我的歌单」不显示（不可改名/删除）
+                                if (com.wxmusic.app.core.MyPlaylist.canModify(target.playlistId)) {
+                                    RoundIconButton(size = 40.dp, background = Color(0x33FFFFFF), onClick = { renameOpen = true }) { Icon(Icons.Rounded.Edit, "重命名歌单", tint = Color.White, modifier = Modifier.size(18.dp)) }
+                                    Spacer(Modifier.width(8.dp))
+                                    ConfirmDeletePlaylistButton(app = app) { app.store.deletePlaylist(target.playlistId); app.showToast("已删除歌单"); onClose() }
+                                }
                             }
                         }
                         Spacer(Modifier.weight(1f))
@@ -231,11 +240,13 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
             }
             // ---------- 操作条：播放全部 / 加入队列 / 加入歌单 / 下载全部 ----------
             item(key = "dactions") {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // v2.2.21 曲库专项 R2：窄屏/大字体下操作条可横向滚动，4 个按钮不再被裁切
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
-                        Modifier.weight(1f).clip(CircleShape).background(Palette.BrandGradient).pressScale(0.95f, true) {
+                        Modifier.clip(CircleShape).background(Palette.BrandGradient).pressScale(0.95f, true) {
+                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                             if (songs.isNotEmpty()) { app.playback.playFrom(songs, 0); app.showToast("播放全部：${songs.size} 首") } else app.showToast("列表为空", true)
-                        }.padding(vertical = 11.dp),
+                        }.padding(horizontal = 16.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Rounded.PlayArrow, "播放全部", tint = Palette.Ink, modifier = Modifier.size(18.dp))
@@ -263,7 +274,7 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
                         actionText = "重试", onAction = { reload++ }, accent = Palette.Warn
                     ) else ErrorState(title = "加载失败", message = error ?: "", onRetry = { reload++ })
                 }
-                songs.isEmpty() -> item(key = "dempty") { StateMessage(title = if (isLocalList) "歌单还是空的" else "暂无歌曲", subtitle = if (isLocalList) "在歌曲行或专辑/歌单页点「加入歌单」即可添加" else "换个内容试试", icon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = Palette.TextTertiary, modifier = Modifier.size(28.dp)) }, accent = Palette.Accent2) }
+                songs.isEmpty() -> item(key = "dempty") { StateMessage(title = if (isLocalList) "歌单还是空的" else "暂无歌曲", subtitle = if (isLocalList) (if (com.wxmusic.app.core.MyPlaylist.isSystem(target.playlistId)) "点歌曲行尾的 ♡ 即可收藏到这里；也可在专辑/歌单页点「加入歌单」" else "在歌曲行或专辑/歌单页点「加入歌单」即可添加") else "换个内容试试", icon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = Palette.TextTertiary, modifier = Modifier.size(28.dp)) }, accent = Palette.Accent2) }
                 else -> itemsIndexed(songs, key = { i, s -> "ds-$i-${s.key}" }) { idx, song ->
                     SongRow(
                         app = app, song = song, index = idx, recorded = app.store.isRecorded(song.source, song.id),
@@ -274,10 +285,15 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
                         selectMode = selectMode,
                         selected = song.key in selectedKeys.value,
                         onToggleSelect = {
+                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                             val cur = selectedKeys.value
                             selectedKeys.value = if (song.key in cur) cur - song.key else cur + song.key
                         },
-                        onLongPress = if (isLocalList) ({ selectMode = true; selectedKeys.value = setOf(song.key) }) else null,
+                        onLongPress = if (isLocalList) ({
+                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                            selectMode = true
+                            selectedKeys.value = setOf(song.key)
+                        }) else null,
                         onPlay = { app.playback.playFrom(songs, idx) },
                         onToggleRecord = { app.toggleRecord(song) },
                         onDownload = { app.downloads.enqueue(song, app.songPrefs[song.key] ?: app.settings.state.value.downloadQuality) },
@@ -339,9 +355,10 @@ private fun PlaylistActionSheet(title: String, subtitle: String, actions: List<P
             }
             Spacer(Modifier.height(12.dp))
             Column(Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
                 for ((label, act) in actions) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().pressScale(0.98f, true) { onDismiss(); act() }
+                        modifier = Modifier.fillMaxWidth().pressScale(0.98f, true) { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove); onDismiss(); act() }
                             .clip(RoundedCornerShape(18.dp))
                             .background(if (label.startsWith("删除")) Palette.Bad.copy(alpha = 0.10f) else Color(0x0DFFFFFF))
                             .border(1.dp, if (label.startsWith("删除")) Palette.Bad.copy(alpha = 0.4f) else Palette.Line, RoundedCornerShape(18.dp))
@@ -359,21 +376,29 @@ private fun PlaylistActionSheet(title: String, subtitle: String, actions: List<P
 /** v2.2.18：深色/危险样式的小胶囊（多选工具条用） */
 @Composable
 private fun ActionPillDark(text: String, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val fg = when { !enabled -> Color(0x66FFFFFF); danger -> Color(0xFFFFC9D0); else -> Color.White }
     Box(
         Modifier.clip(CircleShape)
             .background(if (danger) Palette.Bad.copy(alpha = if (enabled) 0.85f else 0.35f) else Color(0x2EFFFFFF))
             .border(1.dp, if (danger) Palette.Bad.copy(alpha = 0.9f) else Color(0x44FFFFFF), CircleShape)
-            .pressScale(0.93f, enabled, onClick)
-            .padding(horizontal = 11.dp, vertical = 7.dp),
+            .pressScale(0.93f, enabled) {
+                if (enabled) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .padding(horizontal = 13.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center
-    ) { Text(text, color = fg, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1) }
+    ) { Text(text, color = fg, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), maxLines = 1) }
 }
 
 @Composable
 private fun ActionPill(text: String, onClick: () -> Unit) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     Box(
-        Modifier.clip(CircleShape).background(Color(0x14FFFFFF)).border(1.dp, Palette.LineStrong, CircleShape).pressScale(0.93f, true, onClick).padding(horizontal = 10.dp, vertical = 9.dp),
+        Modifier.clip(CircleShape).background(Color(0x14FFFFFF)).border(1.dp, Palette.LineStrong, CircleShape).pressScale(0.93f, true) {
+            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+            onClick()
+        }.padding(horizontal = 10.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center
     ) { Text(text, color = Palette.TextPrimary, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), maxLines = 1) }
 }
@@ -384,6 +409,7 @@ private fun Modifier.graphicsLayerBlur(): Modifier = this.blur(28.dp)
 
 @Composable
 fun PlaylistSection(app: WxApp, nav: DiscoverNav, modifier: Modifier = Modifier) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val playlists by app.store.playlists.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var creating by remember { mutableStateOf(false) }
@@ -395,9 +421,12 @@ fun PlaylistSection(app: WxApp, nav: DiscoverNav, modifier: Modifier = Modifier)
     var deleteFor by remember { mutableStateOf<com.wxmusic.app.core.LocalPlaylist?>(null) }
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("我的歌单 · ${playlists.size}", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text("我的歌单 · ${playlists.size}", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                if (playlists.size > 1) Text("长按歌单卡片可重命名 / 合并 / 删除", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), maxLines = 1)
+            }
             Row(
-                Modifier.clip(CircleShape).background(Palette.Accent.copy(alpha = 0.18f)).border(1.dp, Palette.Accent.copy(alpha = 0.5f), CircleShape).pressScale(0.93f, true) { creating = true; newName = "" }.padding(horizontal = 10.dp, vertical = 5.dp),
+                Modifier.clip(CircleShape).background(Palette.Accent.copy(alpha = 0.18f)).border(1.dp, Palette.Accent.copy(alpha = 0.5f), CircleShape).pressScale(0.93f, true) { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove); creating = true; newName = "" }.padding(horizontal = 10.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(Icons.Rounded.Add, "新建歌单", tint = Palette.Accent2, modifier = Modifier.size(14.dp))
@@ -419,7 +448,7 @@ fun PlaylistSection(app: WxApp, nav: DiscoverNav, modifier: Modifier = Modifier)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GradientButton("创建", Modifier.weight(1f)) {
-                        val pl = app.store.createPlaylist(newName.ifBlank { "我的歌单" }); creating = false; app.showToast("已创建歌单《${pl.name}》")
+                        val pl = app.store.createPlaylist(newName.trim().ifBlank { "新歌单" }); creating = false; app.showToast("已创建歌单《${pl.name}》")
                     }
                     GhostButton("取消", Modifier.weight(1f)) { creating = false }
                 }
@@ -430,22 +459,24 @@ fun PlaylistSection(app: WxApp, nav: DiscoverNav, modifier: Modifier = Modifier)
         } else {
             for (pl in playlists) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).combinedPressable(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).combinedPressable(
                         scaleDown = 0.98f,
                         onClick = {
                             nav.open(DetailTarget(DetailKind.SHEET, CollectionCard(id = pl.id, title = pl.name, artist = "我的歌单 · ${pl.songs.size} 首", artwork = pl.cover, worksNum = pl.songs.size, source = "local"), "local", playlistId = pl.id))
                         },
-                        onLongClick = { menuFor = pl }
+                        onLongClick = {
+                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                            menuFor = pl
+                        }
                     ).clip(RoundedCornerShape(18.dp)).background(Palette.Surface).border(1.dp, Palette.Line, RoundedCornerShape(18.dp)).padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val isSystem = com.wxmusic.app.core.MyPlaylist.isSystem(pl.id)
-                    Box(Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(Brush.linearGradient(listOf(Color(0xFF2A2118), Color(0xFF141218))))) {
+                    // v2.2.21 曲库专项 R2：封面 56→52dp、圆角 14→12dp，与歌曲行 60dp 封面 / 18dp 卡片形成比例层级
+                    Box(Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(listOf(Color(0xFF2A2118), Color(0xFF141218)))), contentAlignment = Alignment.Center) {
                         if (pl.cover.isNotBlank()) SubcomposeAsyncImage(model = ImageRequest.Builder(LocalContext.current).data(pl.cover).crossfade(200).size(180).build(), contentDescription = pl.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         // v2.2.18：「我的歌单」专用封面（心形）
-                        else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Icon(if (isSystem) Icons.Rounded.Favorite else Icons.AutoMirrored.Rounded.QueueMusic, null, tint = if (isSystem) Palette.Bad else Palette.Accent2, modifier = Modifier.size(24.dp))
-                        }
+                        else Icon(if (isSystem) Icons.Rounded.Favorite else Icons.AutoMirrored.Rounded.QueueMusic, null, tint = if (isSystem) Palette.Bad else Palette.Accent2, modifier = Modifier.size(22.dp))
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -458,12 +489,15 @@ fun PlaylistSection(app: WxApp, nav: DiscoverNav, modifier: Modifier = Modifier)
                     }
                     // 重命名（v1.4.0）；v2.2.18：「我的歌单」不可重命名/删除
                     if (!isSystem) {
-                        RoundIconButton(size = 38.dp, background = Color(0x0FFFFFFF), border = Palette.Line, onClick = { renaming = pl }) {
+                        RoundIconButton(size = 38.dp, background = Color(0x0FFFFFFF), border = Palette.Line, onClick = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove); renaming = pl }) {
                             Icon(Icons.Rounded.Edit, "重命名歌单", tint = Palette.TextSecondary, modifier = Modifier.size(17.dp))
                         }
                     }
-                    Spacer(Modifier.width(6.dp))
-                    RoundIconButton(size = 38.dp, background = Palette.Accent.copy(alpha = 0.18f), border = Palette.Accent.copy(alpha = 0.5f), onClick = { if (pl.songs.isNotEmpty()) { app.playback.playFrom(pl.songs, 0); app.showToast("播放歌单《${pl.name}》") } }) {
+                    Spacer(Modifier.width(4.dp))
+                    RoundIconButton(size = 38.dp, background = Palette.Accent.copy(alpha = 0.18f), border = Palette.Accent.copy(alpha = 0.5f), onClick = {
+                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                        if (pl.songs.isNotEmpty()) { app.playback.playFrom(pl.songs, 0); app.showToast("播放歌单《${pl.name}》") }
+                    }) {
                         Icon(Icons.Rounded.PlayArrow, "播放歌单", tint = Palette.Accent2, modifier = Modifier.size(19.dp))
                     }
                 }
@@ -530,6 +564,7 @@ fun PlaylistSection(app: WxApp, nav: DiscoverNav, modifier: Modifier = Modifier)
 
 @Composable
 fun PlaylistPickerDialog(app: WxApp, songs: List<Song>, onDismiss: () -> Unit) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val playlists by app.store.playlists.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var creating by remember { mutableStateOf(false) }
@@ -549,6 +584,7 @@ fun PlaylistPickerDialog(app: WxApp, songs: List<Song>, onDismiss: () -> Unit) {
                 for (pl in playlists.sortedBy { if (com.wxmusic.app.core.MyPlaylist.isSystem(it.id)) 0 else 1 }) {
                     Row(
                         Modifier.fillMaxWidth().pressScale(0.97f, true) {
+                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                             val n = app.store.addToPlaylist(pl.id, songs)
                             app.showToast(if (n > 0) "已添加 $n 首到《${pl.name}》" else "这些歌已在《${pl.name}》中", n == 0)
                             onDismiss()
@@ -556,7 +592,8 @@ fun PlaylistPickerDialog(app: WxApp, songs: List<Song>, onDismiss: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)).background(Brush.linearGradient(listOf(Color(0xFF2A2118), Color(0xFF141218)))), contentAlignment = Alignment.Center) {
-                            Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = Palette.Accent2, modifier = Modifier.size(20.dp))
+                            val sys = com.wxmusic.app.core.MyPlaylist.isSystem(pl.id)
+                            Icon(if (sys) Icons.Rounded.Favorite else Icons.AutoMirrored.Rounded.QueueMusic, null, tint = if (sys) Palette.Bad else Palette.Accent2, modifier = Modifier.size(20.dp))
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
@@ -582,7 +619,7 @@ fun PlaylistPickerDialog(app: WxApp, songs: List<Song>, onDismiss: () -> Unit) {
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             GradientButton("创建并添加", Modifier.weight(1f)) {
-                                val pl = app.store.createPlaylist(newName.ifBlank { "我的歌单" })
+                                val pl = app.store.createPlaylist(newName.trim().ifBlank { "新歌单" })
                                 val n = app.store.addToPlaylist(pl.id, songs)
                                 app.showToast("已新建《${pl.name}》并添加 $n 首")
                                 onDismiss()

@@ -422,8 +422,13 @@ fun GhostButton(text: String, modifier: Modifier = Modifier, color: Color = Pale
 fun RoundIconButton(modifier: Modifier = Modifier, size: Dp = 44.dp, background: Color = Color(0x0FFFFFFF), border: Color = Color.Transparent, onClick: () -> Unit, content: @Composable () -> Unit) {
     // 触控区至少 44dp，视觉尺寸仍为 size（紧凑行内 34dp 图标也能轻松点中）
     val touch = maxOf(size, 44.dp)
+    // v2.2.21：所有圆形图标按钮统一触觉反馈（与 SongRow 行内按钮一致）
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     Box(
-        modifier = modifier.size(touch).pressScale(0.88f, true, onClick),
+        modifier = modifier.size(touch).pressScale(0.88f, true) {
+            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+            onClick()
+        },
         contentAlignment = Alignment.Center
     ) {
         Box(

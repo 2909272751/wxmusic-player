@@ -235,10 +235,10 @@ fun SearchPage(
             }
         }
 
-        // ============ 来源选择（选源省积分） ============
+        // ============ 来源选择（v2.2.21：来源名+积分并入标题行，「设为默认」并入 chips 行，去掉重复描述行） ============
         item(key = "sources") {
             Column(Modifier.padding(horizontal = 20.dp)) {
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Eyebrow("SEARCH SOURCE", Palette.TextTertiary, Modifier.weight(1f))
                     val def = Sources.def(source)
@@ -246,11 +246,14 @@ fun SearchPage(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(6.dp).clip(CircleShape).background(Color(sourceColor(source))))
                             Spacer(Modifier.width(5.dp))
-                            Text("${def.label} · 约 ${def.points.fmtPts()} 积分/次", color = Palette.TextSecondary, style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                if (def.key == Sources.AUTO) "多源 · 约 ${def.points.fmtPts()} 分/次" else "${def.label} · 约 ${def.points.fmtPts()} 分/次",
+                                color = Palette.TextSecondary, style = MaterialTheme.typography.labelMedium, maxLines = 1
+                            )
                         }
                     }
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -284,49 +287,38 @@ fun SearchPage(
                     } else {
                         MoreSourcesChip("管理", selected = false) { onNavigateSettings() }
                     }
-                }
-                Spacer(Modifier.height(10.dp))
-                val def = Sources.def(source)
-                if (def != null && !def.maintaining) {
-                    // v2.1.0：只保留必要信息（来源计价），去掉营销式描述
-                    val desc = when (def.key) {
-                        Sources.AUTO -> "酷我 + 网易云 + 咪咕"
-                        Src.QQ_ACCT -> "官方直连 · 0 积分"
-                        else -> ""
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(desc, color = Palette.TextTertiary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), lineHeight = 17.sp)
-                        if (source != "auto" && settings.defaultSource != source) {
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                "设为默认", color = Palette.Accent2, style = MaterialTheme.typography.labelMedium,
-                                modifier = Modifier.clip(CircleShape).border(1.dp, Palette.Accent2.copy(alpha = 0.4f), CircleShape)
-                                    .pressScale(0.92f, true) {
-                                        app.settings.update { it.copy(defaultSource = source) }
-                                        app.showToast("已将「${Sources.label(source)}」设为默认来源")
-                                    }.padding(horizontal = 11.dp, vertical = 5.dp)
-                            )
-                        }
+                    // v2.2.21：「设为默认」移入本行，不再单独占一行
+                    if (source != "auto" && settings.defaultSource != source) {
+                        Box(
+                            Modifier.clip(CircleShape).border(1.dp, Palette.Accent2.copy(alpha = 0.45f), CircleShape)
+                                .pressScale(0.92f, true) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    app.settings.update { it.copy(defaultSource = source) }
+                                    app.showToast("已将「${Sources.label(source)}」设为默认来源")
+                                }.padding(horizontal = 11.dp, vertical = 7.dp),
+                            contentAlignment = Alignment.Center
+                        ) { Text("设为默认", color = Palette.Accent2, style = MaterialTheme.typography.labelMedium, maxLines = 1) }
                     }
                 }
+                Spacer(Modifier.height(6.dp))
             }
         }
 
         // ============ 最近搜索（仅在未输入关键词且有历史时展示） ============
         if (st.query.isBlank() && settings.searchHistory.isNotEmpty()) item(key = "recent") {
             Column(Modifier.padding(horizontal = 20.dp)) {
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.History, null, tint = Palette.TextTertiary, modifier = Modifier.size(13.dp))
                     Spacer(Modifier.width(5.dp))
                     Eyebrow("RECENT", Palette.TextTertiary, Modifier.weight(1f))
                     Text("清空", color = Palette.TextTertiary, style = MaterialTheme.typography.labelMedium, modifier = Modifier.pressScale(0.92f, true) { app.settings.clearSearchHistory() }.padding(4.dp))
                 }
-                Spacer(Modifier.height(10.dp))
-                FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(Modifier.height(6.dp))
+                FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (h in settings.searchHistory) HotChip(h, highlighted = false) { ctrl.updateQuery(h); doSearch(h) }
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(10.dp))
             }
         }
 

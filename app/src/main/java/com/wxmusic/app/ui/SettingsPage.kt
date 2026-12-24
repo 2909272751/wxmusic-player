@@ -438,6 +438,19 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                         }
                         }
                     }
+                    // v2.2.21 P0：这两个弹窗之前在按钮里只置了状态，却没有任何地方渲染 → 点了没反应
+                    if (showQr) com.wxmusic.app.ui.QqLoginDialog(
+                        app = app,
+                        onDismiss = { showQr = false },
+                        onLoggedIn = { showQr = false; app.showToast("QQ 音乐已登录") },
+                        initialMode = 0
+                    )
+                    if (showCookie) com.wxmusic.app.ui.QqLoginDialog(
+                        app = app,
+                        onDismiss = { showCookie = false },
+                        onLoggedIn = { showCookie = false; app.showToast("QQ 音乐已登录") },
+                        initialMode = 1
+                    )
                 }
             }
         }

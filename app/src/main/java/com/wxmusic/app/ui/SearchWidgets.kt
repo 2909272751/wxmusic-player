@@ -324,10 +324,11 @@ internal fun HotChip(text: String, highlighted: Boolean, onClick: () -> Unit) {
             .clip(shape)
             .background(if (highlighted) Palette.Accent.copy(alpha = 0.16f) else Color(0x08FFFFFF))
             .border(1.dp, if (highlighted) Palette.Accent.copy(alpha = 0.55f) else Palette.Line, shape)
-            .padding(horizontal = 13.dp, vertical = 7.dp),
+            // v2.2.21：历史 chip 高度略降（7dp → 5dp），首屏更紧凑
+            .padding(horizontal = 12.dp, vertical = 5.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(text, color = if (highlighted) Palette.Accent2 else Palette.TextPrimary.copy(alpha = 0.86f), style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium, fontSize = 12.5.sp), maxLines = 1)
+        Text(text, color = if (highlighted) Palette.Accent2 else Palette.TextPrimary.copy(alpha = 0.86f), style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium, fontSize = 12.sp), maxLines = 1)
     }
 }
 
