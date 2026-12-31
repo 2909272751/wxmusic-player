@@ -54,10 +54,15 @@ class DiscoverRepository(
      * - 网络不可用/超时 → 提示检查网络后重试
      * - 其他 → 带上游原因，提示稍后重试
      */
-    private fun fail(e: Throwable, what: String): Nothing {
+    private fun fail(e: Throwable, what: String): Nothing = fail(e, what, qqSource = false)
+
+    private fun fail(e: Throwable, what: String, qqSource: Boolean): Nothing {
         when (e) {
             is DiscoverError -> throw e
             is ApiException -> throw when {
+                // v2.3.2：QQ 账号音源/QQ 搜索的鉴权错误 = QQ 未登录/过期，不能误报成「万象 API Key 无效」
+                e.isAuth && (qqSource || what.contains("QQ")) -> DiscoverError(
+                    "QQ 音乐登录已失效", "请到「设置 → QQ 音乐账号」重新扫码或粘贴 Cookie 后重试（QQ 账号音源 0 积分）", auth = true, cause2 = e)
                 e.isAuth -> DiscoverError("API Key 无效", "请到「设置」填写有效的万象数据 API Key 后重试", auth = true, cause2 = e)
                 e.msg.contains("网络") || e.msg.contains("超时") || e.msg.contains("连接") ->
                     DiscoverError("网络不可用", "${e.msg}（$what）", offline = true, cause2 = e)
@@ -108,7 +113,7 @@ class DiscoverRepository(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                fail(e, if (type == SearchType.ALBUM) "搜索 QQ 专辑" else "搜索 QQ 歌单")
+                fail(e, if (type == SearchType.ALBUM) "搜索 QQ 专辑" else "搜索 QQ 歌单", qqSource = true)
             }
             if (out.isNotEmpty()) put(key, out)
             return@withContext Fetched(out, false)
@@ -132,7 +137,7 @@ class DiscoverRepository(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                fail(e, "搜索 QQ 歌手")
+                fail(e, "搜索 QQ 歌手", qqSource = true)
             }
             if (out.isNotEmpty()) put(key, out)
             return@withContext Fetched(out, false)
@@ -169,7 +174,7 @@ class DiscoverRepository(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                fail(e, what)
+                fail(e, what, qqSource = true)
             }
             if (d.songs.isNotEmpty()) put(key, d, detailTtl)
             return@withContext Fetched(d, false)
@@ -196,7 +201,7 @@ class DiscoverRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            fail(e, "加载 QQ 热门歌单")
+            fail(e, "加载 QQ 热门歌单", qqSource = true)
         }
         if (out.isNotEmpty()) put(key, out)
         Fetched(out, false)
@@ -275,7 +280,8 @@ class DiscoverRepository(
         val key = "$singerMid|$singerName"
         val st = qqArtistCursors.getOrPut(key) { QqArtistCursor() }
         val cred = requireQqCred()
-        qqArtistMutex.withLock {
+        // v2.3.2：切片/头卡计数/是否结束都在锁内算（st.songs 是共享 ArrayList，释放锁后并发「加载更多」会 clear+addAll → 之前 subList 可能 CME/越界）
+        val (slice, total, isEnd) = qqArtistMutex.withLock {
             var guard = 0
             val target = page * com.wxmusic.app.core.QqArtistPager.PAGE_SIZE
             while (!st.exhausted && st.songs.size < target && guard < com.wxmusic.app.core.QqArtistPager.MAX_SCAN_PAGES) {
@@ -289,10 +295,10 @@ class DiscoverRepository(
                 st.nextPageStart = pg.nextPageStart
                 st.exhausted = com.wxmusic.app.core.QqArtistPager.isExhausted(pg.nextPage, pg.nextPageStart)
             }
+            val sl = com.wxmusic.app.core.QqArtistPager.slice(st.songs, page)
+            Triple(sl, st.songs.size, sl.isEmpty() || com.wxmusic.app.core.QqArtistPager.isEnd(st.songs, page, st.exhausted))
         }
-        val slice = com.wxmusic.app.core.QqArtistPager.slice(st.songs, page)
-        val card = CollectionCard(id = singerMid, title = singerName, artist = "歌手", artwork = QqDiscoverCodec.singerArt(singerMid), worksNum = st.songs.size, source = Src.QQ_ACCT)
-        val isEnd = slice.isEmpty() || com.wxmusic.app.core.QqArtistPager.isEnd(st.songs, page, st.exhausted)
+        val card = CollectionCard(id = singerMid, title = singerName, artist = "歌手", artwork = QqDiscoverCodec.singerArt(singerMid), worksNum = total, source = Src.QQ_ACCT)
         return CollectionDetail(card = card, songs = slice, isEnd = isEnd, page = page)
     }
 
@@ -301,7 +307,7 @@ class DiscoverRepository(
         val key = "works|${artist.source}|${artist.id}|$page"
         get(key)?.let { return@withContext Fetched(it as CollectionDetail, true) }
         if (artist.source == Src.QQ_ACCT) {
-            val d = try { qqArtistWorks(artist.id, artist.name, page) } catch (e: CancellationException) { throw e } catch (e: Throwable) { fail(e, "加载歌手「${artist.name}」的作品") }
+            val d = try { qqArtistWorks(artist.id, artist.name, page) } catch (e: CancellationException) { throw e } catch (e: Throwable) { fail(e, "加载歌手「${artist.name}」的作品", qqSource = true) }
             if (d.songs.isNotEmpty()) put(key, d, detailTtl)
             return@withContext Fetched(d, false)
         }

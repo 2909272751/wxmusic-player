@@ -144,18 +144,40 @@ class QqAccount(app: Context, private val client: QqClient) {
     }
 
     /** 校验登录态并带出昵称/VIP 文案；返回是否有效 */
+    /**
+     * 校验登录态并带出昵称/VIP 文案；返回是否有效。
+     * v2.3.2：只有服务端明确判定凭证无效才 markExpired；网络/超时/服务异常不清凭证、不误报「登录态已失效」
+     * （之前冷启动离线校验会把正常凭证标成失效，用户被引导重新扫码）。
+     */
     suspend fun verifyAndEnrich(): Boolean {
         val cur = ensureFresh() ?: return false
-        val (ok, nick, vip) = withContext(Dispatchers.IO) { client.checkLogin(cur) }
-        if (_credential.value !== cur) return false   // v2.3.0 审计 #7：校验期间已退出登录
-        if (ok) {
-            val merged = cur.copy(nickname = nick.ifBlank { cur.nickname }, vipText = vip.ifBlank { cur.vipText })
-            if (merged != cur) persist(merged)
-            _status.value = "登录有效"
-            return true
+        val res: Triple<Boolean, String, String>? = try {
+            withContext(Dispatchers.IO) { client.checkLogin(cur) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: com.wxmusic.app.core.QqCheckException) {
+            null
         }
-        markExpired("登录态已失效，请重新登录")
-        return false
+        val outcome = com.wxmusic.app.core.QqLoginCheck.classify(parseOk = res?.first == true, networkFailed = res == null)
+        if (_credential.value !== cur) return false   // v2.3.0 审计 #7：校验期间已退出登录
+        when (outcome) {
+            com.wxmusic.app.core.QqLoginCheck.Outcome.VALID -> {
+                val (_, nick, vip) = res!!
+                val merged = cur.copy(nickname = nick.ifBlank { cur.nickname }, vipText = vip.ifBlank { cur.vipText })
+                if (merged != cur) persist(merged)
+                _status.value = "登录有效"
+                return true
+            }
+            com.wxmusic.app.core.QqLoginCheck.Outcome.NETWORK -> {
+                // 网络/超时/服务异常：凭证保留，不误报失效
+                _status.value = "网络异常，暂时无法校验 QQ 登录（凭证保留，稍后自动重试）"
+                return false
+            }
+            com.wxmusic.app.core.QqLoginCheck.Outcome.INVALID -> {
+                markExpired("登录态已失效，请重新登录")
+                return false
+            }
+        }
     }
 
     /**

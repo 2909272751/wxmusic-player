@@ -121,7 +121,15 @@ class KuwoClient(
             val url = "$base?f=web&user=0&source=${encodeParam(SOURCE)}&type=convert_url_with_sign&rid=${encodeParam(rid)}&br=$br"
             val body = try {
                 val req = Request.Builder().url(url).header("User-Agent", UA).header("Accept", "application/json").get().build()
-                client.newCall(req).execute().use { r -> if (!r.isSuccessful) return@use null; r.body?.string() }
+                // v2.3.2：原 execute() 阻塞调用不感知协程取消（快速切歌/换搜索词时酷我请求仍在飞最多 10s）→ 可取消 await
+                val call = client.newCall(req)
+                kotlinx.coroutines.suspendCancellableCoroutine<okhttp3.Response?> { cont ->
+                    cont.invokeOnCancellation { runCatching { call.cancel() } }
+                    call.enqueue(object : okhttp3.Callback {
+                        override fun onFailure(call: okhttp3.Call, e: IOException) { if (cont.isActive) cont.resumeWith(Result.success(null)) }
+                        override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) { if (cont.isActive) cont.resumeWith(Result.success(response)) else response.close() }
+                    })
+                }?.use { r -> if (!r.isSuccessful) return@use null; r.body?.string() }
             } catch (e: IOException) {
                 null
             }

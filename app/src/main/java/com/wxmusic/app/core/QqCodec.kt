@@ -440,3 +440,28 @@ object QqCodec {
         else -> null
     }
 }
+
+/** v2.3.2：QQ 登录校验遇到「网络/服务异常」时抛出（区别于凭证确实无效）—— 上层不得据此清除凭证 */
+class QqCheckException(msg: String, cause: Throwable? = null) : Exception(msg, cause)
+
+/**
+ * v2.3.2：QQ 登录校验结果分类（纯逻辑，JVM 单测覆盖）。
+ * 之前 `QqClient.checkLogin` 把所有异常都变成 Triple(false) → 上层把它当「凭证无效」并 logout/标记失效（离线时把好凭证删掉）。
+ * 现在：只有服务端明确返回「未登录/无效」才判 INVALID；网络/超时/服务异常一律 NETWORK（保留凭证）。
+ */
+object QqLoginCheck {
+    enum class Outcome { VALID, INVALID, NETWORK }
+
+    /** 依据 checkLogin 的 parseUserInfo 结果 + 是否抛了网络异常分类 */
+    fun classify(parseOk: Boolean, networkFailed: Boolean): Outcome = when {
+        networkFailed -> Outcome.NETWORK
+        parseOk -> Outcome.VALID
+        else -> Outcome.INVALID
+    }
+
+    /** 失败时是否应清除本地凭证（只有服务端明确判定无效才清） */
+    fun shouldLogout(outcome: Outcome): Boolean = outcome == Outcome.INVALID
+
+    /** 失败时是否应把状态标记为「登录已失效」 */
+    fun shouldMarkExpired(outcome: Outcome): Boolean = outcome == Outcome.INVALID
+}

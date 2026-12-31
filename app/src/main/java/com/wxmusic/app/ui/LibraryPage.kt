@@ -191,9 +191,10 @@ fun LibraryPage(app: WxApp, bottomContentPadding: PaddingValues, onGoSearch: () 
             message = "《${s.title}》- ${s.artist}\n将从手机中永久删除该音频文件（${Text.fmtSize(s.localSize)}），删除后只能在线播放。",
             confirmText = "删除", danger = true,
             onConfirm = {
-                val ok = app.store.deleteLocal(s)
+                // v2.3.2：deleteLocal 里是 MediaStore 同步 IPC + 元数据落盘 → 移到 IO 线程，不再卡主线程
                 pendingDeleteLocal = null
                 scope.launch {
+                    val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.store.deleteLocal(s) }
                     app.store.refreshLocal()
                     app.showToast(if (ok) "已删除本地文件：${s.title}" else "删除失败，文件可能已被移除", !ok)
                 }

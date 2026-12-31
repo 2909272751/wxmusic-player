@@ -155,9 +155,16 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
         if (target.kind != DetailKind.ARTIST || isEnd || loadingMore || loading) return
         loadingMore = true
         scope.launch {
-            safeRun { target.artist?.let { app.discover.artistWorks(it, page + 1) } ?: app.discover.detail(DetailKind.ARTIST, target.source, target.card, page + 1) }
-                .onSuccess { r -> val d = r.value; val keys = songs.map { it.key }.toHashSet(); songs = songs + d.songs.filter { keys.add(it.key) }; isEnd = d.isEnd; page++ }
-            loadingMore = false
+            // v2.3.2：失败/取消时 loadingMore 之前不会复位 → 按钮永远停在「加载中…」且无提示；改 try/finally + 失败 toast
+            try {
+                val res = safeRun { target.artist?.let { app.discover.artistWorks(it, page + 1) } ?: app.discover.detail(DetailKind.ARTIST, target.source, target.card, page + 1) }
+                res.onSuccess { r -> val d = r.value; val keys = songs.map { it.key }.toHashSet(); songs = songs + d.songs.filter { keys.add(it.key) }; isEnd = d.isEnd; page++ }
+                    .onFailure { e -> if (e !is kotlinx.coroutines.CancellationException) app.showToast(e.message ?: "加载更多失败，请重试", true) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } finally {
+                loadingMore = false
+            }
         }
     }
 

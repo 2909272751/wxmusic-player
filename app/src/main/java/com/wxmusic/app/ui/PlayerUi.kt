@@ -720,7 +720,9 @@ private fun NowPlayingContent(
                     }
                     Spacer(Modifier.width(8.dp))
                     // v2.2.18：心形收藏（= 加入/移出「我的歌单」），与系统流体云心形同一语义
-                    val fav = app.store.isRecorded(song.source, song.id)
+                    // v2.3.2：订阅歌单变化（之前是命令式读 store，暂停时点 ♥ 后图标不会重组刷新，要等别的状态变化）
+                    val plsState by app.store.playlists.collectAsStateWithLifecycle()
+                    val fav = remember(plsState, song.key) { plsState.any { pl -> pl.songs.any { it.source == song.source && it.id == song.id } } }
                     val favScale = remember { Animatable(1f) }
                     val heartScope = rememberCoroutineScope()
                     RoundIconButton(size = 40.dp, background = if (fav) Palette.Bad.copy(alpha = 0.18f) else Color(0x1FFFFFFF), border = if (fav) Palette.Bad.copy(alpha = 0.5f) else Color(0x1FFFFFFF), onClick = {

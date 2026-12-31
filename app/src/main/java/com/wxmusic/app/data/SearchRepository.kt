@@ -42,7 +42,9 @@ class SearchRepository(
     var qqAccountRef: QqAccount? = null
     private val qqAcc: QqAccount? get() = qqAccountRef ?: qqAccount
     /** QQ 搜索翻页游标：query → (页码 → next_page_start) */
-    private val qqNextStart = HashMap<String, HashMap<Int, JsonObject>>()
+    // v2.3.2：QQ 翻页游标会被多个 IO 协程并发读写（自动搜索 / 加载更多）→ 改并发安全容器，复合操作加锁
+    private val qqNextStart = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.ConcurrentHashMap<Int, JsonObject>>()
+    private val qqNextStartLock = Any()
     /** 最近一次 QQ 播放是否发生了降级（UI 据此 toast 提示） */
     @Volatile var lastQqDowngrade: String? = null
     companion object {
@@ -338,15 +340,23 @@ class SearchRepository(
         val cred = qqAcc?.let { if (it.isLoggedIn) it.ensureFresh() else null }
         val root = client.search(query, page, pageStart, cred)
         val pg = QqCodec.parseSearch(root, page)
-        if (page == 1) qqNextStart.remove(query) else qqNextStart[query]?.remove(page)
-        pg.nextPageStart?.let { ns -> qqNextStart.getOrPut(query) { HashMap() }[page + 1] = ns }
+        synchronized(qqNextStartLock) {
+            if (page == 1) qqNextStart.remove(query) else qqNextStart[query]?.remove(page)
+            pg.nextPageStart?.let { ns ->
+                qqNextStart[query]?.put(page + 1, ns) ?: run {
+                    val m = java.util.concurrent.ConcurrentHashMap<Int, JsonObject>()
+                    m[page + 1] = ns
+                    qqNextStart[query] = m
+                }
+            }
+        }
         for (s in pg.songs) rememberSong(s)
         return SearchLogic.merge(query, listOf(Src.QQ_ACCT to pg.songs))
     }
 
     /** QQ 音乐翻到下一页（page ≥ 2） */
     suspend fun searchQqNext(query: String, page: Int): List<Song> {
-        val start = qqNextStart[query]?.get(page)
+        val start = synchronized(qqNextStartLock) { qqNextStart[query]?.get(page) }
         return searchQq(query, page, start)
     }
 
@@ -363,7 +373,7 @@ class SearchRepository(
     /** 单源搜索（用户选源以节省积分：酷我/咪咕/JOOX/B站 0.5 积分，网易云/酷狗/汽水 1 积分；QQ 账号音源 0 积分） */
     suspend fun searchSingle(source: String, query: String): List<Song> {
         if (source == Src.QQ_ACCT) {
-            val next = qqNextStart[query]?.get(1)
+            val next = synchronized(qqNextStartLock) { qqNextStart[query]?.get(1) }
             return searchQq(query, 1, next)
         }
         ledger.addSearch(source)

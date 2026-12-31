@@ -339,8 +339,11 @@ class QqClient(
             QqCodec.parseUserInfo(root)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: ApiException) {
+            if (e.isAuth) Triple(false, "", "")          // 服务端明确说未登录/凭证无效
+            else throw com.wxmusic.app.core.QqCheckException(e.msg, e)   // v2.3.2：网络/超时/服务异常 ≠ 凭证无效
         } catch (e: Exception) {
-            Triple(false, "", "")
+            throw com.wxmusic.app.core.QqCheckException(e.message ?: "网络异常", e)
         }
     }
 

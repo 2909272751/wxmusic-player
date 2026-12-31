@@ -91,7 +91,8 @@ fun SearchPage(
 
     // 来源选择：初始为设置里的默认音源（仅启用来源）；切换后立即按新来源重搜（若有查询词）
     // v2.0.0：默认/选择的来源被关闭时自动回落「自动」
-    var source by remember { mutableStateOf(Sources.effectiveDefaultSource(ctrl.selectedSource, settings.enabledSources)) }
+    // v2.3.2：外部（QQ 登录成功）改了 ctrl.selectedSource 时要同步到本页（之前只用初始值，结果头显示旧来源）
+    var source by remember(ctrl.selectedSource) { mutableStateOf(Sources.effectiveDefaultSource(ctrl.selectedSource, settings.enabledSources)) }
     val homeSources = remember(settings.sourceOrder, settings.enabledSources) { Sources.homeSources(settings.sourceOrder, settings.enabledSources) }
     LaunchedEffect(settings.enabledSources) {
         if (settings.enabledSources.none { it == source }) {
@@ -279,7 +280,8 @@ fun SearchPage(
         if (searchType != 0) {
             // 专辑 / 歌单 / 歌手 结果（由 DiscoverSection 负责请求与渲染）
             item(key = "discoverResults") {
-                DiscoverResults(app = app, type = searchType, query = st.query.ifBlank { settings.searchHistory.firstOrNull().orEmpty() }, source = source)
+                // v2.3.2：不再在输入框为空时拿「最近历史」去偷偷搜索（之前清空输入会显示历史词的专辑结果）；空词由 DiscoverResults 显示引导态
+                DiscoverResults(app = app, type = searchType, query = st.query, source = source)
             }
         }
 

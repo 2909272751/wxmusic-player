@@ -490,7 +490,13 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
         QueueSheet(app = app, visible = queueOpen, onDismiss = { queueOpen = false })
 
         // ---------- QQ 音乐账号登录（首次切到 QQ账号 来源且未登录时弹出） ----------
-        if (qqLoginOpen) com.wxmusic.app.ui.QqLoginDialog(app, onDismiss = { qqLoginOpen = false }, onLoggedIn = { if (app.repo.qqLoggedIn()) ctrl.searchOnlineFromRecords("qq_acct") })
+        if (qqLoginOpen) com.wxmusic.app.ui.QqLoginDialog(app, onDismiss = { qqLoginOpen = false }, onLoggedIn = {
+            if (app.repo.qqLoggedIn()) {
+                // v2.3.2：登录成功后结果来自 QQ 账号音源 → 把控制器里的来源也切到 qq_acct（否则结果头/重试/设为默认仍显示旧来源）
+                ctrl.selectedSource = com.wxmusic.app.core.Src.QQ_ACCT
+                ctrl.searchOnlineFromRecords("qq_acct")
+            }
+        })
 
         // ---------- Toast ----------
         ToastHost(

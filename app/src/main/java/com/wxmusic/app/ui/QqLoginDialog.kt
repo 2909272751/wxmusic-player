@@ -266,8 +266,12 @@ fun QqLoginDialog(app: WxApp, onDismiss: () -> Unit, onLoggedIn: () -> Unit, ini
                             onDismiss()
                         } else {
                             val st = app.qqAccount.status.value
-                            cookieError = if (st.isNotBlank()) "$st（Cookie 可能已过期，请重新从浏览器复制）" else "验证失败：Cookie 无效或已过期，请重新获取"
-                            app.qqAccount.logout()   // 验证失败则清除无效凭证
+                            // v2.3.2：网络异常导致校验失败时保留刚导入的凭证（不清除），提示稍后重试
+                            val netErr = st.contains("网络异常")
+                            cookieError = if (netErr) "网络异常，暂时无法校验（Cookie 已保存，可稍后在设置里点「校验 / 刷新」）"
+                                else if (st.isNotBlank()) "$st（Cookie 可能已过期，请重新从浏览器复制）"
+                                else "验证失败：Cookie 无效或已过期，请重新获取"
+                            if (!netErr) app.qqAccount.logout()   // 仅服务端明确判定无效才清除凭证
                         }
                     }
                 }

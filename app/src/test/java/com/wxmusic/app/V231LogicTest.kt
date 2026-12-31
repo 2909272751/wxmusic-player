@@ -7,6 +7,7 @@ import com.wxmusic.app.core.ListRules
 import com.wxmusic.app.core.MediaExtrasCodec
 import com.wxmusic.app.data.PointLedger
 import com.wxmusic.app.core.PostHandle
+import com.wxmusic.app.core.QqLoginCheck
 import com.wxmusic.app.core.Song
 import com.wxmusic.app.core.Src
 import com.wxmusic.app.core.Text
@@ -187,7 +188,24 @@ class V231LogicTest {
         assertFalse(PostHandle.useSigned(true, null, null))
     }
 
-    // ------------------------------------------------------------ Deep link / MediaExtrasCodec
+    // ------------------------------------------------------------ QQ login check classification (v2.3.2)
+
+    @Test fun qqLoginCheck_networkErrorMustNotInvalidateCredential() {
+        assertEquals(QqLoginCheck.Outcome.VALID, QqLoginCheck.classify(parseOk = true, networkFailed = false))
+        assertEquals(QqLoginCheck.Outcome.INVALID, QqLoginCheck.classify(parseOk = false, networkFailed = false))   // 服务端明确未登录
+        assertEquals(QqLoginCheck.Outcome.NETWORK, QqLoginCheck.classify(parseOk = false, networkFailed = true))    // 超时/DNS/服务异常
+        // 只有明确 INVALID 才清凭证 / 标记失效；NETWORK 必须保留凭证
+        assertTrue(QqLoginCheck.shouldLogout(QqLoginCheck.Outcome.INVALID))
+        assertTrue(QqLoginCheck.shouldMarkExpired(QqLoginCheck.Outcome.INVALID))
+        assertFalse(QqLoginCheck.shouldLogout(QqLoginCheck.Outcome.NETWORK))
+        assertFalse(QqLoginCheck.shouldMarkExpired(QqLoginCheck.Outcome.NETWORK))
+        assertFalse(QqLoginCheck.shouldLogout(QqLoginCheck.Outcome.VALID))
+        assertFalse(QqLoginCheck.shouldMarkExpired(QqLoginCheck.Outcome.VALID))
+        // 即使网络失败但（理论上）parseOk=true，也按 NETWORK 处理
+        assertEquals(QqLoginCheck.Outcome.NETWORK, QqLoginCheck.classify(parseOk = true, networkFailed = true))
+    }
+
+        // ------------------------------------------------------------ Deep link / MediaExtrasCodec
 
     @Test fun deepLink_likeAndLyricsPrefixes() {
         assertTrue(MediaExtrasCodec.isLikeDeepLink(MediaExtrasCodec.RATING_URI_LIKE))
