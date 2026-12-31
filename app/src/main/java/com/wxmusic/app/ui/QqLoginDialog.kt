@@ -102,7 +102,7 @@ fun QqLoginDialog(app: WxApp, onDismiss: () -> Unit, onLoggedIn: () -> Unit, ini
                     app.qqAccount.save(cred)
                     app.showToast("QQ 音乐登录成功")
                     // 拉取昵称 / 校验
-                    launch { runCatching { app.qqAccount.verifyAndEnrich() } }
+                    launch { com.wxmusic.app.core.runCatchingCancellable { app.qqAccount.verifyAndEnrich() } }
                     onLoggedIn()
                     onDismiss()
                 }

@@ -659,7 +659,8 @@ private fun NowPlayingContent(
         if (song != null && song.artwork.isNotBlank()) {
             val ctx = LocalContext.current
             val local = remember(song.artwork) { app.store.coverFile(song) }
-            val model: Any = remember(song.artwork, local.exists()) { if (local.exists() && local.length() > 0) local else song.artwork }
+            // v2.3.1 审计：local.exists() 原先写在 remember 的 key 表达式里 → 每次重组都在主线程做文件 stat；改为只算一次
+            val model: Any = remember(song.artwork) { if (local.exists() && local.length() > 0) local else song.artwork }
             coil.compose.SubcomposeAsyncImage(
                 model = ImageRequest.Builder(ctx).data(model).crossfade(500).size(240).build(),
                 contentDescription = null,

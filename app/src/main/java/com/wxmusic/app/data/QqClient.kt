@@ -97,7 +97,8 @@ class QqClient(
             val r = postSigned(payload, cookie, referer)
             val code = ((r["req_0"] as? JsonObject)?.get("code") as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
             val topCode = (r["code"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
-            if (code != 0 || topCode != 0) throw ApiException(code.takeIf { it != 0 } ?: topCode, "签名通道返回 code=$code")
+            // v2.3.1：决策抽到纯逻辑 PostHandle.useSigned（JVM 单测覆盖），行为与原判断一致
+            if (!com.wxmusic.app.core.PostHandle.useSigned(true, code, topCode)) throw ApiException(code.takeIf { it != 0 } ?: topCode, "签名通道返回 code=$code")
             r
         } catch (e: CancellationException) {
             throw e

@@ -118,7 +118,6 @@ class SearchRepository(
         }
         // 请求键归一：用「实际请求链的第一个档位」（例如酷狗没有母带：偏好母带与 FLAC 实际都从 hires/flac 开始 → 共用一次请求与缓存）
         val song = songCache["$source|$id"]
-        val effAvail = if (song != null && source != Src.QQ_ACCT) com.wxmusic.app.core.QualityPlan.effectiveAvailable(source, song.qualities) else emptyList()
         val chainHead = if (song != null && source != Src.QQ_ACCT) com.wxmusic.app.core.QualityPlan.plan(preferredQuality, song.qualities, source).firstOrNull() else preferredQuality.lowercase()
         val key = cacheKey(source, id, chainHead ?: preferredQuality.lowercase())
         val deferred = synchronized(urlInFlight) {

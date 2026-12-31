@@ -97,7 +97,7 @@ fun QueueSheet(app: WxApp, visible: Boolean, onDismiss: () -> Unit) {
         else progress.animateTo(0f, spring(dampingRatio = 1f, stiffness = Spring.StiffnessMedium, visibilityThreshold = 0.001f))
     }
     LaunchedEffect(visible, index, queue.size) {
-        if (visible && index in queue.indices) runCatching { listState.animateScrollToItem((index - 2).coerceAtLeast(0).coerceAtMost(queue.size - 1)) }
+        if (visible && index in queue.indices) com.wxmusic.app.core.runCatchingCancellable { listState.animateScrollToItem((index - 2).coerceAtLeast(0).coerceAtMost(queue.size - 1)) }
     }
     // v1.7.0：不用早退 return —— 用 if 包裹全部 UI（组合槽位稳定；state/effect 已在上面无条件调用）
     if (visible || progress.value > 0.001f) {
@@ -117,7 +117,8 @@ fun QueueSheet(app: WxApp, visible: Boolean, onDismiss: () -> Unit) {
                 // 位移用 graphicsLayer（不参与布局；即便动画值过冲也不会出现负 padding）
                 .graphicsLayer { translationY = (1f - progress.value) * heightPx }
                 .clip(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
-                .background(Brush.verticalGradient(listOf(Color(0xCC1A1712), Color(0xD90D0C10), Color.White.copy(alpha = 0.02f))))
+                // v2.3.1 遮挡审计：队列面板改不透明实底（与 BottomSheetHost 一致：半透明会让底下导航栏/播放页透出来）
+                .background(Brush.verticalGradient(listOf(Color(0xFF221D17), Color(0xFF101016), Color(0xFF0A0A0E))))
                 .border(1.2.dp, GlassTokens.borderBrush, RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
                 .glassHighlight(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
                 .navigationBarsPadding()

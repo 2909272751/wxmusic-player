@@ -1,5 +1,7 @@
 package com.wxmusic.app.data
 
+import com.wxmusic.app.core.runCatchingCancellable
+
 import com.wxmusic.app.core.ApiException
 import com.wxmusic.app.core.ArtistCard
 import com.wxmusic.app.core.CollectionCard
@@ -210,22 +212,22 @@ class DiscoverRepository(
     private suspend fun qqCollections(keyword: String, type: String): List<CollectionCard> {
         val q = requireQq()
         // 歌单：未登录时官方关键词搜索不可用（匿名返回空），回退歌单广场（匿名可用，不报错）；专辑：与旧行为一致要求登录
-        val cred = if (type == SearchType.ALBUM) requireQqCred() else runCatching { requireQqCred() }.getOrNull()
+        val cred = if (type == SearchType.ALBUM) requireQqCred() else runCatchingCancellable { requireQqCred() }.getOrNull()
         val out = LinkedHashMap<String, CollectionCard>()
         if (type == SearchType.ALBUM) {
             // v2.2.17：先用官方 desktop 专辑搜索（search_type=2）；失败再用 smartbox + 单曲聚合兜底
-            if (cred != null) runCatching { QqDiscoverCodec.albumsFromSearch(q.searchAlbums(keyword, 1, cred)) }.getOrNull()?.forEach { out.putIfAbsent(it.id, it) }
+            if (cred != null) runCatchingCancellable { QqDiscoverCodec.albumsFromSearch(q.searchAlbums(keyword, 1, cred)) }.getOrNull()?.forEach { out.putIfAbsent(it.id, it) }
             if (out.isEmpty()) {
-                runCatching { q.searchSmartbox(keyword) }.getOrNull()?.let { QqDiscoverCodec.parseSmartbox(it).first.forEach { c -> out.putIfAbsent(c.id, c) } }
-                runCatching { q.search(keyword, 1, cred = cred) }.getOrNull()?.let { root -> QqDiscoverCodec.albumsFromSongSearch(root).forEach { out.putIfAbsent(it.id, it) } }
+                runCatchingCancellable { q.searchSmartbox(keyword) }.getOrNull()?.let { QqDiscoverCodec.parseSmartbox(it).first.forEach { c -> out.putIfAbsent(c.id, c) } }
+                runCatchingCancellable { q.search(keyword, 1, cred = cred) }.getOrNull()?.let { root -> QqDiscoverCodec.albumsFromSongSearch(root).forEach { out.putIfAbsent(it.id, it) } }
             }
             return out.values.toList()
         }
         // v2.2.17：歌单改用官方 desktop 关键词搜索（search_type=3 → body.songlist），之前扫歌单广场前 60 条导致几乎搜不到；
         // 官方接口失败/为空时再回退到歌单广场本地匹配（旧行为）。
-        if (cred != null) runCatching { QqDiscoverCodec.sheetsFromSearch(q.searchSheets(keyword, 1, cred)) }.getOrNull()?.forEach { out.putIfAbsent(it.id, it) }
+        if (cred != null) runCatchingCancellable { QqDiscoverCodec.sheetsFromSearch(q.searchSheets(keyword, 1, cred)) }.getOrNull()?.forEach { out.putIfAbsent(it.id, it) }
         if (out.isEmpty()) {
-            val square = runCatching { q.dissSquare().let { QqDiscoverCodec.parseDissSquare(it) } }.getOrNull() ?: emptyList()
+            val square = runCatchingCancellable { q.dissSquare().let { QqDiscoverCodec.parseDissSquare(it) } }.getOrNull() ?: emptyList()
             out.putAll(QqDiscoverCodec.filterDissSquare(square, keyword).associateBy { it.id })
         }
         return out.values.toList()
@@ -236,10 +238,10 @@ class DiscoverRepository(
         val q = requireQq()
         val cred = requireQqCred()
         val out = LinkedHashMap<String, ArtistCard>()
-        if (cred != null) runCatching { QqDiscoverCodec.singersFromSearch(q.searchSingers(keyword, 1, cred)) }.getOrNull()?.forEach { out.putIfAbsent(it.id, it) }
+        if (cred != null) runCatchingCancellable { QqDiscoverCodec.singersFromSearch(q.searchSingers(keyword, 1, cred)) }.getOrNull()?.forEach { out.putIfAbsent(it.id, it) }
         if (out.isEmpty()) {
-            runCatching { q.searchSmartbox(keyword) }.getOrNull()?.let { root -> QqDiscoverCodec.parseSmartbox(root).second.forEach { a -> out.putIfAbsent(a.id, a) } }
-            runCatching { q.search(keyword, 1, cred = cred) }.getOrNull()?.let { root -> QqDiscoverCodec.artistsFromSongSearch(root).forEach { out.putIfAbsent(it.id, it) } }
+            runCatchingCancellable { q.searchSmartbox(keyword) }.getOrNull()?.let { root -> QqDiscoverCodec.parseSmartbox(root).second.forEach { a -> out.putIfAbsent(a.id, a) } }
+            runCatchingCancellable { q.search(keyword, 1, cred = cred) }.getOrNull()?.let { root -> QqDiscoverCodec.artistsFromSongSearch(root).forEach { out.putIfAbsent(it.id, it) } }
         }
         return out.values.toList()
     }

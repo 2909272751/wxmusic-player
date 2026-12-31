@@ -276,8 +276,6 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
     val npDrag = remember { mutableFloatStateOf(0f) }
     val npDragging = remember { mutableStateOf(false) }
     val npVel = remember { mutableFloatStateOf(0f) }
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val screenHPx = with(density) { androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
     var qqLoginOpen by remember { mutableStateOf(false) }
     val toastState by app.toast.collectAsStateWithLifecycle()
     val settings by app.settings.state.collectAsStateWithLifecycle()

@@ -166,8 +166,9 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
         withContext(Dispatchers.IO) {
             mediaCacheBytes = runCatching { MediaHttpFactory.cachedBytes(cacheDir) }.getOrDefault(0L)
             coverCacheBytes = coverDir.listFiles()?.sumOf { it.length() } ?: 0L
+            // v2.3.1 审计：歌词缓存大小要 listFiles（磁盘 IO）→ 放到 IO 线程，不再在主线程做
+            lyricCacheBytes = app.repo.lyricCacheSize()
         }
-        lyricCacheBytes = app.repo.lyricCacheSize()
         urlCacheCount = app.repo.urlCacheSize()
     }
     LaunchedEffect(tick) { refreshStats() }

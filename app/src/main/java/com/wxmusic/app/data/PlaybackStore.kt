@@ -86,8 +86,8 @@ class HistoryStore(private val app: Context) {
             runCatching {
                 if (file.exists() && file.length() > 0) {
                     val disk = json.decodeFromString(ListSerializer(HistoryEntry.serializer()), file.readText())
-                    // v2.3.0 审计 #6：加载完成前可能有新播放记录进来 → 合并（内存优先）而不是整体覆盖，避免首播记录丢失
-                    _entries.value = (_entries.value + disk).distinctBy { it.song.key }.sortedByDescending { it.playedAt }.take(200)
+                    // v2.3.0 审计 #6 / v2.3.1：加载完成前可能有新播放记录进来 → 合并（内存优先）而不是整体覆盖，纯逻辑 ListRules.mergeRecent（可单测）
+                    _entries.value = com.wxmusic.app.core.ListRules.mergeRecent(_entries.value, disk, { it.song.key }, { it.playedAt }, 200)
                 }
             }
         }

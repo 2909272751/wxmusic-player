@@ -112,7 +112,7 @@ fun SearchPage(
     }
 
     LaunchedEffect(st.scrollToTopTick) {
-        if (st.scrollToTopTick > 0) runCatching { listState.animateScrollToItem(0) }
+        if (st.scrollToTopTick > 0) com.wxmusic.app.core.runCatchingCancellable { listState.animateScrollToItem(0) }
     }
 
     fun doSearch(q: String) {

@@ -430,7 +430,7 @@ private fun PlaylistActionDialog(
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                         }
-                        if (label != actions.last().first) Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x0FFFFFFF)))
+                        if (label != actions.lastOrNull()?.first) Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x0FFFFFFF)))
                     }
                 }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x14FFFFFF)))

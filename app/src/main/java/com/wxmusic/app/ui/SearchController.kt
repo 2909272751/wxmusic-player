@@ -46,9 +46,16 @@ class SearchController(private val app: WxApp, private val scope: kotlinx.corout
     var selectedSource: String = app.settings.state.value.defaultSource
 
     fun updateQuery(q: String) {
-        // 修改关键词时若上次是 QQ 翻页结果，清掉旧结果避免误加载
-        if (state.qqSource && q.trim() != state.query) state = SearchUiState(query = q)
-        else state = state.copy(query = q)
+        // v2.3.1 审计：关键词改了但旧请求还在飞 → 旧结果回来会覆盖成「新关键词 + 旧结果」；
+        // 改词时取消在途搜索（loadMore 也取消）并清掉旧结果，保持展示与输入一致。
+        if (q.trim() != state.query) {
+            job?.cancel()
+            loadMoreJob?.cancel()
+            seq++
+            state = SearchUiState(query = q, scrollToTopTick = state.scrollToTopTick)
+        } else {
+            state = state.copy(query = q)
+        }
     }
 
     /**

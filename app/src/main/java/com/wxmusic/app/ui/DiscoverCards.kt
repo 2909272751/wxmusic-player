@@ -168,10 +168,11 @@ fun DiscoverResults(app: WxApp, type: Int, query: String, source: String) {
     var hotMode by remember(type, query, source) { mutableStateOf(false) }
     var hotCols by remember(type, query, source) { mutableStateOf<List<CollectionCard>>(emptyList()) }
     var hotLoading by remember(type, query, source) { mutableStateOf(false) }
-    LaunchedEffect(hotMode) {
+    LaunchedEffect(hotMode, type, query, source) {
         if (hotMode && hotCols.isEmpty() && !hotLoading) {
             hotLoading = true
-            runCatching { app.discover.qqHotPlaylists() }.onSuccess { hotCols = it.value }
+            // v2.3.1 审计：runCatching 会吞掉取消异常（切换关键词后仍在网络回退）→ 用可取消感知版本
+            com.wxmusic.app.core.runCatchingCancellable { app.discover.qqHotPlaylists() }.onSuccess { hotCols = it.value }
             hotLoading = false
         }
     }

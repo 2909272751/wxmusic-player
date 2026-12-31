@@ -86,40 +86,9 @@ class RecommendRepository(
         else -> null
     }
 
-    private suspend fun similarInternal(seed: Song, history: List<HistoryEntry>, limit: Int): List<Song> {
-        val pref = RecommendSources.normalize(defaultSourceProvider())
-        val ck = RecommendSources.cacheKey("seed|" + seed.key + "|" + (seed.artist + seed.title).hashCode(), pref)
-        val recorded = store.records.value.map { it.key }.toHashSet()
-        val excludeKeys = history.map { it.song.key }.toHashSet()
-        val hit = cache[ck]?.takeIf { it.day == today() }?.list
-        if (hit != null) return hit.filter { it.key !in excludeKeys }.take(limit)
-        val pool = LinkedHashMap<String, Song>()
-        val trusted = HashSet<String>()
-        val hot = HashSet<String>()
-        val artistMain = seed.artist.split('/', '&', '、', ',').firstOrNull()?.trim().orEmpty()
-        if (artistMain.length >= 2 && !artistMain.contains("未知")) {
-            val era = RecommendLogic.eraOf(seed)
-            val eraKw = when (era) { "80s" -> "80年代"; "90s" -> "90年代"; "70s" -> "70年代"; "classic" -> "经典"; else -> null }
-            val q = if (eraKw != null) "$artistMain $eraKw" else artistMain
-            val first = searchByDefault(q, pref)
-            val base = if (first.isNotEmpty()) first else searchByDefault(artistMain, pref)
-            for (s in base) pool.putIfAbsent(s.key, s)
-        }
-        // 语种增强：种子为粤语/日语/韩语/英文歌手时，把对应「经典歌单」的前若干首也作为候选（歌单按天缓存，只在当天首次多花约 1 积分）
-        val sheetKw = localeSheetKeyword(seed)
-        if (sheetKw != null) {
-            for (s in localeSheetSongs(sheetKw, pref)) { pool.putIfAbsent(s.key, s); trusted += s.key }
-        }
-        // 热门榜兜底（1h 缓存）：候选不足时补足同语种热门
-        for (s in hotSongs(pref)) { if (pool.putIfAbsent(s.key, s) == null) hot += s.key }
-        val ranked10 = RecommendLogic.rank(seed, pool.values.toList(), emptySet(), recorded, 16, jitterSeed = 0L, trustedKeys = trusted, hotKeys = hot)
-            .map { it.copy(recSource = RecommendLogic.sourceOf(seed, it, trusted, hot)) }
-        if (ranked10.isNotEmpty()) cache[ck] = Entry(ranked10, today())
-        return ranked10.filter { it.key !in excludeKeys }.take(limit)
-    }
-
     /** 语种经典歌单：酷我 type=sheet 搜第一个歌单（约 0.5 积分）→ sheetInfo 取歌（约 0.5 积分）；结果按天缓存，失败静默返回空 */
     private val localeSheets = ConcurrentHashMap<String, Pair<List<Song>, String>>()
+
     private suspend fun localeSheetSongs(keyword: String, pref: String = Sources.AUTO): List<Song> {
         // v2.2.11：歌单能力仅万象源提供；QQ 账号默认源不做语种歌单（用歌手搜索即可），auto 用最便宜源酷我
         val src = when (val n = RecommendSources.normalize(pref)) {
@@ -199,8 +168,5 @@ class RecommendRepository(
         }
         return emptyList()
     }
-
-    /** 兼容旧调用：按当前默认源搜索 */
-    private suspend fun searchCheapest(keyword: String): List<Song> = searchByDefault(keyword)
 
 }

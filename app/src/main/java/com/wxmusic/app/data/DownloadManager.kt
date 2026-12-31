@@ -54,7 +54,10 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-enum class DownloadStatus { QUEUED, RESOLVING, DOWNLOADING, PAUSED, COMPLETED, FAILED, CANCELLED }
+enum class DownloadStatus { QUEUED, RESOLVING, DOWNLOADING, PAUSED, COMPLETED, FAILED, CANCELLED;
+    /** v2.3.1：映射到纯逻辑层 DownloadRules.Kind（避免 core 依赖 data） */
+    fun toKind(): com.wxmusic.app.core.DownloadRules.Kind = com.wxmusic.app.core.DownloadRules.Kind.valueOf(name)
+}
 
 data class DownloadTask(
     val key: String,
@@ -129,14 +132,13 @@ class DownloadManager private constructor(private val app: Context) {
         val reqQ = (requestedQuality ?: preferredQuality).lowercase()
         val existing = _tasks.value.firstOrNull { it.key == key }
         if (existing != null) {
-            when (existing.status) {
-                DownloadStatus.COMPLETED -> { onNotify?.invoke("《${song.title}》已下载到手机", false); return }
-                DownloadStatus.QUEUED, DownloadStatus.RESOLVING, DownloadStatus.DOWNLOADING -> { onNotify?.invoke("《${song.title}》正在下载中", false); return }
-                // 已暂停：若这次用户选了不同音质，则放弃旧进度按新音质重新下载
-                DownloadStatus.PAUSED -> { if (existing.requestedQuality.lowercase() == reqQ) { resume(key); return } else cancel(key) }
-                // 失败任务：按（可能已更换的）音质重新解析下载
-                DownloadStatus.FAILED -> cancel(key)
-                else -> {}
+            // v2.3.1：入队决策抽成纯逻辑 DownloadRules.enqueueAction（JVM 单测覆盖）
+            when (com.wxmusic.app.core.DownloadRules.enqueueAction(existing.status.toKind(), existing.requestedQuality, reqQ)) {
+                com.wxmusic.app.core.DownloadRules.Enqueue.SKIP_ALREADY_DONE -> { onNotify?.invoke("《${song.title}》已下载到手机", false); return }
+                com.wxmusic.app.core.DownloadRules.Enqueue.SKIP_IN_FLIGHT -> { onNotify?.invoke("《${song.title}》正在下载中", false); return }
+                // 已暂停且音质相同：继续；选了不同音质：取消后按新音质重新下载
+                com.wxmusic.app.core.DownloadRules.Enqueue.RESUME -> { resume(key); return }
+                com.wxmusic.app.core.DownloadRules.Enqueue.RESTART -> if (existing.active || existing.status == DownloadStatus.PAUSED || existing.status == DownloadStatus.FAILED) cancel(key)
             }
         }
         // 本地已有同名文件：直接标记完成，不重复下载、不扣积分
@@ -179,7 +181,7 @@ class DownloadManager private constructor(private val app: Context) {
         if (t.status != DownloadStatus.PAUSED) return
         update(key) { it.copy(status = DownloadStatus.QUEUED, error = "") }
         ensureService()
-        val prefQ = t.requestedQuality.ifBlank { qualityOverride?.invoke(t.song) ?: settings.state.value.downloadQuality }
+        val prefQ = com.wxmusic.app.core.DownloadRules.resumeQuality(t.requestedQuality, qualityOverride?.invoke(t.song) ?: settings.state.value.downloadQuality)
         // 续传必须沿用同一音质（.part 是已解析档位的字节流）
         update(key) { it.copy(requestedQuality = prefQ, quality = Quality.badge(prefQ)) }
         jobs[key] = scope.launch { runTask(key, t.song, prefQ, startAt = t.bytes) }
@@ -321,10 +323,11 @@ class DownloadManager private constructor(private val app: Context) {
             val sink = openSink(song, ext, quality)
             sinks[key] = sink
             // v2.3.0 审计 #10：全新入队（startAt == 0）时丢弃旧 .part —— 换音质重下时旧分片属于另一条码流，Range 续传会拼出坏文件
-            if (startAt <= 0L) runCatching { sink.deletePartial() }
-            val resumeFrom = when (sink) {
-                is PublicSink -> if (startAt > 0L) sink.partLength() else 0L
-                is PrivateSink -> if (startAt > 0L) sink.partLength() else 0L
+            val dropPartial = com.wxmusic.app.core.DownloadRules.shouldDropPartial(startAt)
+            if (dropPartial) runCatching { sink.deletePartial() }
+            val resumeFrom = if (dropPartial) 0L else when (sink) {
+                is PublicSink -> sink.partLength()
+                is PrivateSink -> sink.partLength()
             }
             val size = downloadWithResume(key, r, sink, resumeFrom)
             // v2.3.0 审计 #11：下载完成但已非当前任务（取消/重试替换）→ 放弃提交，避免遗留幽灵文件
@@ -672,7 +675,7 @@ class DownloadService : Service() {
                 val sumBytes = active.sumOf { it.bytes }
                 val sumTotal = active.sumOf { it.total }
                 val downloading = active.any { it.status == DownloadStatus.DOWNLOADING }
-                val pct = if (sumTotal > 0) ((sumBytes * 100) / sumTotal).toInt().coerceIn(0, 100) else 0
+                val pct = com.wxmusic.app.core.DownloadRules.percent(sumBytes, sumTotal) ?: 0
                 val title = if (count == 1) "正在下载：${first.song.title}" else "正在下载 $count 首歌 · $pct%"
                 val sub = when (first.status) {
                     DownloadStatus.RESOLVING -> "正在解析播放地址…"

@@ -163,7 +163,8 @@ class LibraryStore(private val app: Context) {
                 .onFailure {
                     // v2.3.0 审计 #18：JSON 损坏时先备份原文，避免下一次保存用空列表把用户歌单覆盖丢失
                     Log.w(TAG, "playlists decode failed", it)
-                    prefs.edit().putString("playlists_json_corrupt_bak", raw).apply()
+                    // v2.3.0 审计 #18：备份损坏原文（只保留第一份，避免后续覆盖掉最初的完整数据）
+                    if (prefs.getString("playlists_json_corrupt_bak", null).isNullOrEmpty()) prefs.edit().putString("playlists_json_corrupt_bak", raw).apply()
                 }
         }
         // v2.2.18：确保「我的歌单」存在并置顶
@@ -396,28 +397,17 @@ class LibraryStore(private val app: Context) {
 
     /** 公共 Music 目录下的相对路径与显示路径 */
     fun publicRelDir(): String = "${Environment.DIRECTORY_MUSIC}/$ALBUM_DIR/"
-    fun fileNameFor(song: Song, ext: String): String {
-        // v2.3.0 审计 #14：文件名受 255 字节 NAME_MAX 限制 —— 中文标题+多位歌手可达 ~500 字节；按 UTF-8 字节截断基础名
-        val base = "${Text.safeName(song.artist, "未知歌手")} - ${Text.safeName(song.title, "track")}"
-        val sb = StringBuilder()
-        var bytes = 0
-        for (ch in base) {
-            val b = if (ch.code < 0x80) 1 else if (ch.code < 0x800) 2 else if (Character.isSurrogate(ch) || ch.code < 0x10000) 3 else 4
-            if (bytes + b > 180) break
-            sb.append(ch); bytes += b
-        }
-        return "${sb.toString().trim().ifBlank { "track" }}.$ext"
-    }
+    // v2.3.0 审计 #14 / v2.3.1：文件名受 255 字节 NAME_MAX 限制 → 纯逻辑 FileNames.baseName（UTF-8 截断 ≤180 字节，可单测）
+    fun fileNameFor(song: Song, ext: String): String = "${com.wxmusic.app.core.FileNames.baseName(song.artist, song.title)}.$ext"
     fun publicDisplayPath(song: Song, ext: String): String = "Music/$ALBUM_DIR/${fileNameFor(song, ext)}"
 
     /** 私有目录下载文件（公共目录写入失败时兜底） */
     fun privateFile(song: Song, ext: String): File = File(File(app.filesDir, "downloads").apply { mkdirs() }, fileNameFor(song, ext))
 
     /** 封面缓存文件（离线也能显示） */
-    fun coverFile(song: Song): File {
-        val dir = File(app.filesDir, COVER_DIR).apply { mkdirs() }
-        return File(dir, Text.norm(song.artist + song.title).take(40) + "_" + (song.artwork.hashCode() and 0x7fffffff) + ".img")
-    }
+    // v2.3.1 审计：coverFile 在 Compose 组合（主线程）里被调用来算缓存路径 → 目录只在首次真正需要时创建（避免主线程 mkdirs）
+    private val coversDir: File by lazy { File(app.filesDir, COVER_DIR) }
+    fun coverFile(song: Song): File = File(coversDir, Text.norm(song.artist + song.title).take(40) + "_" + (song.artwork.hashCode() and 0x7fffffff) + ".img")
 
     /**
      * 删除一个已下载的本地文件（同时清理媒体库记录与元数据）。
