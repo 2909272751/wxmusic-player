@@ -132,6 +132,8 @@ class QqAccount(app: Context, private val client: QqClient) {
             val again = _credential.value ?: return@withLock null
             if (!again.isExpiring(System.currentTimeMillis() / 1000)) return@withLock again
             val refreshed = withContext(Dispatchers.IO) { client.refresh(again) }
+            // v2.3.0 审计 #7：刷新期间用户可能已退出登录 → 不再写回凭证（否则会被静默重新登录）
+            if (_credential.value !== again) return@withLock null
             if (refreshed != null && refreshed.isValid) {
                 persist(refreshed.copy(nickname = again.nickname, vipText = again.vipText))
                 return@withLock refreshed
@@ -145,6 +147,7 @@ class QqAccount(app: Context, private val client: QqClient) {
     suspend fun verifyAndEnrich(): Boolean {
         val cur = ensureFresh() ?: return false
         val (ok, nick, vip) = withContext(Dispatchers.IO) { client.checkLogin(cur) }
+        if (_credential.value !== cur) return false   // v2.3.0 审计 #7：校验期间已退出登录
         if (ok) {
             val merged = cur.copy(nickname = nick.ifBlank { cur.nickname }, vipText = vip.ifBlank { cur.vipText })
             if (merged != cur) persist(merged)

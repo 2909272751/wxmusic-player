@@ -35,6 +35,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -49,7 +51,6 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -114,8 +115,6 @@ class DownloadManager private constructor(private val app: Context) {
     private var notifJob: Job? = null
 
     // ------------------------------------------------------------ public API
-
-    fun taskFor(song: Song): DownloadTask? = _tasks.value.firstOrNull { it.key == song.key && it.status != DownloadStatus.CANCELLED }
 
     fun hasActive(): Boolean = _tasks.value.any { it.active }
 
@@ -191,13 +190,13 @@ class DownloadManager private constructor(private val app: Context) {
         jobs.remove(key)?.cancel()
         calls.remove(key)?.cancel()
         sinks.remove(key)?.close(commit = false, delete = true)
-        _tasks.value = _tasks.value.filter { it.key != key }
+        _tasks.update { list -> list.filter { it.key != key } }
         syncNotification()
     }
 
     fun remove(key: String) {
         val t = _tasks.value.firstOrNull { it.key == key } ?: return
-        if (t.active || t.status == DownloadStatus.PAUSED) cancel(key) else { _tasks.value = _tasks.value.filter { it.key != key }; syncNotification() }
+        if (t.active || t.status == DownloadStatus.PAUSED) cancel(key) else { _tasks.update { list -> list.filter { it.key != key } }; syncNotification() }
     }
 
     fun retry(key: String) {
@@ -228,11 +227,12 @@ class DownloadManager private constructor(private val app: Context) {
     private fun DownloadStatus.isFinished(): Boolean = this == DownloadStatus.COMPLETED || this == DownloadStatus.FAILED || this == DownloadStatus.CANCELLED
 
     private fun upsert(t: DownloadTask) {
-        _tasks.value = _tasks.value.filter { it.key != t.key } + t
+        // v2.3.0 审计 #9：主线程（暂停/取消）与 IO 线程（进度）并发改任务表 → 用 CAS 循环（update）代替读-改-写
+        _tasks.update { list -> list.filter { it.key != t.key } + t }
     }
 
     private fun update(key: String, f: (DownloadTask) -> DownloadTask) {
-        _tasks.value = _tasks.value.map { if (it.key == key) f(it) else it }
+        _tasks.update { list -> list.map { if (it.key == key) f(it) else it } }
     }
 
     private fun ensureService() {
@@ -263,7 +263,26 @@ class DownloadManager private constructor(private val app: Context) {
         }
     }
 
+    // v2.3.0 审计 #13：并发上限 3 —— enqueueAll 一次入队 100 首时不再同时发 100 个解析请求/文件流
+    private val dlGate = kotlinx.coroutines.sync.Semaphore(3)
+
     private suspend fun runTask(key: String, song: Song, preferredQuality: String, startAt: Long) {
+        try {
+            dlGate.withPermit { runTaskInner(key, song, preferredQuality, startAt) }
+        } catch (e: CancellationException) {
+            if (jobs[key] !== coroutineContext[Job]) return
+            val cur = _tasks.value.firstOrNull { it.key == key }
+            if (cur != null && cur.status != DownloadStatus.PAUSED && cur.status != DownloadStatus.CANCELLED) {
+                update(key) { it.copy(status = DownloadStatus.CANCELLED) }
+            }
+        } finally {
+            if (jobs[key] === coroutineContext[Job]) jobs.remove(key)
+            if (calls[key] == null || currentCallOwner[key] === coroutineContext[Job]) calls.remove(key)
+            if (!hasActive()) syncNotification()
+        }
+    }
+
+    private suspend fun runTaskInner(key: String, song: Song, preferredQuality: String, startAt: Long) {
         try {
             update(key) { it.copy(status = DownloadStatus.RESOLVING, error = "", bytes = startAt) }
             var r: ResolvedUrl
@@ -301,24 +320,25 @@ class DownloadManager private constructor(private val app: Context) {
             cacheCover(song)
             val sink = openSink(song, ext, quality)
             sinks[key] = sink
+            // v2.3.0 审计 #10：全新入队（startAt == 0）时丢弃旧 .part —— 换音质重下时旧分片属于另一条码流，Range 续传会拼出坏文件
+            if (startAt <= 0L) runCatching { sink.deletePartial() }
             val resumeFrom = when (sink) {
-                is PublicSink -> sink.partLength()
-                is PrivateSink -> sink.partLength()
+                is PublicSink -> if (startAt > 0L) sink.partLength() else 0L
+                is PrivateSink -> if (startAt > 0L) sink.partLength() else 0L
             }
             val size = downloadWithResume(key, r, sink, resumeFrom)
+            // v2.3.0 审计 #11：下载完成但已非当前任务（取消/重试替换）→ 放弃提交，避免遗留幽灵文件
+            if (jobs[key] !== coroutineContext[Job]) { runCatching { sink.close(commit = false, delete = true) }; return }
             sinks.remove(key)
             update(key) { it.copy(bytes = size, speedBps = 0) }
             val (uri, path, finalSize) = sink.commit()
+            if (jobs[key] !== coroutineContext[Job]) return
             library.putLocalMeta(song, path, uri, finalSize, quality)
             library.refreshLocal()
             update(key) { it.copy(status = DownloadStatus.COMPLETED, bytes = finalSize, total = finalSize, speedBps = 0, savedPath = path, savedUri = uri) }
             onNotify?.invoke("已下载到手机：${song.title}（${Text.fmtSize(finalSize)}，离线播放 0 积分）", false)
         } catch (e: CancellationException) {
-            // 暂停或取消：由 pause()/cancel() 负责收尾
-            val cur = _tasks.value.firstOrNull { it.key == key }
-            if (cur != null && cur.status != DownloadStatus.PAUSED && cur.status != DownloadStatus.CANCELLED) {
-                update(key) { it.copy(status = DownloadStatus.CANCELLED) }
-            }
+            throw e
         } catch (e: Exception) {
             sinks.remove(key)?.close(commit = false)
             val expired = e is IOException && (e.message?.contains("过期") == true || e.message?.contains("404") == true)
@@ -333,6 +353,8 @@ class DownloadManager private constructor(private val app: Context) {
                     repo.invalidateUrl(song.source, song.id)
                     // 重新解析并自动继续（携带已下载字节断点续传）；finally 里只清理本协程自己的 job/call，不会误删新任务
                     val next = runCatching { repo.resolve(song.source, song.id, preferredQuality, force = true) }.getOrNull()
+                    // v2.3.0 审计 #12：解析期间用户可能已暂停/取消 → 不再覆盖状态、不弹失败
+                    if (jobs[key] !== coroutineContext[Job]) return
                     val have = _tasks.value.firstOrNull { it.key == key }?.bytes ?: 0L
                     if (next != null && have > 0 && jobs[key] === coroutineContext[Job]) {
                         update(key) { it.copy(status = DownloadStatus.QUEUED, error = "") }
@@ -344,14 +366,11 @@ class DownloadManager private constructor(private val app: Context) {
                 e is IOException -> "网络错误（${e.javaClass.simpleName}：${e.message ?: "无详情"}）"
                 else -> "${e.javaClass.simpleName}：${e.message ?: "下载失败"}"
             }
+            if (jobs[key] !== coroutineContext[Job]) return
             update(key) { it.copy(status = DownloadStatus.FAILED, error = msg, speedBps = 0) }
             onNotify?.invoke("下载失败：${song.title} · $msg", true)
-        } finally {
-            // 只清理属于本协程的 job/call（自动续传/重试可能已替换成新的 job，不能误删）
-            if (jobs[key] === coroutineContext[Job]) jobs.remove(key)
-            if (calls[key] == null || currentCallOwner[key] === coroutineContext[Job]) calls.remove(key)
-            if (!hasActive()) syncNotification()
         }
+        // finally 清理移到外层 runTask（包住 Semaphore 许可释放）
     }
 
     private suspend fun cacheCover(song: Song) {
@@ -376,6 +395,8 @@ class DownloadManager private constructor(private val app: Context) {
     private sealed class Sink {
         @Volatile var wrote: Long = 0
         abstract fun close(commit: Boolean, delete: Boolean = false)
+        /** v2.3.0：丢弃遗留的分片文件（换音质重新下载前调用） */
+        open fun deletePartial() {}
         /** 收尾并返回 (uri, path, size)；成功提交后才算完成 */
         abstract suspend fun commit(): Triple<String, String, Long>
     }
@@ -400,6 +421,7 @@ class DownloadManager private constructor(private val app: Context) {
         }
 
         fun partLength(): Long = if (tmp.exists()) tmp.length() else 0L
+        override fun deletePartial() { runCatching { tmp.delete() } }
         fun tmpFile(): File = tmp
 
         fun openWrite(append: Boolean): OutputStream {
@@ -469,6 +491,7 @@ class DownloadManager private constructor(private val app: Context) {
         private val displayPath: String = "私有目录/downloads/${file.name}"
 
         fun partLength(): Long = if (part.exists()) part.length() else 0L
+        override fun deletePartial() { runCatching { part.delete() } }
 
         fun openWrite(append: Boolean): OutputStream {
             part.parentFile?.mkdirs()

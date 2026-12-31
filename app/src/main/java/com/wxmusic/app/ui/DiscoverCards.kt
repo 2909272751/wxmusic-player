@@ -29,7 +29,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,7 +49,6 @@ import com.wxmusic.app.core.ArtistCard
 import com.wxmusic.app.core.CollectionCard
 import com.wxmusic.app.core.DetailKind
 import com.wxmusic.app.core.SearchType
-import com.wxmusic.app.core.Song
 import com.wxmusic.app.core.Sources
 import com.wxmusic.app.data.DiscoverRepository
 

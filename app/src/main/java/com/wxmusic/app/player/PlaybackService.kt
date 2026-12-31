@@ -2,7 +2,6 @@ package com.wxmusic.app.player
 
 import android.app.PendingIntent
 import android.content.Intent
-import android.os.Bundle
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
@@ -27,6 +26,7 @@ class PlaybackService : MediaSessionService() {
 
     private var session: MediaSession? = null
     private lateinit var appCtx: WxApp
+    private var myStarter: (() -> Unit)? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -50,7 +50,9 @@ class PlaybackService : MediaSessionService() {
         session = s
         // 必须显式把会话加入本服务：media3 才会创建通知控制器、监听播放状态并弹出/更新媒体通知、在播放时进入前台
         addSession(s)
-        controller.serviceStarter = { ensureStarted() }
+        val starter = { ensureStarted() }
+        myStarter = starter
+        controller.serviceStarter = starter
         controller.onPlayerChanged = { /* media3 自动随 Player 状态刷新通知；这里无需额外操作 */ }
     }
 
@@ -86,7 +88,8 @@ class PlaybackService : MediaSessionService() {
             runCatching { s.release() }
         }
         session = null
-        appCtx.playback.serviceStarter = null
+        // v2.3.0 审计 #15：只在仍是本服务安装的 starter 时才清空 —— 否则活动页在 onStart 重新安装的 starter 会被销毁回调抹掉，之后播放不再拉起服务
+        if (appCtx.playback.serviceStarter === myStarter) appCtx.playback.serviceStarter = null
         super.onDestroy()
     }
 

@@ -1,6 +1,5 @@
 package com.wxmusic.app.data
 
-import android.util.Log
 import com.wxmusic.app.core.QqCodec
 import com.wxmusic.app.core.QqCredential
 import kotlinx.coroutines.CancellationException
@@ -12,11 +11,9 @@ import okhttp3.CookieJar
 import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
 import java.net.SocketTimeoutException
-import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 /**

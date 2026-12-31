@@ -15,7 +15,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -87,12 +86,10 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
-import com.wxmusic.app.core.RecordMatch
 import com.wxmusic.app.core.Sources
 import com.wxmusic.app.player.PlaybackService
 import com.wxmusic.app.ui.AmbientBackground
@@ -113,7 +110,6 @@ import com.wxmusic.app.ui.WxTheme
 import com.wxmusic.app.ui.glassHighlight
 import com.wxmusic.app.ui.glassHazeSource
 import com.wxmusic.app.ui.glassHaze
-import com.wxmusic.app.ui.EnvBackdrop
 import com.wxmusic.app.ui.GlassTokens
 import com.wxmusic.app.ui.glassBar
 import com.wxmusic.app.ui.pressScale
@@ -502,7 +498,8 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
         ToastHost(
             toast = toastState?.let { ToastData(it.id, it.text, it.isError) },
             onDismiss = { app.clearToast(it) },
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 150.dp)
+            // v2.3.0：Toast 抬到迷你条 + 底部导航之上（原 150dp 在无迷你条时正好压在底部导航上；现在固定留出 迷你条+导航+导航栏 insets）
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 196.dp)
         )
 
         // ---------- 首次使用：积分说明 ----------

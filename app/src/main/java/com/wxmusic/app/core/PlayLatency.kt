@@ -1,7 +1,6 @@
 package com.wxmusic.app.core
 
 import android.os.SystemClock
-import android.util.Log
 
 /**
  * 首播延迟打点（v1.4.0，纯逻辑 + 系统时钟注入，JVM 单测覆盖）：

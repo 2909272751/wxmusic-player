@@ -103,14 +103,7 @@ class SettingsStore(app: Context) {
         update { cur -> cur.copy(searchHistory = (listOf(s) + cur.searchHistory.filter { it != s }).take(12)) }
     }
 
-    fun removeSearchHistory(q: String) = update { cur -> cur.copy(searchHistory = cur.searchHistory.filter { it != q }) }
-
     fun clearSearchHistory() = update { cur -> cur.copy(searchHistory = emptyList()) }
-
-    fun toggleStarterPick(key: String) = update { cur ->
-        if (key in cur.starterPicks) cur.copy(starterPicks = cur.starterPicks - key)
-        else cur.copy(starterPicks = (cur.starterPicks + key).distinct().takeLast(60))
-    }
 
     fun markPointsTipShown() { if (!_state.value.pointsTipShown) update { it.copy(pointsTipShown = true) } }
 

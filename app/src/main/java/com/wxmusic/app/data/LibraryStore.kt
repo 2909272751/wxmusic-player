@@ -1,6 +1,5 @@
 package com.wxmusic.app.data
 
-import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.os.Build
@@ -54,11 +53,6 @@ class LibraryStore(private val app: Context) {
     /** 本地歌单（可含任意来源 Song，存完整字段；持久化在 SharedPreferences） */
     private val _playlists = MutableStateFlow<List<com.wxmusic.app.core.LocalPlaylist>>(emptyList())
     val playlists: StateFlow<List<com.wxmusic.app.core.LocalPlaylist>> = _playlists.asStateFlow()
-    private val _recent = MutableStateFlow<List<Song>>(emptyList())
-    /** 最近播放（点击过的歌：来自播放记录，跨重启保留） */
-    val recent: StateFlow<List<Song>> = _recent.asStateFlow()
-    private val _searchHistory = MutableStateFlow<List<String>>(emptyList())
-    val searchHistory: StateFlow<List<String>> = _searchHistory.asStateFlow()
 
     private val localMeta = HashMap<String, Song>()   // 文件名(不含扩展名) -> 元数据
 
@@ -157,8 +151,6 @@ class LibraryStore(private val app: Context) {
     // v2.2.18：以下 API 是「我的歌单」的薄封装（入库概念已并入歌单）
     fun isRecorded(source: String, id: String): Boolean = myPlaylist()?.songs?.any { it.source == source && it.id == id } == true
 
-    fun findRecord(source: String, id: String): Song? = myPlaylist()?.songs?.firstOrNull { it.source == source && it.id == id }
-
     /** 「我的歌单」（系统歌单，恒置顶） */
     fun myPlaylist(): com.wxmusic.app.core.LocalPlaylist? = _playlists.value.firstOrNull { it.id == com.wxmusic.app.core.MyPlaylist.ID }
 
@@ -168,7 +160,11 @@ class LibraryStore(private val app: Context) {
         val raw = prefs.getString("playlists_json", null)
         if (raw != null) {
             runCatching { _playlists.value = json.decodeFromString(ListSerializer(com.wxmusic.app.core.LocalPlaylist.serializer()), raw) }
-                .onFailure { Log.w(TAG, "playlists decode failed", it) }
+                .onFailure {
+                    // v2.3.0 审计 #18：JSON 损坏时先备份原文，避免下一次保存用空列表把用户歌单覆盖丢失
+                    Log.w(TAG, "playlists decode failed", it)
+                    prefs.edit().putString("playlists_json_corrupt_bak", raw).apply()
+                }
         }
         // v2.2.18：确保「我的歌单」存在并置顶
         _playlists.value = com.wxmusic.app.core.MyPlaylist.ensure(_playlists.value)
@@ -257,18 +253,6 @@ class LibraryStore(private val app: Context) {
         _playlists.value = com.wxmusic.app.core.MyPlaylist.ensure(out)
         savePlaylists()
         return res.added to res.total
-    }
-
-    fun playlist(id: String): com.wxmusic.app.core.LocalPlaylist? = _playlists.value.firstOrNull { it.id == id }
-
-    /** 记录搜索历史（去重置顶，最多 30 条，持久化） */
-    @Synchronized
-    fun pushSearch(q: String) {
-        val s = q.trim()
-        if (s.isEmpty()) return
-        val next = (listOf(s) + _searchHistory.value.filter { it != s }).take(30)
-        _searchHistory.value = next
-        prefs.edit().putString("search_history", next.joinToString("\n")).apply()
     }
 
     // ------------------------------------------------------------- local meta
@@ -412,7 +396,18 @@ class LibraryStore(private val app: Context) {
 
     /** 公共 Music 目录下的相对路径与显示路径 */
     fun publicRelDir(): String = "${Environment.DIRECTORY_MUSIC}/$ALBUM_DIR/"
-    fun fileNameFor(song: Song, ext: String): String = "${Text.safeName(song.artist, "未知歌手")} - ${Text.safeName(song.title, "track")}.$ext"
+    fun fileNameFor(song: Song, ext: String): String {
+        // v2.3.0 审计 #14：文件名受 255 字节 NAME_MAX 限制 —— 中文标题+多位歌手可达 ~500 字节；按 UTF-8 字节截断基础名
+        val base = "${Text.safeName(song.artist, "未知歌手")} - ${Text.safeName(song.title, "track")}"
+        val sb = StringBuilder()
+        var bytes = 0
+        for (ch in base) {
+            val b = if (ch.code < 0x80) 1 else if (ch.code < 0x800) 2 else if (Character.isSurrogate(ch) || ch.code < 0x10000) 3 else 4
+            if (bytes + b > 180) break
+            sb.append(ch); bytes += b
+        }
+        return "${sb.toString().trim().ifBlank { "track" }}.$ext"
+    }
     fun publicDisplayPath(song: Song, ext: String): String = "Music/$ALBUM_DIR/${fileNameFor(song, ext)}"
 
     /** 私有目录下载文件（公共目录写入失败时兜底） */

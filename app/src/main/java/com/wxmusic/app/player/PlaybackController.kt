@@ -45,8 +45,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.OkHttpClient
-import java.util.concurrent.TimeUnit
 
 /**
  * 播放控制器：包装 Media3 ExoPlayer（直连 CDN 播放），负责
@@ -338,7 +336,6 @@ class PlaybackController(private val app: WxApp) {
     /** 首播延迟追踪（点击→READY / →出声）；逻辑见 core/PlayLatency.kt，JVM 单测覆盖 */
     private val latency = com.wxmusic.app.core.PlayLatency()
     val lastFirstPlayReadyMs: Long get() = latency.lastReadyMs
-    val lastFirstPlayAudioMs: Long get() = latency.lastAudioMs
 
     private fun beginPlayLatency(song: Song) { latency.begin(song.key) }
 
@@ -417,6 +414,8 @@ class PlaybackController(private val app: WxApp) {
     }
 
     private fun restoreFromDisk() {
+        // v2.3.0 审计 #4：冷启动异步加载期间用户已经手动点播（_current 非空 / 已开始加载）→ 放弃磁盘快照，避免覆盖当前队列
+        if (_current.value != null || loadToken != 0) { Log.i(TAG, "restoreFromDisk: skip, playback already started"); return }
         val snap = PlaybackRestore.sanitize(store.load()) ?: return
         val song = snap.song ?: return
         val q = snap.queue
@@ -540,21 +539,11 @@ class PlaybackController(private val app: WxApp) {
     }
 
     /** 用新列表替换后续播放（保留当前正在播的这首歌，其后换成 list） */
-    fun playNextAll(list: List<Song>) {
-        val cur = _current.value
-        val q = _queue.value
-        if (cur == null || _index.value !in q.indices || list.isEmpty()) { playFrom(list, 0); return }
-        val next = list.filter { it.key != cur.key }.map { it.copy(queueTag = "manual", recordedAt = 0L) }
-        if (next.isEmpty()) return
-        _queue.value = q.subList(0, _index.value + 1).toList() + next
-        continueConsumed = false
-        resetShuffle(_index.value)
-        persistIfDue(important = true)
-        notifyQueueChanged(force = true)
-    }
-
     /** 插入为“下一首播放” */
     fun playNext(song: Song) {
+        // v2.3.0 审计 #3：当前正在播的歌「下一首播放」= 不变（否则把自己挪到后面导致 _index 指向别的歌、播完重复）
+        val cur = _queue.value.getOrNull(_index.value)
+        if (cur != null && cur.key == song.key && cur.source == song.source) return
         val q = _queue.value.toMutableList()
         q.removeAll { it.key == song.key && it.source == song.source }
         val at = (_index.value + 1).coerceIn(0, q.size)
@@ -584,12 +573,6 @@ class PlaybackController(private val app: WxApp) {
         notifyQueueChanged()
         return add.size
     }
-
-    fun setContinueNote(note: String?) { _continueNote.value = note }
-
-    /** 是否该触发智能续播：设置开启 + 队列非空 + 剩余未播 ≤ 2 + 队列末尾没有用户手动新加的歌 + 本次尚未触发过 */
-    fun shouldSmartContinue(): Boolean =
-        com.wxmusic.app.core.RecommendLogic.shouldAutoContinue(_queue.value, _index.value, app.settings.state.value.smartContinue, continueConsumed, CONTINUE_THRESHOLD)
 
     /**
      * v2.2.1：保证「当前之后至少 2 首」（系统媒体卡下一首首次播放就可用）。
@@ -649,13 +632,17 @@ class PlaybackController(private val app: WxApp) {
             _index.value = cur - 1
             rebuildShuffle(q.size, _index.value)
         } else if (position == cur) {
+            // v2.3.0 审计 #17：缓冲/解析中移除当前行时 _isPlaying 还是 false → 用播放意图判断，避免下一首静默不播
+            val wasActive = _isPlaying.value || _buffering.value || _resolving.value || runCatching { player.playWhenReady }.getOrDefault(false)
             _index.value = position.coerceAtMost(q.size - 1)
             resetShuffle(_index.value)
-            loadCurrent(autoPlay = _isPlaying.value)
+            loadCurrent(autoPlay = wasActive)
         }
     }
 
     fun clearQueue() {
+        // v2.3.0 审计 #8：取消在途的智能续播补歌，避免清空后推荐结果又追加进空队列
+        continueJob?.cancel(); continueJob = null
         stop()
         continueConsumed = false
         _continueNote.value = null
@@ -760,6 +747,8 @@ class PlaybackController(private val app: WxApp) {
     private fun onTrackEnded() {
         val q = _queue.value
         if (q.isEmpty()) return
+        // v2.3.0 审计 #2：切歌期间旧曲仍在播（v2.2.16），旧曲自然播完时新曲还在解析 → 不能把它当成「当前曲播完」去切下一首
+        if (_resolving.value || loadJob?.isActive == true) { Log.i(TAG, "onTrackEnded: ignore, load in progress"); return }
         settleHistory(ended = true)
         // 播放到结尾：把持久化位置记为结尾（恢复时据此判断「已播完」→ 从下一首或从头开始）
         _positionMs.value = _durationMs.value.takeIf { it > 0 } ?: _positionMs.value
@@ -952,6 +941,7 @@ class PlaybackController(private val app: WxApp) {
     }
 
     fun stop() {
+        continueJob?.cancel(); continueJob = null
         try { player.stop() } catch (_: Exception) {}
         _isPlaying.value = false
         _buffering.value = false
@@ -977,6 +967,12 @@ class PlaybackController(private val app: WxApp) {
     fun seekTo(ms: Long) {
         val dur = _durationMs.value
         val target = ms.coerceIn(0L, if (dur > 0) dur else Long.MAX_VALUE)
+        // v2.3.0 审计 #16：切歌解析中（旧曲 A 还在播、新曲 B 未 setMedia）拖动进度 → 记为 B 的起始位置，不去 seek A
+        if (_resolving.value || (loadJob?.isActive == true && _queue.value.getOrNull(_index.value)?.let { it.key != _current.value?.key } == true)) {
+            _positionMs.value = target
+            resumeAtMs = target
+            return
+        }
         if (isPendingRestore()) {
             // 还原状态直接拖动进度：只更新待续播位置（点播放时从新位置开始）
             _positionMs.value = target
@@ -1038,12 +1034,6 @@ class PlaybackController(private val app: WxApp) {
     private fun loadCurrent(autoPlay: Boolean) {
         val song = _queue.value.getOrNull(_index.value) ?: return
         startLoad(song, autoPlay, force = false)
-    }
-
-    /** 当前歌实际使用的偏好音质：该曲单独选定优先，否则用设置里的默认播放音质 */
-    fun effectiveQuality(song: Song? = _current.value): String {
-        if (song == null) return app.settings.state.value.defaultQuality
-        return app.songPrefs[song.key] ?: app.settings.state.value.defaultQuality
     }
 
     /** 解析请求带的偏好音质（逐曲首选 > 默认播放音质） */
@@ -1170,6 +1160,8 @@ class PlaybackController(private val app: WxApp) {
                 }
                 _buffering.value = false
                 _isPlaying.value = false
+                // v2.3.0 审计 #1：切歌时旧曲 A 仍在播放器里 —— 新曲 B 解析失败必须把 A 停掉并清掉旧音质信息，否则点播放会接着播 A
+                if (switchingTrack) { runCatching { p.stop() }; _resolvedInfo.value = null }
                 p.playWhenReady = false
                 app.showToast("解析失败：${_error.value}", isError = true)
                 onPlayerChanged?.invoke()

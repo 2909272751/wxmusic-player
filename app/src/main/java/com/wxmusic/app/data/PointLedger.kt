@@ -10,12 +10,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
 
@@ -158,7 +158,8 @@ class PointLedger(private val file: File? = null) {
             _history.value = emptyList()
             recompute()
             saveJob?.cancel()
-            saveNow()
+            // v2.3.0 审计 #19：立即保存放到 IO 协程（不再在 synchronized 持锁时做文件 IO）
+            saveJob = scope.launch { saveNow() }
         }
     }
 
@@ -171,8 +172,15 @@ class PointLedger(private val file: File? = null) {
         }
     }
 
-    private fun saveNow() {
+    private val saveMutex = kotlinx.coroutines.sync.Mutex()
+
+    private suspend fun saveNow() {
         val f = file ?: return
+        // v2.3.0 审计 #19：串行化落盘，避免旧快照后写覆盖新快照 / .tmp 重命名竞争
+        saveMutex.withLock { saveNowLocked(f) }
+    }
+
+    private fun saveNowLocked(f: File) {
         val data = synchronized(this) { Persisted(records = records, spentAll = spentAll, savedAll = savedAll, range = _range.value, clearedAt = clearedAt) }
         runCatching {
             val text = json.encodeToString(Persisted.serializer(), data)

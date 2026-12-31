@@ -20,7 +20,6 @@ import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
-import java.util.concurrent.TimeUnit
 
 /**
  * 万象数据 API 客户端（纯客户端直连 https://api.vsaa.cn，不经过任何自建服务器）。

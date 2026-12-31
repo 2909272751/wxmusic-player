@@ -5,7 +5,6 @@ import com.wxmusic.app.core.DetailKind
 import com.wxmusic.app.core.RecommendLogic
 import com.wxmusic.app.core.RecommendSources
 import com.wxmusic.app.core.Sources
-import com.wxmusic.app.core.SearchLogic
 import com.wxmusic.app.core.SearchType
 import com.wxmusic.app.core.Song
 import com.wxmusic.app.core.Src

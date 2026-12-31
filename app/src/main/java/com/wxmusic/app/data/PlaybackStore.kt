@@ -82,7 +82,15 @@ class HistoryStore(private val app: Context) {
 
     init {
         // 异步加载：不在主线程读 200 条历史 JSON（冷启动零阻塞）
-        scope.launch { runCatching { if (file.exists() && file.length() > 0) _entries.value = json.decodeFromString(ListSerializer(HistoryEntry.serializer()), file.readText()) } }
+        scope.launch {
+            runCatching {
+                if (file.exists() && file.length() > 0) {
+                    val disk = json.decodeFromString(ListSerializer(HistoryEntry.serializer()), file.readText())
+                    // v2.3.0 审计 #6：加载完成前可能有新播放记录进来 → 合并（内存优先）而不是整体覆盖，避免首播记录丢失
+                    _entries.value = (_entries.value + disk).distinctBy { it.song.key }.sortedByDescending { it.playedAt }.take(200)
+                }
+            }
+        }
     }
 
     private fun saveSoon() {

@@ -12,14 +12,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -66,7 +61,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.LaunchedEffect
@@ -101,9 +95,6 @@ import com.wxmusic.app.core.Song
 import com.wxmusic.app.core.Sources
 import com.wxmusic.app.core.Text
 import kotlinx.coroutines.delay
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 /** 按下的弹性缩放点击修饰（列表行、按钮共用） */
 @Composable
@@ -302,7 +293,8 @@ fun CoverImage(song: Song, modifier: Modifier = Modifier, shape: Shape = Rounded
 @Composable
 fun ShimmerBox(modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(8.dp)) {
     // v2.1.2：30fps 节流（骨架屏只在加载中出现，120Hz 每帧重算渐变没必要）
-    val phase = rememberAmbientPhase(active = true, periodMs = 1300, fps = 30)
+    // v2.3.0 功耗：仅在前台（生命周期 RESUMED）时运行，App 退后台/息屏时协程退出、零帧请求
+    val phase = rememberAmbientPhase(active = rememberForeground(), periodMs = 1300, fps = 30)
     val x = -600f + 2100f * phase
     Box(
         modifier = modifier
@@ -489,7 +481,8 @@ fun ToastHost(toast: ToastData?, onDismiss: (Long) -> Unit, modifier: Modifier =
 @Composable
 fun BouncingDots(color: Color = Palette.Accent, modifier: Modifier = Modifier) {
     // v2.1.2：改为 30fps 节流时钟（原 rememberInfiniteTransition 随 120Hz 每帧驱动）
-    val phase = rememberAmbientPhase(active = true, periodMs = 1320, fps = 30)
+    // v2.3.0 功耗：仅前台运行（后台/息屏时停止）
+    val phase = rememberAmbientPhase(active = rememberForeground(), periodMs = 1320, fps = 30)
     Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         for (i in 0 until 3) {
             val p = (phase + i * 0.16f) % 1f
@@ -865,4 +858,19 @@ fun NameInputSheet(title: String, eyebrow: String, placeholder: String, initial:
             }
         }
     }
+}
+
+/** v2.3.0 功耗：Composable 是否处于前台 RESUMED（装饰动画/loading 动画据此在后台停表） */
+@Composable
+internal fun rememberForeground(): Boolean {
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    var resumed by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) }
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, _ ->
+            resumed = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
+    return resumed
 }

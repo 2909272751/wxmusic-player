@@ -6,12 +6,9 @@ import com.wxmusic.app.core.QqCodec
 import com.wxmusic.app.core.QqCredential
 import com.wxmusic.app.core.QqProbe
 import com.wxmusic.app.core.QqVkeyResponse
-import com.wxmusic.app.core.ResolvedUrl
-import com.wxmusic.app.core.Song
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -27,7 +24,6 @@ import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
-import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 /** QQ 音乐（官方账号音源）直连客户端：搜索 / 取 vkey / 歌词 / 登录态校验，全部手机直连腾讯接口 */
