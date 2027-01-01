@@ -142,7 +142,7 @@ fun SongRow(
                 ) { if (selected) Icon(Icons.Rounded.Check, "已选中", tint = Palette.Ink, modifier = Modifier.size(17.dp)) }
             }
             Box(contentAlignment = Alignment.Center) {
-                CoverImage(song, Modifier.size(60.dp), RoundedCornerShape(14.dp))
+                CoverImage(song, Modifier.size(60.dp), RoundedCornerShape(14.dp), sizePx = coverPx(60f))
                 if (playing) {
                     Box(Modifier.size(60.dp).clip(RoundedCornerShape(14.dp)).background(Color(0x99000000)), contentAlignment = Alignment.Center) {
                         PlayingBars(color = Palette.Accent2, playing = playbackRunning)

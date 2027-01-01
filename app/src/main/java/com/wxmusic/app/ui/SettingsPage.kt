@@ -310,8 +310,8 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                 StaggerCard(0) {
                     val qqCred by app.qqAccount.credential.collectAsStateWithLifecycle()
                     val qqStatus by app.qqAccount.status.collectAsStateWithLifecycle()
-                    var showQr by remember { mutableStateOf(false) }
-                    var showCookie by remember { mutableStateOf(false) }
+                    // v2.3.3：两个独立布尔量 → 单一 qqLoginMode（null 关闭 / 0 扫码 / 1 粘贴 Cookie），不会出现两个弹窗同时打开
+                    var qqLoginMode by remember { mutableStateOf<Int?>(null) }
                     var checking by remember { mutableStateOf(false) }
                     SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "QQ 音乐账号", subtitle = null) {
                         val cred = qqCred
@@ -415,8 +415,8 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                         }
                         Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            GradientButton("扫码登录（QQ / 微信）", onClick = { showQr = true })
-                            GhostButton("粘贴 Cookie") { showCookie = true }
+                            GradientButton("扫码登录（QQ / 微信）", onClick = { qqLoginMode = 0 })
+                            GhostButton("粘贴 Cookie") { qqLoginMode = 1 }
                         }
                         if (qqStatus.isNotBlank()) {
                             Spacer(Modifier.height(8.dp))
@@ -429,18 +429,14 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                         }
                     }
                     // v2.2.21 P0：这两个弹窗之前在按钮里只置了状态，却没有任何地方渲染 → 点了没反应
-                    if (showQr) com.wxmusic.app.ui.QqLoginDialog(
-                        app = app,
-                        onDismiss = { showQr = false },
-                        onLoggedIn = { showQr = false; app.showToast("QQ 音乐已登录") },
-                        initialMode = 0
-                    )
-                    if (showCookie) com.wxmusic.app.ui.QqLoginDialog(
-                        app = app,
-                        onDismiss = { showCookie = false },
-                        onLoggedIn = { showCookie = false; app.showToast("QQ 音乐已登录") },
-                        initialMode = 1
-                    )
+                    qqLoginMode?.let { mode ->
+                        com.wxmusic.app.ui.QqLoginDialog(
+                            app = app,
+                            onDismiss = { qqLoginMode = null },
+                            onLoggedIn = { qqLoginMode = null; app.showToast("QQ 音乐已登录") },
+                            initialMode = mode
+                        )
+                    }
                 }
             }
         }

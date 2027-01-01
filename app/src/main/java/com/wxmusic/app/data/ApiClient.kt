@@ -56,7 +56,7 @@ class ApiClient(private val baseUrl: String = DEFAULT_BASE) {
         return ApiException(null, m, false, false, true, e)
     }
 
-    private fun getJson(ep: String, params: List<Pair<String, String>>): JsonObject {
+    private suspend fun getJson(ep: String, params: List<Pair<String, String>>): JsonObject {
         // 非鉴权/非 4xx 的瞬时网络错误（超时/连接中断）自动短重试 1 次，避免一次抖动就失败
         try {
             return getJsonOnce(ep, params)
@@ -66,7 +66,11 @@ class ApiClient(private val baseUrl: String = DEFAULT_BASE) {
         }
     }
 
-    private fun getJsonOnce(ep: String, params: List<Pair<String, String>>): JsonObject {
+    /**
+     * v2.3.3：显式 withContext(IO) —— 即便将来有调用点忘了包 IO 调度器，同步 OkHttp 与 JSON 解析也不会落到主线程；
+     * 协程取消时也能把阻塞中的调用唤醒到最近的取消点（execute 本身不可取消，但返回后会立即感知取消）。
+     */
+    private suspend fun getJsonOnce(ep: String, params: List<Pair<String, String>>): JsonObject = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) throw ApiException(11002, "尚未填写万象数据 API Key，请到「设置」中填写", isAuth = true, retryable = false)
         val req = Request.Builder().url(url(ep, params)).header("User-Agent", UA).header("Accept", "application/json").get().build()
         val body: String
@@ -89,7 +93,7 @@ class ApiClient(private val baseUrl: String = DEFAULT_BASE) {
         } catch (e: Exception) {
             throw friendlyIO(e)
         }
-        return ApiCodec.checkError(ApiCodec.parseObject(body))
+        ApiCodec.checkError(ApiCodec.parseObject(body))
     }
 
     // ------------------------------------------------------------------ search

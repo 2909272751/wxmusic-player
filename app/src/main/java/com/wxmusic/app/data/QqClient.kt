@@ -28,8 +28,19 @@ import kotlin.random.Random
 
 /** QQ 音乐（官方账号音源）直连客户端：搜索 / 取 vkey / 歌词 / 登录态校验，全部手机直连腾讯接口 */
 class QqClient(
-    private val client: OkHttpClient = Http.forQq()
+    private val client: OkHttpClient = Http.forQq(),
+    /** v2.3.3 测试可注入：默认直连腾讯线上域名；JVM 单测传本地 HttpServer 桩地址 */
+    private val endpoints: Endpoints = Endpoints.LIVE
 ) {
+    /** 线上接口地址集合（集中一处，便于单测用本地桩替换） */
+    data class Endpoints(
+        val musicu: String = MUSICU,
+        val musics: String = MUSICS,
+        val clientSearch: String = "https://c.y.qq.com/soso/fcgi-bin/client_search_cp",
+        val searchCp: String = "https://c.y.qq.com/soso/fcgi-bin/search_cp",
+        val smartbox: String = "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg"
+    ) { companion object { val LIVE = Endpoints() } }
+
     companion object {
         const val MUSICU = "https://u.y.qq.com/cgi-bin/musicu.fcg"
         const val MUSICS = "https://u.y.qq.com/cgi-bin/musics.fcg"
@@ -71,7 +82,7 @@ class QqClient(
     }
 
     private fun postMusicu(payload: JsonObject, cookie: String? = null, referer: String = "https://y.qq.com/"): JsonObject {
-        val rb = Request.Builder().url(MUSICU).header("User-Agent", UA).header("Referer", referer)
+        val rb = Request.Builder().url(endpoints.musicu).header("User-Agent", UA).header("Referer", referer)
             .post(payload.toString().toRequestBody(JSON_MEDIA))
         if (!cookie.isNullOrBlank()) rb.header("Cookie", cookie)
         val body = execute(rb.build())
@@ -83,7 +94,7 @@ class QqClient(
         val raw = payload.toString()
         val sign = com.wxmusic.app.core.QqSign.zzc(raw)
         if (sign.isBlank()) return postMusicu(payload, cookie, referer)
-        val url = "$MUSICS?_=${System.currentTimeMillis()}&sign=$sign"
+        val url = "${endpoints.musics}?_=${System.currentTimeMillis()}&sign=$sign"
         val rb = Request.Builder().url(url).header("User-Agent", UA).header("Referer", referer)
             .post(raw.toRequestBody(JSON_MEDIA))
         if (!cookie.isNullOrBlank()) rb.header("Cookie", cookie)
@@ -199,14 +210,14 @@ class QqClient(
     }
 
     private fun clientSearchUrl(keyword: String, page: Int): String =
-        "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?w=${com.wxmusic.app.core.UrlCodec.encode(keyword)}&format=json&n=20&p=$page&cr=1&new_json=1"
+        "${endpoints.clientSearch}?w=${com.wxmusic.app.core.UrlCodec.encode(keyword)}&format=json&n=20&p=$page&cr=1&new_json=1"
 
     private fun searchCpUrl(keyword: String, page: Int): String =
-        "https://c.y.qq.com/soso/fcgi-bin/search_cp?w=${com.wxmusic.app.core.UrlCodec.encode(keyword)}&format=json&n=20&p=$page"
+        "${endpoints.searchCp}?w=${com.wxmusic.app.core.UrlCodec.encode(keyword)}&format=json&n=20&p=$page"
 
     /** smartbox 阻塞版（备用池在 IO 协程里按顺序调用） */
     private suspend fun searchSmartboxBlocking(keyword: String): JsonObject {
-        val url = "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?_=${System.currentTimeMillis()}&key=${com.wxmusic.app.core.UrlCodec.encode(keyword)}&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=yqq&needNewCode=0"
+        val url = "${endpoints.smartbox}?_=${System.currentTimeMillis()}&key=${com.wxmusic.app.core.UrlCodec.encode(keyword)}&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=yqq&needNewCode=0"
         return getJson(url)
     }
 
@@ -254,7 +265,7 @@ class QqClient(
 
     /** smartbox 联想：返回专辑（2 张）与歌手（2 位）候选，动态转专辑/自由度最高的匿名接口 */
     suspend fun searchSmartbox(keyword: String): JsonObject = withContext(Dispatchers.IO) {
-        getJson("https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?_=${System.currentTimeMillis()}&key=${com.wxmusic.app.core.UrlCodec.encode(keyword)}&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=yqq&needNewCode=0")
+        getJson("${endpoints.smartbox}?_=${System.currentTimeMillis()}&key=${com.wxmusic.app.core.UrlCodec.encode(keyword)}&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=yqq&needNewCode=0")
     }
 
     /** 专辑详情：req_0 = GetAlbumSongList（全部曲目），req_1 = GetAlbumDetail（名称/发行日期/简介/歌手） */

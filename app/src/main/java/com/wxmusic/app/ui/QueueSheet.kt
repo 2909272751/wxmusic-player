@@ -223,7 +223,7 @@ private fun QueueRow(app: WxApp, song: Song, pos: Int, isCurrent: Boolean, onJum
             else Text(String.format("%02d", pos + 1), color = Palette.TextTertiary, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
         }
         Spacer(Modifier.width(6.dp))
-        CoverImage(song, Modifier.size(44.dp), RoundedCornerShape(11.dp))
+        CoverImage(song, Modifier.size(44.dp), RoundedCornerShape(11.dp), sizePx = coverPx(44f))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(song.title, color = if (isCurrent) Palette.Accent2 else Palette.TextPrimary, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, fontSize = 14.5.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -339,11 +339,21 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
 
     // v2.0.0：真实背景模糊（Haze）只用于浮动层（底部导航 / 迷你播放条）；性能模式或低端机自动回退静态玻璃
     val lowEnd = remember { runCatching { (Runtime.getRuntime().maxMemory() / (1024 * 1024)) < 256 && android.os.Build.VERSION.SDK_INT < 31 }.getOrDefault(false) }
-    // v2.2.7：不再因全屏播放页/队列/详情覆盖而关闭 Haze —— 覆盖层是叠在上面的动画层，底层迷你条始终存在；
-    // 若在收起动画结束时才开 Haze，会用未预热的模糊结果重绘，造成约 0.5s 的变暗突变（真机录屏确认）。
-    // 现在 Haze 只由性能模式/低端机决定，全程常开（首帧已预热）。
+    // v2.2.7：不再因全屏播放页/队列/详情覆盖而关闭 Haze 的「绘制效果」（着色器），否则收起时会用未预热的模糊结果重绘，造成约 0.5s 变暗突变（真机录屏确认）。
     val hazeOn = !settings.perfMode && !lowEnd
     val hazeState = remember { HazeState() }
+    // v2.3.3 省电：覆盖层（全屏播放页 / 详情 / 队列）把迷你条与底部导航完全盖住时，停止底层的实时模糊：
+    // - 不把底层标记为 Haze 源（contentLayer 不录制、不逐帧重录）→ 模糊子节点走 scrim 回退（视觉被覆盖层挡住）；
+    // - 同时把迷你条/导航栏整列 alpha 收到 0（仍参与布局与挂载、Haze 子节点状态保持），覆盖层收起后原样恢复；
+    // - 恢复时不切换样式（Haze 子节点始终是同一个）→ 不会重现 v2.2.7 的硬切闪色。详情层退出动画结束后才恢复。
+    val detailOpen = dnav.detail != null
+    var detailRevealed by remember { mutableStateOf(false) }
+    LaunchedEffect(detailOpen) {
+        if (detailOpen) detailRevealed = false
+        else { delay(380); detailRevealed = true }
+    }
+    val hazePaused = openNowPlaying.value || queueOpen || detailOpen || (npMounted && !detailRevealed)
+    val hazeActive = hazeOn && !hazePaused
     // 页边界微光（overscroll 改为边缘亮起 8% 白，而不是系统拉伸）
     var edgeGlow by remember { mutableFloatStateOf(0f) }
 
@@ -351,7 +361,7 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
         val bottomPad = 134.dp
         val pageStateHolder = rememberSaveableStateHolder()
         // 模糊源：环境底 + 三页内容（Haze 读取此图层做 backdrop blur）
-        Box(Modifier.fillMaxSize().glassHazeSource(if (hazeOn) hazeState else null)) {
+        Box(Modifier.fillMaxSize().glassHazeSource(if (hazeActive) hazeState else null)) {
             AmbientBackground()
             // 滑动到页边界（首页继续右滑 / 设置页继续左滑）时：一次轻触觉 + 边缘微光（替代系统 overscroll 拉伸）
             val edgeHaptic = remember(pagerState) {
@@ -434,11 +444,12 @@ private fun AppRoot(app: WxApp, openNowPlaying: androidx.compose.runtime.Mutable
                 })
         }
 
-        // ---------- 底部：迷你播放条 + 导航栏（v2.0.0：Haze 实时模糊玻璃） ----------
-        Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) {
+        // ---------- 底部：迷你播放条 + 导航栏（v2.0.0：Haze 实时模糊玻璃；v2.3.3：被覆盖层完全盖住时整体隐藏并暂停模糊） ----------
+        Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().graphicsLayer { alpha = if (hazePaused) 0f else 1f }) {
             MiniPlayerBar(
                 app = app,
                 onExpand = { if (current != null) { npMounted = true; openNowPlaying.value = true } },
+                // v2.3.3：始终传同一个 hazeState（不因暂停而切换样式/回退静态玻璃），暂停由备用源 + alpha 处理
                 haze = if (hazeOn) hazeState else null,
                 npDrag = npDrag,
                 npDragging = npDragging,

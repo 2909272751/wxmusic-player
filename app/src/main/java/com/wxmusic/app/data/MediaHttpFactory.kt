@@ -133,7 +133,13 @@ class MediaHttpFactory(
                 throw androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException(code, "", null, responseHeaders, dataSpec, ByteArray(0))
             }
             responseHeaders = resp.headers.toMultimap()
-            stream = resp.body?.byteStream() ?: throw java.io.IOException("空响应")
+            // v2.3.3：原先 stream 为可空字段、后面用 stream!!（若中间状态被重置会 NPE 崩溃播放线程）；
+            // 现在取到本地非空 val，空响应时立即失败并带出明确 IOException。
+            val ins = resp.body?.byteStream() ?: run {
+                resp.close()
+                throw java.io.IOException("空响应")
+            }
+            stream = ins
             var skip = 0L
             if (start > 0 && code == 200) {
                 // 上游忽略了 Range：手动跳过
@@ -142,8 +148,8 @@ class MediaHttpFactory(
             if (skip > 0) {
                 var left = skip
                 while (left > 0) {
-                    val s = stream!!.skip(left)
-                    if (s <= 0) { val b = stream!!.read(); if (b < 0) break; left-- } else left -= s
+                    val s = ins.skip(left)
+                    if (s <= 0) { val b = ins.read(); if (b < 0) break; left-- } else left -= s
                 }
             }
             filePos = start

@@ -243,9 +243,22 @@ fun QualityTags(infos: List<QualityInfo>, max: Int = 4, showSize: Boolean = fals
     }
 }
 
+/**
+ * v2.3.3 图片解码尺寸：按「显示尺寸(dp) × 屏幕密度」给 Coil 一个真实解码尺寸，替代写死的 size(560)。
+ * 原因：Coil 的 size(px) 会把解码结果的像素长边钳到该值，与显示尺寸无关 ——
+ * 迷你条 46dp 封面若写 560px，在任何密度下都会解出约 110KB 位图的 ARGB 位图（内存常驻 Coil LruCache）；
+ * 以前只填 560 对 3x 屏的大封面又偏小会被放大发糊。改成按实际显示尺寸出图，小图省内存、大图不糊。
+ * 至少 96px（本地小图/取色需要），最多 640px（超屏大图没必要更大）。
+ */
+@Composable
+internal fun coverPx(displayDp: Float): Int {
+    val d = LocalDensity.current.density.coerceAtLeast(1f)
+    return (displayDp * d).toInt().coerceIn(96, 640)
+}
+
 /** 封面图（Coil 异步加载 + 内存/磁盘缓存；本地已缓存封面作离线兜底；无图时深色渐变 + 音符） */
 @Composable
-fun CoverImage(song: Song, modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(12.dp)) {
+fun CoverImage(song: Song, modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(12.dp), sizePx: Int = coverPx(150f)) {
     val ctx = LocalContext.current
     val app = ctx.applicationContext as? WxApp
     val localFile = remember(song.artwork, song.title, song.artist) { app?.let { runCatching { it.store.coverFile(song) }.getOrNull() } }
@@ -270,7 +283,7 @@ fun CoverImage(song: Song, modifier: Modifier = Modifier, shape: Shape = Rounded
         val lm = lastModel
         if (lm != null && lm != model) {
             coil.compose.AsyncImage(
-                model = ImageRequest.Builder(ctx).data(lm).size(560).build(),
+                model = ImageRequest.Builder(ctx).data(lm).size(sizePx).build(),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -278,7 +291,7 @@ fun CoverImage(song: Song, modifier: Modifier = Modifier, shape: Shape = Rounded
         }
         if (model == null) placeholder()
         else SubcomposeAsyncImage(
-            model = ImageRequest.Builder(ctx).data(model).crossfade(260).size(560).build(),
+            model = ImageRequest.Builder(ctx).data(model).crossfade(260).size(sizePx).build(),
             contentDescription = song.title,
             contentScale = ContentScale.Crop,
             loading = { if (lm == null || lm == model) placeholder() },

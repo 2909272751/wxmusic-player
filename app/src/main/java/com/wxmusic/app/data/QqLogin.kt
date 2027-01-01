@@ -107,7 +107,8 @@ class QqLoginSession(
         }
     }
 
-    private fun qqAuthorize(uin: String, sigx: String): QqCredential? {
+    /** v2.3.3：改为挂起函数（原先在 IO 线程里 runBlocking 阻塞取凭证；现直接挂起，取消二维码轮询协程即可中断等待） */
+    private suspend fun qqAuthorize(uin: String, sigx: String): QqCredential? {
         val check = "https://ssl.ptlogin2.graph.qq.com/check_sig?uin=$uin&pttype=1&service=ptqrlogin&nodirect=0&ptsigx=$sigx&s_url=https%3A%2F%2Fgraph.qq.com%2Foauth2.0%2Flogin_jump&ptlang=2052&ptredirect=100&aid=716027609&daid=383&j_later=0&low_login_hour=0&regmaster=0&pt_login_type=3&pt_aid=0&pt_aaid=16&pt_light=0&pt_3rd_aid=100497308"
         get(check, "https://xui.ptlogin2.qq.com/")
         val pSkey = memJar.get("p_skey") ?: return null
@@ -125,7 +126,7 @@ class QqLoginSession(
         var location = ""
         http.newCall(req).execute().use { r -> location = r.header("Location").orEmpty() }
         val code = Regex("code=(.+?)(?:&|$)").find(location)?.groupValues?.get(1) ?: return null
-        return kotlinx.coroutines.runBlocking { qqClient.loginByQqCode(code) }
+        return qqClient.loginByQqCode(code)
     }
 
     // ------------------------------------------------------------ WX

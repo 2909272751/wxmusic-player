@@ -342,7 +342,7 @@ fun MiniPlayerBar(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        CoverImage(song, Modifier.size(46.dp), RoundedCornerShape(13.dp))
+                        CoverImage(song, Modifier.size(46.dp), RoundedCornerShape(13.dp), sizePx = coverPx(46f))
                         if (resolving || buffering) {
                             Box(Modifier.size(46.dp).clip(RoundedCornerShape(13.dp)).background(Color(0x77000000)), contentAlignment = Alignment.Center) {
                                 LoadingRing(size = 22.dp, color = Palette.Accent2)
@@ -656,13 +656,14 @@ private fun NowPlayingContent(
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.30f))))
         )
         // ---------- 背景：封面模糊 + 主色调渐变 ----------
+        // v2.3.3 图片解码：背景整屏再放大 1.6 倍做 48dp 模糊，细节完全看不出；解码尺寸从 240 降到 160px
         if (song != null && song.artwork.isNotBlank()) {
             val ctx = LocalContext.current
             val local = remember(song.artwork) { app.store.coverFile(song) }
             // v2.3.1 审计：local.exists() 原先写在 remember 的 key 表达式里 → 每次重组都在主线程做文件 stat；改为只算一次
             val model: Any = remember(song.artwork) { if (local.exists() && local.length() > 0) local else song.artwork }
             coil.compose.SubcomposeAsyncImage(
-                model = ImageRequest.Builder(ctx).data(model).crossfade(500).size(240).build(),
+                model = ImageRequest.Builder(ctx).data(model).crossfade(500).size(160).build(),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().blur(48.dp, BlurredEdgeTreatment.Unbounded).graphicsLayer { scaleX = 1.6f; scaleY = 1.6f; alpha = 0.50f }
@@ -1094,7 +1095,7 @@ private fun AlbumCover(
                     .clip(RoundedCornerShape(28.dp))
                     .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(28.dp))
             ) {
-                CoverImage(song, Modifier.fillMaxSize(), RoundedCornerShape(28.dp))
+                CoverImage(song, Modifier.fillMaxSize(), RoundedCornerShape(28.dp), sizePx = coverPx(310f))
                 // 顶部柔光
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x22FFFFFF), Color.Transparent, Color(0x33000000)))))
                 if (busy) {

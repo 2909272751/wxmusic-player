@@ -181,7 +181,7 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
                 Box(Modifier.fillMaxWidth().heightIn(max = 300.dp).height(if (isLocalList) 224.dp else 300.dp)) {
                     val cover = card.artwork.ifBlank { if (target.kind == DetailKind.ARTIST) target.artist?.avatar.orEmpty() else "" }
                     if (cover.isNotBlank()) {
-                        SubcomposeAsyncImage(model = ImageRequest.Builder(ctx).data(cover).crossfade(300).size(480).build(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().graphicsLayerBlur())
+                        SubcomposeAsyncImage(model = ImageRequest.Builder(ctx).data(cover).crossfade(300).size(coverPx(400f)).build(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().graphicsLayerBlur())
                     }
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xB30A0A0F), 0.45f to Color(0x800A0A0F), 1f to Palette.BgDeep)))
                     Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 16.dp)) {
@@ -211,7 +211,7 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
                         Row(verticalAlignment = Alignment.Bottom) {
                             Box(Modifier.size(if (isLocalList) 92.dp else 112.dp).clip(if (target.kind == DetailKind.ARTIST) CircleShape else RoundedCornerShape(18.dp)).background(Brush.linearGradient(listOf(Color(0xFF2A2118), Color(0xFF141218)))).border(1.dp, Color(0x26FFFFFF), if (target.kind == DetailKind.ARTIST) CircleShape else RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
                                 val art = card.artwork.ifBlank { target.artist?.avatar.orEmpty() }
-                                if (art.isNotBlank()) SubcomposeAsyncImage(model = ImageRequest.Builder(ctx).data(art).crossfade(200).size(320).build(), contentDescription = card.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                if (art.isNotBlank()) SubcomposeAsyncImage(model = ImageRequest.Builder(ctx).data(art).crossfade(200).size(coverPx(150f)).build(), contentDescription = card.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                 else if (isLocalList) Icon(
                                     if (com.wxmusic.app.core.MyPlaylist.isSystem(target.playlistId)) Icons.Rounded.Favorite else Icons.AutoMirrored.Rounded.QueueMusic,
                                     null, tint = if (com.wxmusic.app.core.MyPlaylist.isSystem(target.playlistId)) Palette.Bad else Palette.Accent2,
@@ -609,7 +609,7 @@ fun PlaylistSection(app: WxApp, nav: DiscoverNav, modifier: Modifier = Modifier)
                     val isSystem = com.wxmusic.app.core.MyPlaylist.isSystem(pl.id)
                     // v2.2.21 曲库专项 R2：封面 56→52dp、圆角 14→12dp，与歌曲行 60dp 封面 / 18dp 卡片形成比例层级
                     Box(Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(listOf(Color(0xFF2A2118), Color(0xFF141218)))), contentAlignment = Alignment.Center) {
-                        if (pl.cover.isNotBlank()) SubcomposeAsyncImage(model = ImageRequest.Builder(LocalContext.current).data(pl.cover).crossfade(200).size(180).build(), contentDescription = pl.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        if (pl.cover.isNotBlank()) SubcomposeAsyncImage(model = ImageRequest.Builder(LocalContext.current).data(pl.cover).crossfade(200).size(coverPx(52f)).build(), contentDescription = pl.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         // v2.2.18：「我的歌单」专用封面（心形）
                         else Icon(if (isSystem) Icons.Rounded.Favorite else Icons.AutoMirrored.Rounded.QueueMusic, null, tint = if (isSystem) Palette.Bad else Palette.Accent2, modifier = Modifier.size(22.dp))
                     }

@@ -2,7 +2,7 @@
 
 一款 Jetpack Compose 编写的 Android 音乐播放器：聚合多个在线音源搜索与播放，支持歌词、下载、歌单、播放页手势与系统媒体控制。纯客户端实现，不依赖自建服务器。
 
-当前版本：**v2.3.2**
+当前版本：**v2.3.3**
 
 > 仅供学习与技术交流。在线数据来自第三方 API，请自行配置你自己的 API Key；请支持正版音乐。
 
@@ -81,6 +81,7 @@ docs/       设计说明、验证记录、评分记录、截图
 - [设计说明](docs/设计说明.md)
 - [验证记录](docs/验证记录.md)
 - [评分记录](docs/评分记录.md)
+- 总整理系列：v2.3.0 / v2.3.1 / [v2.3.3](docs/总整理-v2.3.3.md)（Haze 暂停、网络层单测 143 项、功耗实测脚本 `scripts/power_bench.sh`）
 
 每个版本的具体改动见 [Releases](https://github.com/2909272751/wxmusic-player/releases) 的 Release notes。
 

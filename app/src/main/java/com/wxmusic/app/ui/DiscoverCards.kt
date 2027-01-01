@@ -85,7 +85,7 @@ fun CollectionCardView(card: CollectionCard, badge: String = "", onClick: () -> 
         Box(Modifier.size(150.dp).clip(RoundedCornerShape(18.dp)).background(Brush.linearGradient(listOf(Color(0xFF2A2118), Color(0xFF141218)))).border(1.dp, GlassTokens.borderBrush, RoundedCornerShape(18.dp))) {
             if (card.artwork.isNotBlank()) {
                 SubcomposeAsyncImage(
-                    model = ImageRequest.Builder(ctx).data(card.artwork).crossfade(220).size(300).build(),
+                    model = ImageRequest.Builder(ctx).data(card.artwork).crossfade(220).size(coverPx(150f)).build(),
                     contentDescription = card.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
                     loading = { ShimmerBox(Modifier.fillMaxSize(), RoundedCornerShape(18.dp)) }
                 )
@@ -133,7 +133,7 @@ internal fun ArtistGridRow(cards: List<ArtistCard>, onClick: (ArtistCard) -> Uni
                     Column(Modifier.weight(1f).pressScale(0.96f, true) { onClick(a) }, horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(CircleShape).background(Brush.linearGradient(listOf(Color(0xFF2A2118), Color(0xFF141218))))) {
                             if (a.avatar.isNotBlank()) {
-                                SubcomposeAsyncImage(model = ImageRequest.Builder(LocalContext.current).data(a.avatar).crossfade(200).size(240).build(), contentDescription = a.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                SubcomposeAsyncImage(model = ImageRequest.Builder(LocalContext.current).data(a.avatar).crossfade(200).size(coverPx(118f)).build(), contentDescription = a.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                             } else {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(a.name.take(1), color = Palette.TextPrimary, style = MaterialTheme.typography.headlineMedium) }
                             }

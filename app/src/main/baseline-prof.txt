@@ -1,37 +1,43 @@
-# 手写启动基线 Profile（v1.4.0）：覆盖冷启动到首屏最热路径的类（ART 预编译为 AOT，减少解释执行）
-# 若设备不支持/规则不匹配会被忽略，不影响功能。来源：logcat/compose 结构静态梳理，非 macrobenchmark 生成。
+# 启动基线 Profile（v2.3.3 重新梳理）：覆盖「冷启动 → Application → MainActivity.onCreate/setContent → 首帧 → 首页(搜索)与迷你播放条」最热路径的类。
+# 工程没有 macrobenchmark / baselineprofile 模块（离线构建环境装不了额外 dex），所以不是设备侧 macrobenchmark 生成，而是按 v2.3.2 当前源码
+# 逐文件核对了「类是否存在」的手写规则；打包时由 AGP 的 legacy profile 管线转成 assets/dexopt/baseline.prof(.profm)。
+# v1.4.0 初版里 MainActivityKt / AmbientBackgroundKt / ThemeKt / PlaybackRestore 等类已不存在或已改名（AppRoot 在 MainActivity.kt、
+# AmbientBackground 在 Components.kt、Palette 在 Theme.kt、ModelsKt 在 Models.kt），v2.3.3 已按现在的文件逐一纠正。
+# 冷启动对比：见 docs/总整理-v2.3.3.md（能否测到以设备/模拟器实况为准，未测到会如实写未测）。
 Lcom/wxmusic/app/MainActivity;
 Lcom/wxmusic/app/MainActivity$onCreate$1;
-Lcom/wxmusic/app/MainActivity$onCreate$1$1;
+Lcom/wxmusic/app/MainActivity$onCreate$1$setContent$1;
 Lcom/wxmusic/app/MainActivityKt;
+Lcom/wxmusic/app/MainActivityKt$AppRoot$1;
 Lcom/wxmusic/app/WxApp;
 Lcom/wxmusic/app/WxApp$onCreate$1;
 Lcom/wxmusic/app/WxApp$onCreate$2;
 Lcom/wxmusic/app/core/Startup;
+Lcom/wxmusic/app/core/Models;
 Lcom/wxmusic/app/core/ModelsKt;
 Lcom/wxmusic/app/core/Song;
 Lcom/wxmusic/app/core/Sources;
-Lcom/wxmusic/app/core/Src;
+Lcom/wxmusic/app/core/Quality;
 Lcom/wxmusic/app/core/Text;
 Lcom/wxmusic/app/core/UiCadence;
+Lcom/wxmusic/app/core/PlaybackSnapshot;
 Lcom/wxmusic/app/data/SettingsStore;
-Lcom/wxmusic/app/data/SettingsStore$load$1;
 Lcom/wxmusic/app/data/AppSettings;
 Lcom/wxmusic/app/data/Http;
+Lcom/wxmusic/app/data/LibraryStore;
+Lcom/wxmusic/app/data/PlaybackStore;
 Lcom/wxmusic/app/ui/ThemeKt;
 Lcom/wxmusic/app/ui/Palette;
-Lcom/wxmusic/app/ui/AmbientBackgroundKt;
 Lcom/wxmusic/app/ui/ComponentsKt;
+Lcom/wxmusic/app/ui/GlassKt;
+Lcom/wxmusic/app/ui/GlassTokens;
+Lcom/wxmusic/app/ui/AmbientMotionKt;
 Lcom/wxmusic/app/ui/SearchPageKt;
 Lcom/wxmusic/app/ui/SearchWidgetsKt;
 Lcom/wxmusic/app/ui/SearchController;
-Lcom/wxmusic/app/ui/MiniPlayerBarKt;
 Lcom/wxmusic/app/ui/PlayerUiKt;
+Lcom/wxmusic/app/ui/SongRowKt;
 Lcom/wxmusic/app/player/PlaybackController;
 Lcom/wxmusic/app/player/PlaybackController$player$2$1;
-Lcom/wxmusic/app/player/PlaybackController$init$1;
 Lcom/wxmusic/app/player/PlaybackController$attachTicker$1;
-Lcom/wxmusic/app/data/PlaybackStore;
-Lcom/wxmusic/app/core/PlaybackSnapshot;
-Lcom/wxmusic/app/core/PlaybackRestore;
-Lcom/wxmusic/app/data/HistoryStore;
+Lcom/wxmusic/app/player/PlaybackService;

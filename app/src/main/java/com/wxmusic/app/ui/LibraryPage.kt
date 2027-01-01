@@ -243,7 +243,7 @@ private fun DownloadTaskCard(app: WxApp, t: DownloadTask, modifier: Modifier = M
             .padding(start = 12.dp, end = 10.dp, top = 12.dp, bottom = 12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            CoverImage(song, Modifier.size(48.dp), RoundedCornerShape(12.dp))
+            CoverImage(song, Modifier.size(48.dp), RoundedCornerShape(12.dp), sizePx = coverPx(48f))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(song.title, color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
